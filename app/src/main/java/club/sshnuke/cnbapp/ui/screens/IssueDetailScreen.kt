@@ -1,0 +1,137 @@
+package club.sshnuke.cnbapp.ui.screens
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
+import club.sshnuke.cnbapp.CNBApplication
+import club.sshnuke.cnbapp.data.model.Note
+import club.sshnuke.cnbapp.ui.viewmodel.IssueDetailViewModel
+import club.sshnuke.cnbapp.ui.viewmodel.IssueDetailViewModelFactory
+
+/**
+ * Issue 详情页：展示 Issue 内容与评论，可发表评论。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun IssueDetailScreen(repoPath: String, number: Int, navController: NavController) {
+    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as CNBApplication
+    val viewModel: IssueDetailViewModel = viewModel(factory = IssueDetailViewModelFactory(app))
+    LaunchedEffect(repoPath, number) { viewModel.load(repoPath, number) }
+
+    val issue by viewModel.issue.collectAsState()
+    val comments by viewModel.comments.collectAsState()
+
+    var commentText by remember { mutableStateOf("") }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Issue #$number") },
+                navigationIcon = {
+                    IconButton(onClick = { navController.popBackStack() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
+                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
+                )
+            )
+        },
+        bottomBar = {
+            Surface {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = commentText,
+                        onValueChange = { commentText = it },
+                        modifier = Modifier.weight(1f),
+                        placeholder = { Text("写下你的评论…") },
+                        maxLines = 3
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    IconButton(
+                        onClick = {
+                            if (commentText.isNotBlank()) {
+                                viewModel.addComment(repoPath, number, commentText) {
+                                    commentText = ""
+                                }
+                            }
+                        }
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送")
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // Issue 主体
+            issue?.let { i ->
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(i.title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "@${i.author?.username ?: ""} · #${i.number} · ${i.state}",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            if (!i.description.isNullOrBlank()) {
+                                Spacer(modifier = Modifier.height(12.dp))
+                                Text(i.description, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                Text("评论 (${comments.size})", fontWeight = FontWeight.Medium)
+            }
+
+            items(comments, key = { it.id }) { note ->
+                CommentCard(note)
+            }
+        }
+    }
+}
+
+@Composable
+fun CommentCard(note: Note) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                text = "@${note.author?.username ?: ""} · ${note.created_at ?: ""}",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(note.body ?: "", fontSize = 14.sp)
+        }
+    }
+}

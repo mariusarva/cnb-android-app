@@ -1,0 +1,16 @@
+# CNB 云原生构建流水线配置
+# 在 CNB 平台使用带 Android SDK 的环境构建并产出 debug APK 制品
+
+main:
+  push:
+    - name: build-apk
+      runner:
+        cpus: 8
+      docker:
+        image: cnbcool/android-sdk:latest
+      stages:
+        - name: build
+          script: |
+            echo "开始构建 CNB Android 客户端"
+            ./gradlew assembleDebug --no-daemon
+          timeout: 30m
