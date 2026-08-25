@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">CNB</string>
+    <string name="wechat_app_id">YOUR_WECHAT_APP_ID</string>
+</resources>
