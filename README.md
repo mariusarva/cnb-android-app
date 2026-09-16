@@ -86,7 +86,9 @@ Debug 构建包含独立的演示截图页面，页面标有“Debug 功能预�
 - 推送 Tag：运行 CI、构建 Release，创建 CNB Release 并上传 unsigned APK。
 - `$: vscode`：使用 `default-code-env` 作为 CNB 云原生开发环境，并提供 VS Code 与 Docker 服务。
 
-Android 构建镜像由 `.cnb/android-build.Dockerfile` 在 CNB 流水线中自行构建，不依赖不存在的 `cnbcool/android-sdk`。镜像会安装 JDK 17、Android SDK command-line tools、Platform 34、Build Tools 34.0.0 和 Platform Tools；Gradle 依赖通过同一 `docker:cache` 镜像缓存，`versionBy` 绑定 Dockerfile、Gradle Wrapper、Gradle 配置和模块构建脚本。Release 当前是 unsigned APK，正式分发前应接入受控签名密钥，不应将 keystore 或密码提交到仓库。
+Android 构建镜像由 `.cnb/android-build.Dockerfile` 在 CNB 流水线中自行构建，基础镜像使用 Debian Bookworm，目标架构固定为 `linux/amd64`，不依赖不存在的 `cnbcool/android-sdk`。流水线执行容器也使用 Debian；镜像会安装 JDK 17、Android SDK command-line tools、Platform 34、Build Tools 34.0.0 和 Platform Tools。Gradle 依赖通过同一 `docker:cache` 镜像缓存，`versionBy` 绑定 Dockerfile、Gradle Wrapper、Gradle 配置和模块构建脚本。Release 当前是 unsigned APK，正式分发前应接入受控签名密钥，不应将 keystore 或密码提交到仓库。
+
+流水线中的构建、测试和 APK 校验命令由 `.cnb/run-with-log-upload.sh` 包装。命令输出会先过滤包含常见凭据字段的整行，再保留在 CNB 构建日志中；命令失败时，同一份脱敏输出会上传到 `https://peg.maimaioo.top`，便于定位问题。可通过流水线环境变量 `PEG_LOG_UPLOAD_URL` 覆盖上传地址。Peg 内容按公开 Pastebin 处理，不应在构建输出中打印密钥、令牌或个人数据。日志上传失败不会改变原始命令的退出码。
 
 ## 🔌 覆盖的 CNB Open API
 

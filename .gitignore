@@ -377,7 +377,7 @@ tmp/
 *.db-shm
 *.sqlite
 *.sqlite3
-data/
+/data/
 
 ### 本地环境变量（保留示例文件）###
 .env
@@ -395,7 +395,7 @@ data/
 *.swo
 
 ### 上传/存储数据（图床等场景）###
-data/
+/data/
 
 ### Android 项目 ###
 *.iml

@@ -14,7 +14,7 @@ main:
       runner:
         cpus: 8
       docker:
-        image: ubuntu:24.04
+        image: debian:bookworm-slim
         volumes:
           - main:/root/.gradle:copy-on-write-read-only
       stages:
@@ -45,14 +45,14 @@ main:
         - name: ci-tests
           image: $CNB_ANDROID_BUILD_IMAGE
           script: |
-            ./gradlew testDebugUnitTest --no-daemon --stacktrace
+            ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
   push:
     - name: main-validation
       runner:
         cpus: 8
       docker:
-        image: ubuntu:24.04
+        image: debian:bookworm-slim
         volumes:
           - main:/root/.gradle:copy-on-write
       stages:
@@ -83,7 +83,7 @@ main:
         - name: ci-tests
           image: $CNB_ANDROID_BUILD_IMAGE
           script: |
-            ./gradlew testDebugUnitTest --no-daemon --stacktrace
+            ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
 $:
   vscode:
@@ -98,7 +98,7 @@ $:
       runner:
         cpus: 8
       docker:
-        image: ubuntu:24.04
+        image: debian:bookworm-slim
         volumes:
           - main:/root/.gradle:copy-on-write
       stages:
@@ -129,15 +129,15 @@ $:
         - name: ci-tests
           image: $CNB_ANDROID_BUILD_IMAGE
           script: |
-            ./gradlew testDebugUnitTest --no-daemon --stacktrace
+            ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
         - name: cd-debug-build
           image: $CNB_ANDROID_BUILD_IMAGE
           script: |
-            ./gradlew assembleDebug --no-daemon --stacktrace
+            ./.cnb/run-with-log-upload.sh ./gradlew assembleDebug --no-daemon --stacktrace
         - name: verify-debug-package
           image: $CNB_ANDROID_BUILD_IMAGE
           script: |
-            ./.cnb/verify-apk.sh app/build/outputs/apk/debug/app-debug.apk debug
+            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh app/build/outputs/apk/debug/app-debug.apk debug
         - name: upload-debug-apk
           image: cnbcool/attachments:latest
           settings:
@@ -149,7 +149,7 @@ $:
       runner:
         cpus: 8
       docker:
-        image: ubuntu:24.04
+        image: debian:bookworm-slim
         volumes:
           - main:/root/.gradle:copy-on-write
       stages:
@@ -180,11 +180,11 @@ $:
         - name: test-and-release-build
           image: $CNB_ANDROID_BUILD_IMAGE
           script: |
-            ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
+            ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
         - name: verify-release-package
           image: $CNB_ANDROID_BUILD_IMAGE
           script: |
-            ./.cnb/verify-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk release
+            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk release
         - name: create-release
           type: git:release
           options:

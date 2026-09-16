@@ -1,7 +1,10 @@
 # Self-contained Android build environment. The CNB public image
 # cnbcool/android-sdk is not available, so install the exact SDK pieces
 # required by this project during the image build.
-FROM ubuntu:24.04
+# Android SDK command-line tools and build-tools are distributed for Linux
+# amd64. Keep the build image architecture explicit so local Apple Silicon
+# builds and CNB runners use the same toolchain.
+FROM --platform=linux/amd64 debian:bookworm-slim
 
 ARG ANDROID_SDK_ROOT=/opt/android-sdk
 ARG ANDROID_CMDLINE_TOOLS_VERSION=11076708
@@ -23,8 +26,11 @@ RUN apt-get update \
 
 RUN mkdir -p "${ANDROID_SDK_ROOT}/cmdline-tools" \
     && curl --fail --silent --show-error --location \
+        --retry 5 --retry-all-errors --retry-delay 3 \
+        --connect-timeout 20 --max-time 300 \
         "https://dl.google.com/android/repository/commandlinetools-linux-${ANDROID_CMDLINE_TOOLS_VERSION}_latest.zip" \
         --output /tmp/android-commandline-tools.zip \
+    && test -s /tmp/android-commandline-tools.zip \
     && unzip -q /tmp/android-commandline-tools.zip -d /tmp/android-commandline-tools \
     && mv /tmp/android-commandline-tools/cmdline-tools "${ANDROID_SDK_ROOT}/cmdline-tools/latest" \
     && rm -rf /tmp/android-commandline-tools /tmp/android-commandline-tools.zip \
