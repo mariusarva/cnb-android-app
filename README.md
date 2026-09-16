@@ -1,12 +1,10 @@
 # CNB Android App
 
-一个基于 **CNB 云原生构建平台 Open API** 的 Android 客户端，支持 **微信登录** 与 **CNB 账号授权登录**，可在手机上使用 CNB 的绝大部分功能。
+一个基于 **CNB 云原生构建平台 Open API** 的第三方 Android 客户端。本软件为非官方软件，与 CNB 官方无关，也不代表 CNB。
 
 ## ✨ 功能特性
 
-- 🔐 **双通道登录**
-  - **微信登录**：集成微信开放平台 SDK（`wechat-sdk-android`），一键拉起微信授权
-  - **CNB 授权登录**：基于 CNB OAuth 2.0（`authorization_code`），通过系统浏览器完成授权
+- 🔐 **CNB 授权登录**：原生 public client，使用 Authorization Code + PKCE，通过系统浏览器完成授权
 - 🏠 **首页**：欢迎卡片、我的组织、最近仓库
 - 📦 **仓库**：仓库列表、仓库详情、代码浏览（目录树 + 文件内容）、分支、Tag
 - 🗂 **任务 Issue**：我创建的 Issue（开启/已关闭）、Issue 详情、发表评论
@@ -23,13 +21,12 @@
 - **网络**：Retrofit + OkHttp + kotlinx.serialization
 - **导航**：Navigation Compose
 - **图片**：Coil
-- **微信 SDK**：`com.tencent.mm.opensdk:wechat-sdk-android`
 
 ## 📁 项目结构
 
 ```
-app/src/main/java/club/sshnuke/cnbapp/
-├── CNBApplication.kt          # 应用入口，初始化网络/令牌/微信 SDK
+app/src/main/java/top/maimaioo/cnbapp/android/
+├── CNBApplication.kt          # 应用入口，初始化网络与加密令牌存储
 ├── MainActivity.kt             # 主 Activity，承载导航
 ├── auth/
 │   └── OAuthManager.kt         # CNB OAuth 2.0 授权流程
@@ -46,37 +43,29 @@ app/src/main/java/club/sshnuke/cnbapp/
 │   ├── screens/                # 登录、首页、仓库、Issue、PR、代码浏览等
 │   ├── theme/
 │   └── viewmodel/              # AuthViewModel、MainViewModel 等
-└── wx/WeChatHelper.kt          # 微信 SDK 封装
-└── wxapi/WXEntryActivity.kt    # 微信回调 Activity
 ```
 
 ## ⚙️ 配置指南（必读）
 
-### 1. 微信开放平台
+### 1. CNB OAuth 应用
 
-1. 前往 [微信开放平台](https://open.weixin.qq.com) 注册应用，获取 **AppID**
-2. 在 `app/build.gradle.kts` 的 `buildConfigField` 或 `gradle.properties` 中填写 `WECHAT_APP_ID`
-3. 微信 SDK 回调要求 `WXEntryActivity` 位于 `wxapi` 包下（已内置）
-
-> ⚠️ 微信登录后需由你的**后端服务**将微信 `code` 换取用户 openid/unionid，再绑定到 CNB 账号换取 CNB token。本仓库已接入微信 SDK 并回调 `code`，绑定逻辑需对接你的业务后端。
-
-### 2. CNB OAuth 应用
-
-1. 向 CNB 运营管理员申请注册 OAuth 应用，获取 `client_id` / `client_secret` 与回调地址
+1. 向 CNB 管理员登记原生 public client，获取 `client_id` 并登记精确回调地址。Android 不配置 `client_secret`
 2. 在 `gradle.properties` 中配置：
 
 ```properties
 # CNB OAuth
 CNB_OAUTH_CLIENT_ID=你的client_id
-CNB_OAUTH_CLIENT_SECRET=你的client_secret
-CNB_OAUTH_REDIRECT_URI=cnbapp://oauth/callback
-# 微信
-WECHAT_APP_ID=你的微信AppID
+CNB_OAUTH_REDIRECT_URI=top.maimaioo.cnbapp.android://oauth/callback
 ```
 
-3. 授权回调使用 Deep Link `cnbapp://oauth/callback`，已配置在 `AndroidManifest.xml`
+3. Android 标识为 `top.maimaioo.cnbapp.android`，回调为 `top.maimaioo.cnbapp.android://oauth/callback`。Manifest 的 scheme、host、path 与 BuildConfig 均由这一 URI 配置生成。
+4. CNB 尚需确认接受此完整自定义 URI Scheme 并按完整地址精确匹配。令牌交换、刷新与撤销请求只发送 public client 的 `client_id`，不发送 secret 或 Basic 凭据。
 
-### 3. 构建运行
+微信 SDK 相关源码暂留作后续开发，但未完成服务端身份交换与 CNB 账号绑定；当前应用不注册微信回调 Activity、不显示微信登录入口，也不将微信登录作为可用功能。若后续恢复该能力，微信开放平台登记的 Android 包名应为 `top.maimaioo.cnbapp.android`，并需重新核验发布签名。
+
+Debug 构建包含独立的演示截图页面，页面标有“Debug 功能预览”，使用静态演示数据，不读取或修改正式登录状态。该 Activity 只声明在 Debug Manifest 中，不进入 Release APK。
+
+### 2. 构建运行
 
 使用 **Android Studio**（Hedgehog 及以上）打开项目，等待 Gradle 同步后直接运行：
 
@@ -86,6 +75,18 @@ WECHAT_APP_ID=你的微信AppID
 ```
 
 产物位于 `app/build/outputs/apk/debug/`。
+
+### 3. CI/CD
+
+仓库根目录的 `.cnb.yml` 提供 CNB 云原生构建流水线：
+
+- Pull Request：仅运行 OAuth 单元测试，不生成 APK；CNB 使用预合并 Commit 验证合并结果。
+- `main` 推送：合并后的主分支运行 CI 单元测试，不自动发布 Debug 或 Release 软件。
+- 非 `main` 开发分支推送：先运行 CI 单元测试，再构建、校验并附加最新 Debug APK。
+- 推送 Tag：运行 CI、构建 Release，创建 CNB Release 并上传 unsigned APK。
+- `$: vscode`：使用 `default-code-env` 作为 CNB 云原生开发环境，并提供 VS Code 与 Docker 服务。
+
+Gradle 依赖通过 `docker:cache` 缓存，`versionBy` 绑定 Gradle Wrapper、Gradle 配置和模块构建脚本；这些文件变化时会自动生成新的缓存版本。Release 当前是 unsigned APK，正式分发前应接入受控签名密钥，不应将 keystore 或密码提交到仓库。
 
 ## 🔌 覆盖的 CNB Open API
 

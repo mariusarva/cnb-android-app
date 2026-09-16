@@ -1,16 +1,199 @@
-# CNB 云原生构建流水线配置
-# 在 CNB 平台使用带 Android SDK 的环境构建并产出 debug APK 制品
+# CNB 云原生构建流水线
+#
+# 触发策略：
+# - Pull Request：仅执行 CI，验证预合并代码，不打包 APK
+# - main push：合并后的主分支仅执行 CI
+# - 非 main 分支 push：执行 CI，并构建、校验、附加最新 Debug APK
+# - Tag push：执行 Release CI/CD，创建 Release 并上传 unsigned APK
+# - vscode：使用默认开发环境配置
 
 main:
-  push:
-    - name: build-apk
+  pull_request:
+    - name: pull-request-check
       runner:
         cpus: 8
       docker:
         image: cnbcool/android-sdk:latest
+        volumes:
+          - main:/root/.gradle:copy-on-write-read-only
       stages:
-        - name: build
+        - name: prepare-gradle-cache
+          type: docker:cache
+          options:
+            dockerfile: .cnb/android-gradle-cache.Dockerfile
+            by:
+              - .cnb/android-gradle-cache.Dockerfile
+              - gradlew
+              - gradle/wrapper/gradle-wrapper.jar
+              - gradle/wrapper/gradle-wrapper.properties
+              - gradle.properties
+              - settings.gradle.kts
+              - build.gradle.kts
+              - app/build.gradle.kts
+            versionBy:
+              - .cnb/android-gradle-cache.Dockerfile
+              - gradlew
+              - gradle/wrapper/gradle-wrapper.jar
+              - gradle/wrapper/gradle-wrapper.properties
+              - gradle.properties
+              - settings.gradle.kts
+              - build.gradle.kts
+              - app/build.gradle.kts
+          exports:
+            name: CNB_ANDROID_GRADLE_CACHE_IMAGE
+        - name: ci-tests
+          image: $CNB_ANDROID_GRADLE_CACHE_IMAGE
           script: |
-            echo "开始构建 CNB Android 客户端"
-            ./gradlew assembleDebug --no-daemon
-          timeout: 30m
+            ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+  push:
+    - name: main-validation
+      runner:
+        cpus: 8
+      docker:
+        image: cnbcool/android-sdk:latest
+        volumes:
+          - main:/root/.gradle:copy-on-write
+      stages:
+        - name: prepare-gradle-cache
+          type: docker:cache
+          options:
+            dockerfile: .cnb/android-gradle-cache.Dockerfile
+            by:
+              - .cnb/android-gradle-cache.Dockerfile
+              - gradlew
+              - gradle/wrapper/gradle-wrapper.jar
+              - gradle/wrapper/gradle-wrapper.properties
+              - gradle.properties
+              - settings.gradle.kts
+              - build.gradle.kts
+              - app/build.gradle.kts
+            versionBy:
+              - .cnb/android-gradle-cache.Dockerfile
+              - gradlew
+              - gradle/wrapper/gradle-wrapper.jar
+              - gradle/wrapper/gradle-wrapper.properties
+              - gradle.properties
+              - settings.gradle.kts
+              - build.gradle.kts
+              - app/build.gradle.kts
+          exports:
+            name: CNB_ANDROID_GRADLE_CACHE_IMAGE
+        - name: ci-tests
+          image: $CNB_ANDROID_GRADLE_CACHE_IMAGE
+          script: |
+            ./gradlew testDebugUnitTest --no-daemon --stacktrace
+
+$:
+  vscode:
+    - docker:
+        image: docker.cnb.cool/wuyin.keji/dockerenv/default-code-env
+      services:
+        - vscode
+        - docker
+
+  push:
+    - name: development-ci-cd
+      runner:
+        cpus: 8
+      docker:
+        image: cnbcool/android-sdk:latest
+        volumes:
+          - main:/root/.gradle:copy-on-write
+      stages:
+        - name: prepare-gradle-cache
+          type: docker:cache
+          options:
+            dockerfile: .cnb/android-gradle-cache.Dockerfile
+            by:
+              - .cnb/android-gradle-cache.Dockerfile
+              - gradlew
+              - gradle/wrapper/gradle-wrapper.jar
+              - gradle/wrapper/gradle-wrapper.properties
+              - gradle.properties
+              - settings.gradle.kts
+              - build.gradle.kts
+              - app/build.gradle.kts
+            versionBy:
+              - .cnb/android-gradle-cache.Dockerfile
+              - gradlew
+              - gradle/wrapper/gradle-wrapper.jar
+              - gradle/wrapper/gradle-wrapper.properties
+              - gradle.properties
+              - settings.gradle.kts
+              - build.gradle.kts
+              - app/build.gradle.kts
+          exports:
+            name: CNB_ANDROID_GRADLE_CACHE_IMAGE
+        - name: ci-tests
+          image: $CNB_ANDROID_GRADLE_CACHE_IMAGE
+          script: |
+            ./gradlew testDebugUnitTest --no-daemon --stacktrace
+        - name: cd-debug-build
+          image: $CNB_ANDROID_GRADLE_CACHE_IMAGE
+          script: |
+            ./gradlew assembleDebug --no-daemon --stacktrace
+        - name: verify-debug-package
+          script: |
+            ./.cnb/verify-apk.sh app/build/outputs/apk/debug/app-debug.apk debug
+        - name: upload-debug-apk
+          image: cnbcool/attachments:latest
+          settings:
+            attachments:
+              - app/build/outputs/apk/debug/app-debug.apk
+
+  tag_push:
+    - name: tagged-release
+      runner:
+        cpus: 8
+      docker:
+        image: cnbcool/android-sdk:latest
+        volumes:
+          - main:/root/.gradle:copy-on-write
+      stages:
+        - name: prepare-gradle-cache
+          type: docker:cache
+          options:
+            dockerfile: .cnb/android-gradle-cache.Dockerfile
+            by:
+              - .cnb/android-gradle-cache.Dockerfile
+              - gradlew
+              - gradle/wrapper/gradle-wrapper.jar
+              - gradle/wrapper/gradle-wrapper.properties
+              - gradle.properties
+              - settings.gradle.kts
+              - build.gradle.kts
+              - app/build.gradle.kts
+            versionBy:
+              - .cnb/android-gradle-cache.Dockerfile
+              - gradlew
+              - gradle/wrapper/gradle-wrapper.jar
+              - gradle/wrapper/gradle-wrapper.properties
+              - gradle.properties
+              - settings.gradle.kts
+              - build.gradle.kts
+              - app/build.gradle.kts
+          exports:
+            name: CNB_ANDROID_GRADLE_CACHE_IMAGE
+        - name: test-and-release-build
+          image: $CNB_ANDROID_GRADLE_CACHE_IMAGE
+          script: |
+            ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
+        - name: verify-release-package
+          script: |
+            ./.cnb/verify-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk release
+        - name: create-release
+          type: git:release
+          options:
+            title: CNB Android App $CNB_BRANCH
+            description: |
+              CNB Android App $CNB_BRANCH
+
+              本软件为第三方开发的非官方客户端，与 CNB 官方无关。
+              当前构建产物为 unsigned Release APK，正式分发前需要使用受控签名流程签名。
+            latest: true
+        - name: upload-release-apk
+          image: cnbcool/attachments:latest
+          settings:
+            attachments:
+              - app/build/outputs/apk/release/app-release-unsigned.apk

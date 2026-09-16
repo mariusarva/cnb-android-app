@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,12 +7,27 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+val cnbOAuthRedirectUri = providers.gradleProperty("CNB_OAUTH_REDIRECT_URI")
+    .getOrElse("top.maimaioo.cnbapp.android://oauth/callback")
+val parsedCnbOAuthRedirectUri = runCatching { URI(cnbOAuthRedirectUri) }
+    .getOrElse { throw GradleException("CNB_OAUTH_REDIRECT_URI must be an absolute URI") }
+require(
+    parsedCnbOAuthRedirectUri.isAbsolute &&
+        !parsedCnbOAuthRedirectUri.scheme.isNullOrBlank() &&
+        !parsedCnbOAuthRedirectUri.host.isNullOrBlank() &&
+        parsedCnbOAuthRedirectUri.rawPath == "/callback" &&
+        parsedCnbOAuthRedirectUri.rawUserInfo == null &&
+        parsedCnbOAuthRedirectUri.port == -1 &&
+        parsedCnbOAuthRedirectUri.rawQuery == null &&
+        parsedCnbOAuthRedirectUri.rawFragment == null
+) { "CNB_OAUTH_REDIRECT_URI must have a scheme, host, and /callback path only" }
+
 android {
-    namespace = "club.sshnuke.cnbapp"
+    namespace = "top.maimaioo.cnbapp.android"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "club.sshnuke.cnbapp"
+        applicationId = "top.maimaioo.cnbapp.android"
         minSdk = 24
         targetSdk = 34
         versionCode = 1
@@ -21,10 +38,13 @@ android {
             useSupportLibrary = true
         }
 
-        // CNB OAuth 配置占位符，可在 gradle.properties 中覆盖
+        manifestPlaceholders["cnbOAuthRedirectScheme"] = parsedCnbOAuthRedirectUri.scheme
+        manifestPlaceholders["cnbOAuthRedirectHost"] = parsedCnbOAuthRedirectUri.host
+        manifestPlaceholders["cnbOAuthRedirectPath"] = parsedCnbOAuthRedirectUri.rawPath
+
+        // CNB 原生 public client 配置，可在本机 gradle.properties 中覆盖
         buildConfigField("String", "CNB_OAUTH_CLIENT_ID", "\"${project.findProperty("CNB_OAUTH_CLIENT_ID") ?: "YOUR_CLIENT_ID"}\"")
-        buildConfigField("String", "CNB_OAUTH_CLIENT_SECRET", "\"${project.findProperty("CNB_OAUTH_CLIENT_SECRET") ?: "YOUR_CLIENT_SECRET"}\"")
-        buildConfigField("String", "CNB_OAUTH_REDIRECT_URI", "\"${project.findProperty("CNB_OAUTH_REDIRECT_URI") ?: "cnbapp://oauth/callback"}\"")
+        buildConfigField("String", "CNB_OAUTH_REDIRECT_URI", "\"$cnbOAuthRedirectUri\"")
         // 微信开放平台 AppId
         buildConfigField("String", "WECHAT_APP_ID", "\"${project.findProperty("WECHAT_APP_ID") ?: "YOUR_WECHAT_APP_ID"}\"")
         buildConfigField("String", "CNB_API_BASE_URL", "\"https://api.cnb.cool\"")
@@ -96,8 +116,9 @@ dependencies {
 
     // 安全存储令牌
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("com.google.errorprone:error_prone_annotations:2.27.1")
 
-    // 微信登录 SDK
+    // 微信 SDK 暂保留供后续服务端绑定接入，当前应用不开放微信登录入口
     implementation("com.tencent.mm.opensdk:wechat-sdk-android:6.8.0")
 
     // 测试
