@@ -9,6 +9,11 @@ plugins {
 
 val cnbOAuthRedirectUri = providers.gradleProperty("CNB_OAUTH_REDIRECT_URI")
     .getOrElse("top.maimaioo.cnbapp.android://oauth/callback")
+val cnbUpdateApiBaseUrl = providers.gradleProperty("CNB_UPDATE_API_BASE_URL")
+    .getOrElse("https://auth.maimaioo.top/")
+require(cnbUpdateApiBaseUrl.endsWith('/')) {
+    "CNB_UPDATE_API_BASE_URL must end with / for Retrofit"
+}
 val parsedCnbOAuthRedirectUri = runCatching { URI(cnbOAuthRedirectUri) }
     .getOrElse { throw GradleException("CNB_OAUTH_REDIRECT_URI must be an absolute URI") }
 require(
@@ -49,6 +54,7 @@ android {
         buildConfigField("String", "WECHAT_APP_ID", "\"${project.findProperty("WECHAT_APP_ID") ?: "YOUR_WECHAT_APP_ID"}\"")
         buildConfigField("String", "CNB_API_BASE_URL", "\"https://api.cnb.cool\"")
         buildConfigField("String", "CNB_WEB_BASE_URL", "\"https://cnb.cool\"")
+        buildConfigField("String", "CNB_UPDATE_API_BASE_URL", "\"$cnbUpdateApiBaseUrl\"")
     }
 
     buildTypes {

@@ -19,7 +19,10 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
  * 登录页：当前开放 CNB OAuth 授权登录。
  */
 @Composable
-fun LoginScreen(authViewModel: AuthViewModel) {
+fun LoginScreen(
+    authViewModel: AuthViewModel,
+    onOpenUpdate: () -> Unit,
+) {
     val loading by authViewModel.loading.collectAsState()
     val authorizing by authViewModel.isAuthorizing.collectAsState()
     val error by authViewModel.error.collectAsState()
@@ -110,6 +113,10 @@ fun LoginScreen(authViewModel: AuthViewModel) {
                     color = MaterialTheme.colorScheme.error,
                     fontSize = 13.sp
                 )
+            }
+
+            TextButton(onClick = onOpenUpdate) {
+                Text("检查应用更新")
             }
 
         }

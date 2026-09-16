@@ -56,16 +56,44 @@ app/src/main/java/top/maimaioo/cnbapp/android/
 # CNB OAuth
 CNB_OAUTH_CLIENT_ID=你的client_id
 CNB_OAUTH_REDIRECT_URI=top.maimaioo.cnbapp.android://oauth/callback
+
+# 更新策略服务（默认值为 https://auth.maimaioo.top/）
+CNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/
 ```
 
 3. Android 标识为 `top.maimaioo.cnbapp.android`，回调为 `top.maimaioo.cnbapp.android://oauth/callback`。Manifest 的 scheme、host、path 与 BuildConfig 均由这一 URI 配置生成。
 4. CNB 尚需确认接受此完整自定义 URI Scheme 并按完整地址精确匹配。令牌交换、刷新与撤销请求只发送 public client 的 `client_id`，不发送 secret 或 Basic 凭据。
 
+OAuth 认证边界：Android 直接访问 CNB 的授权端点 `https://cnb.cool/oauth2/auth`、令牌端点 `https://cnb.cool/oauth2/token` 和撤销端点。流程是“生成 state/verifier → 浏览器授权 → 回调严格校验 state → 使用 code + verifier 换取令牌 → 加密保存令牌”；因此 CNB OAuth 本身不需要增加 `auth.maimaioo.top`，也不能把 CNB `client_secret` 放到这个 Android 应用或自建服务中。
+
 微信 SDK 相关源码暂留作后续开发，但未完成服务端身份交换与 CNB 账号绑定；当前应用不注册微信回调 Activity、不显示微信登录入口，也不将微信登录作为可用功能。若后续恢复该能力，微信开放平台登记的 Android 包名应为 `top.maimaioo.cnbapp.android`，并需重新核验发布签名。
 
 Debug 构建包含独立的演示截图页面，页面标有“Debug 功能预览”，使用静态演示数据，不读取或修改正式登录状态。该 Activity 只声明在 Debug Manifest 中，不进入 Release APK。
 
-### 2. 构建运行
+### 2. 应用更新服务
+
+更新页位于“我的 → 应用更新”。客户端默认检查 Release；邀请码只提交给 `https://auth.maimaioo.top/v1/apps/cnb-android/update/check`，由服务端校验并决定是否开放 Alpha 或 Debug 通道。服务端返回的 `grant_token` 仅以加密形式保存，邀请码不会持久化。
+
+更新服务协议示例：
+
+```http
+POST /v1/apps/cnb-android/update/check
+Content-Type: application/json
+Authorization: Bearer <短期 grant_token>   # 稳定版首次检查可省略
+
+{
+  "package_name": "top.maimaioo.cnbapp.android",
+  "version_code": 1,
+  "platform": "android",
+  "invite_code": "可选"
+}
+```
+
+服务端根据是否有邀请码和授权令牌选择 `stable`、`alpha` 或 `debug`，并返回 `available`、`channel`、`version_name`、`version_code`、`download_url`、`sha256`、`size` 和可选的 `grant_token`。APK 下载后客户端会校验 SHA-256，再交给 Android 系统安装器；普通应用不能静默安装，且新 APK 必须与已安装版本使用同一签名。当前 CI 发布的 unsigned Release 不能作为正式覆盖升级包，发布更新前需要接入受控 Release 签名。
+
+`auth.maimaioo.top` 需要在服务器端保存邀请码规则，并负责从 CNB 获取或代理对应 Release/Alpha/Debug APK 元数据。CNB 访问凭据、邀请码数据库和签名密钥只放在服务器，不进入 APK。该服务是更新授权服务，不是 CNB OAuth 授权服务器，也不应接收或代存 CNB 用户的 access token。
+
+### 3. 构建运行
 
 使用 **Android Studio**（Hedgehog 及以上）打开项目，等待 Gradle 同步后直接运行：
 
@@ -76,7 +104,7 @@ Debug 构建包含独立的演示截图页面，页面标有“Debug 功能预�
 
 产物位于 `app/build/outputs/apk/debug/`。
 
-### 3. CI/CD
+### 4. CI/CD
 
 仓库根目录的 `.cnb.yml` 提供 CNB 云原生构建流水线：
 

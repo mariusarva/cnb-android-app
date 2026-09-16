@@ -1,10 +1,12 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Logout
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -18,6 +20,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
+import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import coil.compose.AsyncImage
 
 /**
@@ -80,6 +83,15 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
         }
 
         Spacer(modifier = Modifier.height(32.dp))
+
+        ListItem(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { navController.navigate(Routes.UPDATE) },
+            headlineContent = { Text("应用更新") },
+            supportingContent = { Text("检查 Release，或使用邀请码获取 Alpha / Debug") },
+            leadingContent = { Icon(Icons.Filled.SystemUpdate, contentDescription = null) },
+        )
 
         // 关于
         Card(modifier = Modifier.fillMaxWidth()) {

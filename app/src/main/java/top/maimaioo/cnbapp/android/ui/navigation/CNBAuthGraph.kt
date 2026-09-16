@@ -13,6 +13,7 @@ import top.maimaioo.cnbapp.android.ui.screens.LoginScreen
 import top.maimaioo.cnbapp.android.ui.screens.MainScreen
 import top.maimaioo.cnbapp.android.ui.screens.PullRequestDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.RepoDetailScreen
+import top.maimaioo.cnbapp.android.ui.screens.UpdateScreen
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 
 /** 导航路由定义 */
@@ -23,6 +24,7 @@ object Routes {
     const val ISSUE_DETAIL = "issue/{repoPath}/{number}"
     const val PR_DETAIL = "pr/{repoPath}/{number}"
     const val CODE_BROWSER = "code/{repoPath}/{ref?}/{path?}"
+    const val UPDATE = "update"
 }
 
 /**
@@ -51,10 +53,16 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
         startDestination = if (isLoggedIn) Routes.MAIN else Routes.LOGIN
     ) {
         composable(Routes.LOGIN) {
-            LoginScreen(authViewModel = authViewModel)
+            LoginScreen(
+                authViewModel = authViewModel,
+                onOpenUpdate = { navController.navigate(Routes.UPDATE) },
+            )
         }
         composable(Routes.MAIN) {
             MainScreen(navController = navController, authViewModel = authViewModel)
+        }
+        composable(Routes.UPDATE) {
+            UpdateScreen(navController = navController)
         }
         composable(Routes.REPO_DETAIL) { entry ->
             val repoPath = entry.arguments?.getString("repoPath").orEmpty()
