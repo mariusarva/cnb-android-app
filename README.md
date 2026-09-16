@@ -86,7 +86,7 @@ Debug 构建包含独立的演示截图页面，页面标有“Debug 功能预�
 - 推送 Tag：运行 CI、构建 Release，创建 CNB Release 并上传 unsigned APK。
 - `$: vscode`：使用 `default-code-env` 作为 CNB 云原生开发环境，并提供 VS Code 与 Docker 服务。
 
-Gradle 依赖通过 `docker:cache` 缓存，`versionBy` 绑定 Gradle Wrapper、Gradle 配置和模块构建脚本；这些文件变化时会自动生成新的缓存版本。Release 当前是 unsigned APK，正式分发前应接入受控签名密钥，不应将 keystore 或密码提交到仓库。
+Android 构建镜像由 `.cnb/android-build.Dockerfile` 在 CNB 流水线中自行构建，不依赖不存在的 `cnbcool/android-sdk`。镜像会安装 JDK 17、Android SDK command-line tools、Platform 34、Build Tools 34.0.0 和 Platform Tools；Gradle 依赖通过同一 `docker:cache` 镜像缓存，`versionBy` 绑定 Dockerfile、Gradle Wrapper、Gradle 配置和模块构建脚本。Release 当前是 unsigned APK，正式分发前应接入受控签名密钥，不应将 keystore 或密码提交到仓库。
 
 ## 🔌 覆盖的 CNB Open API
 
