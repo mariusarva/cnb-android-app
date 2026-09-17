@@ -411,3 +411,6 @@ app/build/
 # OAuth 申请材料、工作簿和截图，仅保留在本地
 /docs/oauth-application/
 /outputs/
+
+### CNB pipeline build-env (secrets at runtime) ###
+.cnb/build-env/
