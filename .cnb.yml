@@ -5,7 +5,7 @@
 # - main push：合并后的主分支仅执行 CI
 # - 非 main 分支 push：执行 CI，并构建、校验、附加最新 Debug APK
 # - Tag push：执行 Release CI/CD，创建 Release 并上传 unsigned APK
-# - Android 构建镜像：由 .cnb/android-build.Dockerfile 在流水线中自行构建
+# - Android 构建镜像：由 .cnb/Dockerfile 在流水线中自行构建
 # - vscode：使用默认开发环境配置
 #
 # 构建变量：CNB_OAUTH_CLIENT_ID、CNB_OAUTH_REDIRECT_URI、CNB_UPDATE_API_BASE_URL
@@ -24,9 +24,9 @@ main:
         - name: prepare-gradle-cache
           type: docker:cache
           options:
-            dockerfile: .cnb/android-build.Dockerfile
+            dockerfile: .cnb/Dockerfile
             by:
-              - .cnb/android-build.Dockerfile
+              - .cnb/Dockerfile
               - gradlew
               - gradle/wrapper/gradle-wrapper.jar
               - gradle/wrapper/gradle-wrapper.properties
@@ -35,7 +35,7 @@ main:
               - build.gradle.kts
               - app/build.gradle.kts
             versionBy:
-              - .cnb/android-build.Dockerfile
+              - .cnb/Dockerfile
               - gradlew
               - gradle/wrapper/gradle-wrapper.jar
               - gradle/wrapper/gradle-wrapper.properties
@@ -62,9 +62,9 @@ main:
         - name: prepare-gradle-cache
           type: docker:cache
           options:
-            dockerfile: .cnb/android-build.Dockerfile
+            dockerfile: .cnb/Dockerfile
             by:
-              - .cnb/android-build.Dockerfile
+              - .cnb/Dockerfile
               - gradlew
               - gradle/wrapper/gradle-wrapper.jar
               - gradle/wrapper/gradle-wrapper.properties
@@ -73,7 +73,7 @@ main:
               - build.gradle.kts
               - app/build.gradle.kts
             versionBy:
-              - .cnb/android-build.Dockerfile
+              - .cnb/Dockerfile
               - gradlew
               - gradle/wrapper/gradle-wrapper.jar
               - gradle/wrapper/gradle-wrapper.properties
@@ -108,9 +108,9 @@ $:
         - name: prepare-gradle-cache
           type: docker:cache
           options:
-            dockerfile: .cnb/android-build.Dockerfile
+            dockerfile: .cnb/Dockerfile
             by:
-              - .cnb/android-build.Dockerfile
+              - .cnb/Dockerfile
               - gradlew
               - gradle/wrapper/gradle-wrapper.jar
               - gradle/wrapper/gradle-wrapper.properties
@@ -119,7 +119,7 @@ $:
               - build.gradle.kts
               - app/build.gradle.kts
             versionBy:
-              - .cnb/android-build.Dockerfile
+              - .cnb/Dockerfile
               - gradlew
               - gradle/wrapper/gradle-wrapper.jar
               - gradle/wrapper/gradle-wrapper.properties
@@ -165,9 +165,9 @@ $:
         - name: prepare-gradle-cache
           type: docker:cache
           options:
-            dockerfile: .cnb/android-build.Dockerfile
+            dockerfile: .cnb/Dockerfile
             by:
-              - .cnb/android-build.Dockerfile
+              - .cnb/Dockerfile
               - gradlew
               - gradle/wrapper/gradle-wrapper.jar
               - gradle/wrapper/gradle-wrapper.properties
@@ -176,7 +176,7 @@ $:
               - build.gradle.kts
               - app/build.gradle.kts
             versionBy:
-              - .cnb/android-build.Dockerfile
+              - .cnb/Dockerfile
               - gradlew
               - gradle/wrapper/gradle-wrapper.jar
               - gradle/wrapper/gradle-wrapper.properties
