@@ -57,20 +57,22 @@ class UpdateRepositoryTest {
     }
 
     @Test(expected = InvalidUpdateManifestException::class)
-    fun manifestWithoutHttpsAndChecksumIsRejected() = runBlocking {
-        UpdateRepository(
-            FakeUpdateApi(
-                UpdateCheckResponse(
-                    available = true,
-                    versionName = "1.1.0",
-                    versionCode = 2,
-                    downloadUrl = "http://downloads.example.test/cnbapp.apk",
-                    sha256 = "not-a-sha256",
+    fun manifestWithoutHttpsAndChecksumIsRejected() {
+        runBlocking {
+            UpdateRepository(
+                FakeUpdateApi(
+                    UpdateCheckResponse(
+                        available = true,
+                        versionName = "1.1.0",
+                        versionCode = 2,
+                        downloadUrl = "http://downloads.example.test/cnbapp.apk",
+                        sha256 = "not-a-sha256",
+                    ),
                 ),
-            ),
-            MemoryGrantStore(),
-            currentVersionCode = 1,
-        ).check()
+                MemoryGrantStore(),
+                currentVersionCode = 1,
+            ).check()
+        }
     }
 
     private class FakeUpdateApi(
