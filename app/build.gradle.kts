@@ -7,10 +7,17 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+val cnbOAuthClientId = providers.gradleProperty("CNB_OAUTH_CLIENT_ID")
+    .orElse(providers.environmentVariable("CNB_OAUTH_CLIENT_ID"))
+    .getOrElse("YOUR_CLIENT_ID")
 val cnbOAuthRedirectUri = providers.gradleProperty("CNB_OAUTH_REDIRECT_URI")
+    .orElse(providers.environmentVariable("CNB_OAUTH_REDIRECT_URI"))
     .getOrElse("top.maimaioo.cnbapp.android://oauth/callback")
 val cnbUpdateApiBaseUrl = providers.gradleProperty("CNB_UPDATE_API_BASE_URL")
+    .orElse(providers.environmentVariable("CNB_UPDATE_API_BASE_URL"))
     .getOrElse("https://auth.maimaioo.top/")
+fun String.asBuildConfigString(): String =
+    "\"${replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")}\""
 require(cnbUpdateApiBaseUrl.endsWith('/')) {
     "CNB_UPDATE_API_BASE_URL must end with / for Retrofit"
 }
@@ -47,14 +54,14 @@ android {
         manifestPlaceholders["cnbOAuthRedirectHost"] = parsedCnbOAuthRedirectUri.host
         manifestPlaceholders["cnbOAuthRedirectPath"] = parsedCnbOAuthRedirectUri.rawPath
 
-        // CNB 原生 public client 配置，可在本机 gradle.properties 中覆盖
-        buildConfigField("String", "CNB_OAUTH_CLIENT_ID", "\"${project.findProperty("CNB_OAUTH_CLIENT_ID") ?: "YOUR_CLIENT_ID"}\"")
-        buildConfigField("String", "CNB_OAUTH_REDIRECT_URI", "\"$cnbOAuthRedirectUri\"")
+        // 可通过 -P 参数或同名环境变量注入；client_id 会随 public client APK 发布。
+        buildConfigField("String", "CNB_OAUTH_CLIENT_ID", cnbOAuthClientId.asBuildConfigString())
+        buildConfigField("String", "CNB_OAUTH_REDIRECT_URI", cnbOAuthRedirectUri.asBuildConfigString())
         // 微信开放平台 AppId
         buildConfigField("String", "WECHAT_APP_ID", "\"${project.findProperty("WECHAT_APP_ID") ?: "YOUR_WECHAT_APP_ID"}\"")
         buildConfigField("String", "CNB_API_BASE_URL", "\"https://api.cnb.cool\"")
         buildConfigField("String", "CNB_WEB_BASE_URL", "\"https://cnb.cool\"")
-        buildConfigField("String", "CNB_UPDATE_API_BASE_URL", "\"$cnbUpdateApiBaseUrl\"")
+        buildConfigField("String", "CNB_UPDATE_API_BASE_URL", cnbUpdateApiBaseUrl.asBuildConfigString())
     }
 
     buildTypes {

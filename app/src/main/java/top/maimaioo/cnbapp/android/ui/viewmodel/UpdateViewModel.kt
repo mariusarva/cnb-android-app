@@ -139,13 +139,14 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
     fun install(context: Context): InstallResult? {
         val apk = downloadedApk ?: return null
         return try {
-            when (val result = ApkInstaller.install(context, apk)) {
+            val installResult = ApkInstaller.install(context, apk)
+            when (installResult) {
                 InstallResult.PermissionRequired -> {
                     _state.update { it.copy(error = "请在系统设置中允许本应用安装未知来源应用，然后再次点击安装") }
                 }
                 InstallResult.Started -> Unit
             }
-            result
+            installResult
         } catch (_: Exception) {
             _state.update { it.copy(error = "无法打开系统安装器") }
             null

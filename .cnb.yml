@@ -7,6 +7,9 @@
 # - Tag push：执行 Release CI/CD，创建 Release 并上传 unsigned APK
 # - Android 构建镜像：由 .cnb/android-build.Dockerfile 在流水线中自行构建
 # - vscode：使用默认开发环境配置
+#
+# 构建变量：CNB_OAUTH_CLIENT_ID、CNB_OAUTH_REDIRECT_URI、CNB_UPDATE_API_BASE_URL
+# 可由 CNB 共享变量/密钥仓库注入，Gradle 自动读取同名环境变量；不要把真实值写入此文件。
 
 main:
   pull_request:

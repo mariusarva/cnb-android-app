@@ -50,16 +50,33 @@ app/src/main/java/top/maimaioo/cnbapp/android/
 ### 1. CNB OAuth 应用
 
 1. 向 CNB 管理员登记原生 public client，获取 `client_id` 并登记精确回调地址。Android 不配置 `client_secret`
-2. 在 `gradle.properties` 中配置：
+2. 本地构建时通过 Gradle 参数或同名环境变量配置。不要把个人配置写入并提交仓库中的 `gradle.properties`：
 
-```properties
+```bash
 # CNB OAuth
-CNB_OAUTH_CLIENT_ID=你的client_id
-CNB_OAUTH_REDIRECT_URI=top.maimaioo.cnbapp.android://oauth/callback
+export CNB_OAUTH_CLIENT_ID=你的client_id
+export CNB_OAUTH_REDIRECT_URI=top.maimaioo.cnbapp.android://oauth/callback
 
 # 更新策略服务（默认值为 https://auth.maimaioo.top/）
-CNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/
+export CNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/
+
+./gradlew assembleDebug
 ```
+
+也可以使用命令行参数：
+
+```bash
+./gradlew \
+  -PCNB_OAUTH_CLIENT_ID=你的client_id \
+  -PCNB_OAUTH_REDIRECT_URI=top.maimaioo.cnbapp.android://oauth/callback \
+  -PCNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/ \
+  assembleDebug
+```
+
+在 CNB 流水线中，将 `CNB_OAUTH_CLIENT_ID`、`CNB_OAUTH_REDIRECT_URI` 和
+`CNB_UPDATE_API_BASE_URL` 注入为同名环境变量，Gradle 会自动读取。它们可以由 CNB 共享变量/密钥仓库集中提供，作为 Android、iOS 和其他客户端仓库的统一配置来源，避免每个仓库重复维护。
+其中 `CNB_OAUTH_CLIENT_ID` 是原生 public client 的公开标识，不是 `client_secret`；它最终会被编译进 APK，集中存储的作用是统一维护，不是隐藏它。`CNB_UPDATE_API_BASE_URL` 也不是秘密；`CNB_OAUTH_REDIRECT_URI` 则必须按平台分别配置并精确匹配，不能因为共用配置仓库而让所有平台使用同一个回调地址。
+真正的敏感值，例如未来的 Release 签名密钥、上传凭据或服务端 secret，也可以由 CNB 密钥仓库注入，但不能进入 APK 或打印到 CI 日志。
 
 3. Android 标识为 `top.maimaioo.cnbapp.android`，回调为 `top.maimaioo.cnbapp.android://oauth/callback`。Manifest 的 scheme、host、path 与 BuildConfig 均由这一 URI 配置生成。
 4. CNB 尚需确认接受此完整自定义 URI Scheme 并按完整地址精确匹配。令牌交换、刷新与撤销请求只发送 public client 的 `client_id`，不发送 secret 或 Basic 凭据。
@@ -73,6 +90,8 @@ Debug 构建包含独立的演示截图页面，页面标有“Debug 功能预�
 ### 2. 应用更新服务
 
 更新页位于“我的 → 应用更新”。客户端默认检查 Release；邀请码只提交给 `https://auth.maimaioo.top/v1/apps/cnb-android/update/check`，由服务端校验并决定是否开放 Alpha 或 Debug 通道。服务端返回的 `grant_token` 仅以加密形式保存，邀请码不会持久化。
+
+当前应用仍处于 Debug 迭代阶段，`auth.maimaioo.top` 更新授权服务尚未部署；客户端暂不执行 Alpha 安装后的首次启动资格激活。未来正式分发 Alpha 时，再由服务端验证内测资格并决定是否允许继续使用和更新。
 
 更新服务协议示例：
 
@@ -117,6 +136,8 @@ Authorization: Bearer <短期 grant_token>   # 稳定版首次检查可省略
 Android 构建镜像由 `.cnb/android-build.Dockerfile` 在 CNB 流水线中自行构建，基础镜像使用 Debian Bookworm，目标架构固定为 `linux/amd64`，不依赖不存在的 `cnbcool/android-sdk`。流水线执行容器也使用 Debian；镜像会安装 JDK 17、Android SDK command-line tools、Platform 34、Build Tools 34.0.0 和 Platform Tools。Gradle 依赖通过同一 `docker:cache` 镜像缓存，`versionBy` 绑定 Dockerfile、Gradle Wrapper、Gradle 配置和模块构建脚本。Release 当前是 unsigned APK，正式分发前应接入受控签名密钥，不应将 keystore 或密码提交到仓库。
 
 流水线中的构建、测试和 APK 校验命令由 `.cnb/run-with-log-upload.sh` 包装。命令输出会先过滤包含常见凭据字段的整行，再保留在 CNB 构建日志中；命令失败时，同一份脱敏输出会上传到 `https://peg.maimaioo.top`，便于定位问题。可通过流水线环境变量 `PEG_LOG_UPLOAD_URL` 覆盖上传地址。Peg 内容按公开 Pastebin 处理，不应在构建输出中打印密钥、令牌或个人数据。日志上传失败不会改变原始命令的退出码。
+
+若构建失败，先查看 CI 中的 Kotlin/Gradle 原始错误；Peg 只保存脱敏后的失败输出，不能作为密钥存储或长期构建日志归档。
 
 ## 🔌 覆盖的 CNB Open API
 
