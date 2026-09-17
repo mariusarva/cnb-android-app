@@ -8,8 +8,10 @@
 # - Android 构建镜像：由 .cnb/Dockerfile 在流水线中自行构建
 # - vscode：使用默认开发环境配置
 #
-# 构建变量：CNB_OAUTH_CLIENT_ID、CNB_OAUTH_REDIRECT_URI、CNB_UPDATE_API_BASE_URL
-# 可由 CNB 共享变量/密钥仓库注入，Gradle 自动读取同名环境变量；不要把真实值写入此文件。
+# 构建变量：CNB_OAUTH_CLIENT_ID、CNB_UPDATE_API_BASE_URL、CNB_OAUTH_REDIRECT_URI_ANDROIDCNB
+# 由密钥仓库 env.cnbapp.yml 通过 imports 注入（脚本中引用时去掉 CNB_ 前缀，
+# 因 CNB_ 为系统保留前缀），映射脚本写入 .cnb/build-env/env.sh 供 Gradle 读取；
+# 不要把真实值写入此文件。
 
 main:
   pull_request:
@@ -20,6 +22,8 @@ main:
         image: debian:bookworm-slim
         volumes:
           - main:/root/.gradle:copy-on-write-read-only
+      imports:
+        - https://cnb.cool/wuyin.keji/Project/api-token-key/-/blob/main/env.cnbapp.yml
       stages:
         - name: prepare-gradle-cache
           type: docker:cache
@@ -45,9 +49,24 @@ main:
               - app/build.gradle.kts
           exports:
             name: ANDROID_BUILD_IMAGE
+        - name: map-env-vars
+          image: alpine:3.20
+          script: |
+            # 密钥文件变量（CNB_OAUTH_*，来自 imports 注入）-> Gradle 约定变量名映射
+            # 写入构建环境文件供后续 stage 加载
+            REDIRECT_URI="$OAUTH_REDIRECT_URI_ANDROIDCNB"
+            CLIENT_ID="$OAUTH_CLIENT_ID"
+            UPDATE_API="$UPDATE_API_BASE_URL"
+            mkdir -p .cnb/build-env
+            printf "%s\n" \
+              "CNB_OAUTH_CLIENT_ID=$CLIENT_ID" \
+              "CNB_OAUTH_REDIRECT_URI=$REDIRECT_URI" \
+              "CNB_UPDATE_API_BASE_URL=$UPDATE_API" \
+              > .cnb/build-env/env.sh
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
+            . ./.cnb/build-env/env.sh
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
   push:
@@ -58,6 +77,8 @@ main:
         image: debian:bookworm-slim
         volumes:
           - main:/root/.gradle:copy-on-write
+      imports:
+        - https://cnb.cool/wuyin.keji/Project/api-token-key/-/blob/main/env.cnbapp.yml
       stages:
         - name: prepare-gradle-cache
           type: docker:cache
@@ -83,9 +104,24 @@ main:
               - app/build.gradle.kts
           exports:
             name: ANDROID_BUILD_IMAGE
+        - name: map-env-vars
+          image: alpine:3.20
+          script: |
+            # 密钥文件变量（CNB_OAUTH_*，来自 imports 注入）-> Gradle 约定变量名映射
+            # 写入构建环境文件供后续 stage 加载
+            REDIRECT_URI="$OAUTH_REDIRECT_URI_ANDROIDCNB"
+            CLIENT_ID="$OAUTH_CLIENT_ID"
+            UPDATE_API="$UPDATE_API_BASE_URL"
+            mkdir -p .cnb/build-env
+            printf "%s\n" \
+              "CNB_OAUTH_CLIENT_ID=$CLIENT_ID" \
+              "CNB_OAUTH_REDIRECT_URI=$REDIRECT_URI" \
+              "CNB_UPDATE_API_BASE_URL=$UPDATE_API" \
+              > .cnb/build-env/env.sh
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
+            . ./.cnb/build-env/env.sh
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
 $:
@@ -104,6 +140,8 @@ $:
         image: debian:bookworm-slim
         volumes:
           - main:/root/.gradle:copy-on-write
+      imports:
+        - https://cnb.cool/wuyin.keji/Project/api-token-key/-/blob/main/env.cnbapp.yml
       stages:
         - name: prepare-gradle-cache
           type: docker:cache
@@ -129,9 +167,24 @@ $:
               - app/build.gradle.kts
           exports:
             name: ANDROID_BUILD_IMAGE
+        - name: map-env-vars
+          image: alpine:3.20
+          script: |
+            # 密钥文件变量（CNB_OAUTH_*，来自 imports 注入）-> Gradle 约定变量名映射
+            # 写入构建环境文件供后续 stage 加载
+            REDIRECT_URI="$OAUTH_REDIRECT_URI_ANDROIDCNB"
+            CLIENT_ID="$OAUTH_CLIENT_ID"
+            UPDATE_API="$UPDATE_API_BASE_URL"
+            mkdir -p .cnb/build-env
+            printf "%s\n" \
+              "CNB_OAUTH_CLIENT_ID=$CLIENT_ID" \
+              "CNB_OAUTH_REDIRECT_URI=$REDIRECT_URI" \
+              "CNB_UPDATE_API_BASE_URL=$UPDATE_API" \
+              > .cnb/build-env/env.sh
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
+            . ./.cnb/build-env/env.sh
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
         - name: cd-debug-build
           image: $ANDROID_BUILD_IMAGE
@@ -161,6 +214,8 @@ $:
         image: debian:bookworm-slim
         volumes:
           - main:/root/.gradle:copy-on-write
+      imports:
+        - https://cnb.cool/wuyin.keji/Project/api-token-key/-/blob/main/env.cnbapp.yml
       stages:
         - name: prepare-gradle-cache
           type: docker:cache
@@ -186,9 +241,24 @@ $:
               - app/build.gradle.kts
           exports:
             name: ANDROID_BUILD_IMAGE
+        - name: map-env-vars
+          image: alpine:3.20
+          script: |
+            # 密钥文件变量（CNB_OAUTH_*，来自 imports 注入）-> Gradle 约定变量名映射
+            # 写入构建环境文件供后续 stage 加载
+            REDIRECT_URI="$OAUTH_REDIRECT_URI_ANDROIDCNB"
+            CLIENT_ID="$OAUTH_CLIENT_ID"
+            UPDATE_API="$UPDATE_API_BASE_URL"
+            mkdir -p .cnb/build-env
+            printf "%s\n" \
+              "CNB_OAUTH_CLIENT_ID=$CLIENT_ID" \
+              "CNB_OAUTH_REDIRECT_URI=$REDIRECT_URI" \
+              "CNB_UPDATE_API_BASE_URL=$UPDATE_API" \
+              > .cnb/build-env/env.sh
         - name: test-and-release-build
           image: $ANDROID_BUILD_IMAGE
           script: |
+            . ./.cnb/build-env/env.sh
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
         - name: verify-release-package
           image: $ANDROID_BUILD_IMAGE
