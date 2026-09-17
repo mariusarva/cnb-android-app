@@ -17,10 +17,10 @@ APP_BASE_NAME=`basename "$0"`
 if [ -n "$JAVA_HOME" ] ; then
     JAVACMD="$JAVA_HOME/bin/java"
 else
-    JAVACMD="java"
+    JAVACMD=`command -v java 2>/dev/null || true`
 fi
 
-if [ ! -x "$JAVACMD" ] ; then
+if [ -z "$JAVACMD" ] || [ ! -x "$JAVACMD" ] ; then
     echo "ERROR: JAVA_HOME is not set and no 'java' command could be found in your PATH." >&2
     exit 1
 fi

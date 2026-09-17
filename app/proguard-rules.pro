@@ -4,11 +4,11 @@
 
 # kotlinx.serialization
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault
--keep,includedescriptorclasses class club.sshnuke.cnbapp.**$$serializer { *; }
--keepclassmembers class club.sshnuke.cnbapp.** {
+-keep,includedescriptorclasses class top.maimaioo.cnbapp.android.**$$serializer { *; }
+-keepclassmembers class top.maimaioo.cnbapp.android.** {
     *** Companion;
 }
--keepclasseswithmembers class club.sshnuke.cnbapp.** {
+-keepclasseswithmembers class top.maimaioo.cnbapp.android.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
 
@@ -23,7 +23,3 @@
 # OkHttp
 -dontwarn okhttp3.**
 -dontwarn okio.**
-
-# WeChat SDK
--keep class com.tencent.mm.opensdk.** { *; }
--keep class com.tencent.wxop.** { *; }
