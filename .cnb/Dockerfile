@@ -51,5 +51,18 @@ COPY app/build.gradle.kts app/build.gradle.kts
 
 # Resolve plugin and app dependencies into the build image. Source files are
 # intentionally excluded so Kotlin/Compose edits do not invalidate this layer.
+# Maven Central 对公共构建出口限流（HTTP 429），settings.gradle.kts 已配置镜像回退；
+# 这里再对预热做有限次重试，避免偶发限流直接导致镜像构建失败。
 RUN chmod +x ./gradlew \
-    && ./gradlew --no-daemon :app:dependencies
+    && for attempt in 1 2 3; do \
+        echo "==> Gradle dependency warm-up attempt ${attempt}/3" \
+        && if ./gradlew --no-daemon :app:dependencies; then \
+            exit 0; \
+        fi; \
+        if [ "${attempt}" -lt 3 ]; then \
+            echo "==> warm-up failed, retrying in 20s" >&2; \
+            sleep 20; \
+        fi; \
+    done; \
+    echo "==> Gradle dependency warm-up failed after 3 attempts" >&2; \
+    exit 1
