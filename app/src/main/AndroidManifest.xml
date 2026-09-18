@@ -27,16 +27,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- CNB OAuth 回调 Deep Link -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
-                <data
-                    android:scheme="${cnbOAuthRedirectScheme}"
-                    android:host="${cnbOAuthRedirectHost}"
-                    android:path="${cnbOAuthRedirectPath}" />
-            </intent-filter>
         </activity>
 
         <provider

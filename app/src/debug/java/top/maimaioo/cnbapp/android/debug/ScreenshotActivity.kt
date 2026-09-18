@@ -160,15 +160,15 @@ private val demoRepos = listOf(
 )
 
 private val demoIssues = listOf(
-    Issue(id = 1, number = 18, title = "接入 OAuth Authorization Code + PKCE", state = "open", comments = 3, author = demoUser),
+    Issue(id = 1, number = 18, title = "接入 OAuth 设备授权模式", state = "open", comments = 3, author = demoUser),
     Issue(id = 2, number = 16, title = "完善仓库代码浏览与分支切换", state = "open", comments = 2, author = demoUser),
     Issue(id = 3, number = 12, title = "优化构建记录状态展示", state = "open", comments = 5, author = demoUser),
 )
 
 private val demoBuilds = listOf(
     Build(sn = "#104", pipeline_name = "Android Debug", status = "success", branch = "main", finished_at = "2026-09-14 16:36"),
-    Build(sn = "#103", pipeline_name = "Unit Tests", status = "success", branch = "oauth-pkce", finished_at = "2026-09-14 15:58"),
-    Build(sn = "#102", pipeline_name = "Lint Check", status = "running", branch = "oauth-pkce"),
+    Build(sn = "#103", pipeline_name = "Unit Tests", status = "success", branch = "oauth-device", finished_at = "2026-09-14 15:58"),
+    Build(sn = "#102", pipeline_name = "Lint Check", status = "running", branch = "oauth-device"),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -343,8 +343,8 @@ private fun ProfileStat(label: String, value: Int) {
 @Composable
 private fun DemoIssueDetail() {
     val comments = listOf(
-        Note(id = 1, author = demoUser, created_at = "2026-09-14 15:20", body = "CNB 已确认支持 public client 与 PKCE。"),
-        Note(id = 2, author = User(username = "reviewer"), created_at = "2026-09-14 16:05", body = "一个 OAuth 应用可以配置多个 redirect_uri。"),
+        Note(id = 1, author = demoUser, created_at = "2026-09-14 15:20", body = "CNB 已确认支持 public client 与设备授权模式。"),
+        Note(id = 2, author = User(username = "reviewer"), created_at = "2026-09-14 16:05", body = "Android 登录改为浏览器设备授权并轮询令牌。"),
     )
     var comment by remember { mutableStateOf("") }
     Scaffold(
@@ -389,13 +389,13 @@ private fun DemoIssueDetail() {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("接入 OAuth Authorization Code + PKCE", modifier = Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("接入 OAuth 设备授权模式", modifier = Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         Text("@${demoUser.username} · #18 · open", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text("使用 public client + PKCE，并对 state 和回调地址进行一次性校验。", fontSize = 14.sp)
+                        Text("使用 public client + RFC 8628 设备授权，在浏览器完成授权后轮询令牌。", fontSize = 14.sp)
                     }
                 }
             }

@@ -4,7 +4,7 @@
 
 ## ✨ 功能特性
 
-- 🔐 **CNB 授权登录**：原生 public client，使用 Authorization Code + PKCE，通过系统浏览器完成授权
+- 🔐 **CNB 授权登录**：原生 public client，使用 OAuth 2.0 Device Authorization Grant，在浏览器完成授权
 - 🏠 **首页**：欢迎卡片、我的组织、最近仓库
 - 📦 **仓库**：仓库列表、仓库详情、代码浏览（目录树 + 文件内容）、分支、Tag
 - 🗂 **任务 Issue**：我创建的 Issue（开启/已关闭）、Issue 详情、发表评论
@@ -49,13 +49,12 @@ app/src/main/java/top/maimaioo/cnbapp/android/
 
 ### 1. CNB OAuth 应用
 
-1. 向 CNB 管理员登记原生 public client，获取 `client_id` 并登记精确回调地址。Android 不配置 `client_secret`
+1. 向 CNB 管理员申请启用设备授权模式并获取原生 public client 的 `client_id`。Android 不配置 `client_secret`
 2. 本地构建时通过 Gradle 参数或同名环境变量配置。不要把个人配置写入并提交仓库中的 `gradle.properties`：
 
 ```bash
 # CNB OAuth
 export CNB_OAUTH_CLIENT_ID=你的client_id
-export CNB_OAUTH_REDIRECT_URI=top.maimaioo.cnbapp.android://oauth/callback
 
 # 更新策略服务（默认值为 https://auth.maimaioo.top/）
 export CNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/
@@ -68,20 +67,16 @@ export CNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/
 ```bash
 ./gradlew \
   -PCNB_OAUTH_CLIENT_ID=你的client_id \
-  -PCNB_OAUTH_REDIRECT_URI=top.maimaioo.cnbapp.android://oauth/callback \
   -PCNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/ \
   assembleDebug
 ```
 
-在 CNB 流水线中，将 `CNB_OAUTH_CLIENT_ID`、`CNB_OAUTH_REDIRECT_URI` 和
-`CNB_UPDATE_API_BASE_URL` 注入为同名环境变量，Gradle 会自动读取。它们可以由 CNB 共享变量/密钥仓库集中提供，作为 Android、iOS 和其他客户端仓库的统一配置来源，避免每个仓库重复维护。
-其中 `CNB_OAUTH_CLIENT_ID` 是原生 public client 的公开标识，不是 `client_secret`；它最终会被编译进 APK，集中存储的作用是统一维护，不是隐藏它。`CNB_UPDATE_API_BASE_URL` 也不是秘密；`CNB_OAUTH_REDIRECT_URI` 则必须按平台分别配置并精确匹配，不能因为共用配置仓库而让所有平台使用同一个回调地址。
-真正的敏感值，例如未来的 Release 签名密钥、上传凭据或服务端 secret，也可以由 CNB 密钥仓库注入，但不能进入 APK 或打印到 CI 日志。
+在 CNB 流水线中，将 `CNB_OAUTH_CLIENT_ID` 和 `CNB_UPDATE_API_BASE_URL` 注入为同名环境变量，Gradle 会自动读取。它们可以由 CNB 共享变量/密钥仓库集中提供，作为 Android、iOS 和其他客户端仓库的统一配置来源，避免每个仓库重复维护。
+其中 `CNB_OAUTH_CLIENT_ID` 是原生 public client 的公开标识，不是 `client_secret`；它最终会被编译进 APK，集中存储的作用是统一维护，不是隐藏它。`CNB_UPDATE_API_BASE_URL` 也不是秘密。真正的敏感值，例如未来的 Release 签名密钥、上传凭据或服务端 secret，不能进入 APK 或打印到 CI 日志。
+3. Android 标识为 `top.maimaioo.cnbapp.android`。设备授权不需要 Android 自定义 URI Scheme 或回调地址。
+4. 设备授权申请请求为 `POST /oauth2/device/auth`，只发送 `client_id`；应用在用户浏览器完成授权后轮询 `POST /oauth2/token`，发送 `grant_type=urn:ietf:params:oauth:grant-type:device_code`、`device_code` 和 `client_id`。令牌交换、刷新与撤销均不发送 `client_secret` 或 Basic 凭据。
 
-3. Android 标识为 `top.maimaioo.cnbapp.android`，回调为 `top.maimaioo.cnbapp.android://oauth/callback`。Manifest 的 scheme、host、path 与 BuildConfig 均由这一 URI 配置生成。
-4. CNB 尚需确认接受此完整自定义 URI Scheme 并按完整地址精确匹配。令牌交换、刷新与撤销请求只发送 public client 的 `client_id`，不发送 secret 或 Basic 凭据。
-
-OAuth 认证边界：Android 直接访问 CNB 的授权端点 `https://cnb.cool/oauth2/auth`、令牌端点 `https://cnb.cool/oauth2/token` 和撤销端点。流程是“生成 state/verifier → 浏览器授权 → 回调严格校验 state → 使用 code + verifier 换取令牌 → 加密保存令牌”；因此 CNB OAuth 本身不需要增加 `auth.maimaioo.top`，也不能把 CNB `client_secret` 放到这个 Android 应用或自建服务中。
+OAuth 认证边界：Android 直接访问 CNB 的设备授权端点、令牌端点和撤销端点。流程是“申请设备码 → 展示 user_code 和授权地址 → 浏览器授权 → 按 RFC 8628 轮询 → 加密保存令牌”；应用不保存 device_code，取消或超时会停止轮询。因此 CNB OAuth 本身不需要增加 `auth.maimaioo.top`，也不能把 CNB `client_secret` 放到这个 Android 应用或自建服务中。
 
 微信 SDK 相关源码暂留作后续开发，但未完成服务端身份交换与 CNB 账号绑定；当前应用不注册微信回调 Activity、不显示微信登录入口，也不将微信登录作为可用功能。若后续恢复该能力，微信开放平台登记的 Android 包名应为 `top.maimaioo.cnbapp.android`，并需重新核验发布签名。
 
