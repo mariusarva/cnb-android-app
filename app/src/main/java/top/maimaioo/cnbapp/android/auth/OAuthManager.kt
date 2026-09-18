@@ -128,6 +128,8 @@ class OAuthManager(
                 else -> throw error
             }
         }
+        @Suppress("UNREACHABLE_CODE")
+        error("Unreachable: poll loop must return a token or throw")
     }
 
     suspend fun refreshToken(): TokenResponse? = withContext(Dispatchers.IO) {
