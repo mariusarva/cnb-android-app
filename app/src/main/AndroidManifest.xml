@@ -9,9 +9,9 @@
     <application
         android:name=".CNBApplication"
         android:allowBackup="false"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@drawable/ic_launcher_mascot"
         android:label="@string/app_name"
-        android:roundIcon="@drawable/ic_launcher_round"
+        android:roundIcon="@drawable/ic_launcher_mascot"
         android:supportsRtl="true"
         android:theme="@style/Theme.CNBApp"
         android:usesCleartextTraffic="false"
