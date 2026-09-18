@@ -183,6 +183,7 @@ $:
         - name: cd-debug-build
           image: $ANDROID_BUILD_IMAGE
           script: |
+            . ./.cnb/build-env/env.sh
             ./.cnb/run-with-log-upload.sh ./gradlew assembleDebug --no-daemon --stacktrace
         - name: verify-debug-package
           image: $ANDROID_BUILD_IMAGE
