@@ -45,6 +45,9 @@ class OAuthDeviceAuthorizationException(
     val description: String? = null,
 ) : IOException("CNB OAuth device authorization failed: $errorCode")
 
+/** Thrown when required public-client configuration is missing (build-time injection). */
+class OAuthConfigurationException(message: String) : IllegalStateException(message)
+
 data class TokenResponse(
     val accessToken: String,
     val refreshToken: String?,
@@ -280,8 +283,10 @@ class OAuthManager(
     }
 
     private fun requireClientId() {
-        require(config.clientId.isNotBlank() && config.clientId != "YOUR_CLIENT_ID") {
-            "CNB OAuth client_id is not configured"
+        if (config.clientId.isBlank() || config.clientId == "YOUR_CLIENT_ID") {
+            throw OAuthConfigurationException(
+                "CNB OAuth client_id 未配置，请通过 CNB_OAUTH_CLIENT_ID 注入后重新打包",
+            )
         }
     }
 

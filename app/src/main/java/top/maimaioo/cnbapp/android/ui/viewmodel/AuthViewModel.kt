@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.auth.DeviceAuthorization
 import top.maimaioo.cnbapp.android.auth.DeviceAuthorizationStatus
+import top.maimaioo.cnbapp.android.auth.OAuthConfigurationException
 import top.maimaioo.cnbapp.android.auth.OAuthDeviceAuthorizationException
 import top.maimaioo.cnbapp.android.auth.OAuthManager
 import top.maimaioo.cnbapp.android.data.model.User
@@ -92,6 +93,11 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                 loadCurrentUser()
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: OAuthConfigurationException) {
+                _deviceAuthorization.value = null
+                _authorizationStatus.value = null
+                _isAuthorizing.value = false
+                _error.value = "应用未配置 CNB client_id，请使用注入 client_id 的构建重新安装。"
             } catch (error: OAuthDeviceAuthorizationException) {
                 _deviceAuthorization.value = null
                 _authorizationStatus.value = null
