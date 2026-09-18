@@ -91,7 +91,8 @@ class OAuthManager(
 
     /** Open only the HTTPS verification URL returned by CNB. */
     fun openVerificationPage(context: Context, authorization: DeviceAuthorization) {
-        val intent = Intent(Intent.ACTION_VIEW, validateVerificationUri(authorization.verificationUriComplete))
+        val uri = parseVerificationUri(authorization.verificationUriComplete)
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(uri.toString()))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         context.startActivity(intent)
     }
@@ -225,8 +226,8 @@ class OAuthManager(
         val interval = fields["interval"]?.jsonPrimitive?.longOrNull?.takeIf { it > 0L }
             ?: DEFAULT_POLL_INTERVAL_SECONDS
 
-        val baseUri = validateVerificationUri(verificationUri)
-        val completeUri = validateVerificationUri(verificationUriComplete)
+        val baseUri = parseVerificationUri(verificationUri)
+        val completeUri = parseVerificationUri(verificationUriComplete)
         require(baseUri.host.equals(completeUri.host, ignoreCase = true)) {
             "CNB device authorization URLs must use the same host"
         }
@@ -288,7 +289,7 @@ class OAuthManager(
     private fun tokenEndpoint() = "${config.webBaseUrl.trimEnd('/')}/oauth2/token"
     private fun revokeEndpoint() = "${config.webBaseUrl.trimEnd('/')}/oauth2/revoke"
 
-    private fun validateVerificationUri(value: String): Uri {
+    private fun parseVerificationUri(value: String): URI {
         val uri = URI(value)
         require(uri.isAbsolute && uri.scheme.equals("https", ignoreCase = true)) {
             "CNB verification URI must use HTTPS"
@@ -296,7 +297,7 @@ class OAuthManager(
         require(!uri.host.isNullOrBlank() && uri.rawUserInfo == null && uri.rawFragment == null) {
             "CNB verification URI is malformed"
         }
-        return Uri.parse(value)
+        return uri
     }
 
     private data class DeviceTokenResult(
