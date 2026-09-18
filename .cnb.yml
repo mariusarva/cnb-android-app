@@ -9,9 +9,9 @@
 # - vscode：使用默认开发环境配置
 #
 # 构建变量：CNB_OAUTH_CLIENT_ID、CNB_UPDATE_API_BASE_URL
-# 由密钥仓库 env.cnbapp.yml 通过 imports 注入（脚本中引用时去掉 CNB_ 前缀，
-# 因 CNB_ 为系统保留前缀），映射脚本写入 .cnb/build-env/env.sh 供 Gradle 读取；
-# 不要把真实值写入此文件。
+# 由密钥仓库 env.cnbapp.yml 通过 imports 注入到各 stage 环境（脚本中引用时
+# 去掉 CNB_ 前缀，因 CNB_ 为系统保留前缀），在每个跑 Gradle 的 stage 内
+# 直接 export 为 Gradle 约定变量名；不要把真实值写入此文件。
 
 main:
   pull_request:
@@ -49,28 +49,16 @@ main:
               - app/build.gradle.kts
           exports:
             name: ANDROID_BUILD_IMAGE
-        - name: map-env-vars
-          image: alpine:3.20
-          script: |
-            # 密钥文件变量（CNB_OAUTH_*，来自 imports 注入）-> Gradle 约定变量名映射
-            # 写入构建环境文件供后续 stage 加载
-            CLIENT_ID="$OAUTH_CLIENT_ID"
-            UPDATE_API="$UPDATE_API_BASE_URL"
-            if [ -z "$CLIENT_ID" ] || [ -z "$UPDATE_API" ]; then
-              echo "map-env-vars: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; imports may not have injected them" >&2
-              echo "map-env-vars: available env var names (values masked):" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            fi
-            mkdir -p .cnb/build-env
-            printf "%s\n" \
-              "CNB_OAUTH_CLIENT_ID=$CLIENT_ID" \
-              "CNB_UPDATE_API_BASE_URL=$UPDATE_API" \
-              > .cnb/build-env/env.sh
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            . ./.cnb/build-env/env.sh
+            export CNB_OAUTH_CLIENT_ID="$OAUTH_CLIENT_ID"
+            export CNB_UPDATE_API_BASE_URL="$UPDATE_API_BASE_URL"
+            if [ -z "$CNB_OAUTH_CLIENT_ID" ] || [ -z "$CNB_UPDATE_API_BASE_URL" ]; then
+              echo "ci-tests: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; available env names:" >&2
+              env | sed -n 's/=.*//p' | sort >&2
+              exit 1
+            fi
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
   push:
@@ -108,28 +96,16 @@ main:
               - app/build.gradle.kts
           exports:
             name: ANDROID_BUILD_IMAGE
-        - name: map-env-vars
-          image: alpine:3.20
-          script: |
-            # 密钥文件变量（CNB_OAUTH_*，来自 imports 注入）-> Gradle 约定变量名映射
-            # 写入构建环境文件供后续 stage 加载
-            CLIENT_ID="$OAUTH_CLIENT_ID"
-            UPDATE_API="$UPDATE_API_BASE_URL"
-            if [ -z "$CLIENT_ID" ] || [ -z "$UPDATE_API" ]; then
-              echo "map-env-vars: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; imports may not have injected them" >&2
-              echo "map-env-vars: available env var names (values masked):" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            fi
-            mkdir -p .cnb/build-env
-            printf "%s\n" \
-              "CNB_OAUTH_CLIENT_ID=$CLIENT_ID" \
-              "CNB_UPDATE_API_BASE_URL=$UPDATE_API" \
-              > .cnb/build-env/env.sh
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            . ./.cnb/build-env/env.sh
+            export CNB_OAUTH_CLIENT_ID="$OAUTH_CLIENT_ID"
+            export CNB_UPDATE_API_BASE_URL="$UPDATE_API_BASE_URL"
+            if [ -z "$CNB_OAUTH_CLIENT_ID" ] || [ -z "$CNB_UPDATE_API_BASE_URL" ]; then
+              echo "ci-tests: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; available env names:" >&2
+              env | sed -n 's/=.*//p' | sort >&2
+              exit 1
+            fi
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
 $:
@@ -175,34 +151,27 @@ $:
               - app/build.gradle.kts
           exports:
             name: ANDROID_BUILD_IMAGE
-        - name: map-env-vars
-          image: alpine:3.20
-          script: |
-            # 密钥文件变量（CNB_OAUTH_*，来自 imports 注入）-> Gradle 约定变量名映射
-            # 写入构建环境文件供后续 stage 加载
-            CLIENT_ID="$OAUTH_CLIENT_ID"
-            UPDATE_API="$UPDATE_API_BASE_URL"
-            if [ -z "$CLIENT_ID" ] || [ -z "$UPDATE_API" ]; then
-              echo "map-env-vars: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; imports may not have injected them" >&2
-              echo "map-env-vars: available env var names (values masked):" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            fi
-            mkdir -p .cnb/build-env
-            printf "%s\n" \
-              "CNB_OAUTH_CLIENT_ID=$CLIENT_ID" \
-              "CNB_UPDATE_API_BASE_URL=$UPDATE_API" \
-              > .cnb/build-env/env.sh
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            . ./.cnb/build-env/env.sh
+            export CNB_OAUTH_CLIENT_ID="$OAUTH_CLIENT_ID"
+            export CNB_UPDATE_API_BASE_URL="$UPDATE_API_BASE_URL"
+            if [ -z "$CNB_OAUTH_CLIENT_ID" ] || [ -z "$CNB_UPDATE_API_BASE_URL" ]; then
+              echo "ci-tests: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; available env names:" >&2
+              env | sed -n 's/=.*//p' | sort >&2
+              exit 1
+            fi
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
         - name: cd-debug-build
           image: $ANDROID_BUILD_IMAGE
           script: |
-            . ./.cnb/build-env/env.sh
-            test -n "$CNB_OAUTH_CLIENT_ID" || { echo "cd-debug-build: CNB_OAUTH_CLIENT_ID missing in env.sh" >&2; exit 1; }
+            export CNB_OAUTH_CLIENT_ID="$OAUTH_CLIENT_ID"
+            export CNB_UPDATE_API_BASE_URL="$UPDATE_API_BASE_URL"
+            if [ -z "$CNB_OAUTH_CLIENT_ID" ] || [ -z "$CNB_UPDATE_API_BASE_URL" ]; then
+              echo "cd-debug-build: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; available env names:" >&2
+              env | sed -n 's/=.*//p' | sort >&2
+              exit 1
+            fi
             ./.cnb/run-with-log-upload.sh ./gradlew assembleDebug --no-daemon --stacktrace
         - name: verify-debug-package
           image: $ANDROID_BUILD_IMAGE
@@ -255,28 +224,16 @@ $:
               - app/build.gradle.kts
           exports:
             name: ANDROID_BUILD_IMAGE
-        - name: map-env-vars
-          image: alpine:3.20
-          script: |
-            # 密钥文件变量（CNB_OAUTH_*，来自 imports 注入）-> Gradle 约定变量名映射
-            # 写入构建环境文件供后续 stage 加载
-            CLIENT_ID="$OAUTH_CLIENT_ID"
-            UPDATE_API="$UPDATE_API_BASE_URL"
-            if [ -z "$CLIENT_ID" ] || [ -z "$UPDATE_API" ]; then
-              echo "map-env-vars: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; imports may not have injected them" >&2
-              echo "map-env-vars: available env var names (values masked):" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            fi
-            mkdir -p .cnb/build-env
-            printf "%s\n" \
-              "CNB_OAUTH_CLIENT_ID=$CLIENT_ID" \
-              "CNB_UPDATE_API_BASE_URL=$UPDATE_API" \
-              > .cnb/build-env/env.sh
         - name: test-and-release-build
           image: $ANDROID_BUILD_IMAGE
           script: |
-            . ./.cnb/build-env/env.sh
+            export CNB_OAUTH_CLIENT_ID="$OAUTH_CLIENT_ID"
+            export CNB_UPDATE_API_BASE_URL="$UPDATE_API_BASE_URL"
+            if [ -z "$CNB_OAUTH_CLIENT_ID" ] || [ -z "$CNB_UPDATE_API_BASE_URL" ]; then
+              echo "test-and-release-build: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; available env names:" >&2
+              env | sed -n 's/=.*//p' | sort >&2
+              exit 1
+            fi
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
         - name: verify-release-package
           image: $ANDROID_BUILD_IMAGE
