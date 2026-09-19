@@ -1,6 +1,5 @@
 package top.maimaioo.cnbapp.android
 
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -12,6 +11,9 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModelFactory
 
 /**
  * 主 Activity，承载 Compose 导航图。
+ *
+ * 设备授权登录不需要 Deep Link 回调：授权结果由 [AuthViewModel] 轮询令牌端点拿回，
+ * 所以这里不再声明自定义 Scheme 的 intent-filter。
  */
 class MainActivity : ComponentActivity() {
 
@@ -26,21 +28,5 @@ class MainActivity : ComponentActivity() {
                 CNBAuthGraph(authViewModel)
             }
         }
-        // 处理初始 Deep Link（冷启动时的 OAuth 回调）
-        if (intent?.data != null) {
-            authViewModel.handleOAuthCallback(intent)
-        }
-    }
-
-    override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent)
-        setIntent(intent)
-        // 处理 CNB OAuth Deep Link 回调
-        authViewModel.handleOAuthCallback(intent)
-    }
-
-    override fun onResume() {
-        super.onResume()
-        authViewModel.onHostResumed()
     }
 }

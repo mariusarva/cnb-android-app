@@ -1,9 +1,11 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -38,6 +41,7 @@ fun LoginScreen(
 ) {
     val loading by authViewModel.loading.collectAsState()
     val authorizing by authViewModel.isAuthorizing.collectAsState()
+    val deviceAuthorization by authViewModel.deviceAuthorization.collectAsState()
     val error by authViewModel.error.collectAsState()
 
     Surface(modifier = Modifier.fillMaxSize()) {
@@ -94,7 +98,7 @@ fun LoginScreen(
 
             // 微信登录暂不开放：尚未接入服务端身份交换和 CNB 账号绑定流程。
 
-            // CNB 授权登录
+            // CNB 设备授权登录
             OutlinedButton(
                 onClick = {
                     authViewModel.clearError()
@@ -107,6 +111,15 @@ fun LoginScreen(
                 shape = RoundedCornerShape(14.dp),
             ) {
                 Text(if (authorizing) "等待 CNB 授权" else "使用 CNB 账号授权登录", fontSize = 17.sp)
+            }
+
+            if (deviceAuthorization != null) {
+                Spacer(modifier = Modifier.height(20.dp))
+                DeviceAuthorizationCard(
+                    userCode = deviceAuthorization!!.userCode,
+                    onReopenBrowser = authViewModel::reopenVerificationPage,
+                    onCancel = authViewModel::cancelAuthorization,
+                )
             }
 
             Spacer(modifier = Modifier.height(20.dp))
@@ -122,6 +135,55 @@ fun LoginScreen(
 
             TextButton(onClick = onOpenUpdate) {
                 Text("检查应用更新")
+            }
+        }
+    }
+}
+
+/**
+ * 设备授权等待卡片：展示 user_code，并允许重新唤起浏览器或取消。
+ * 授权期间应用在后台轮询令牌端点，无需用户手动回跳。
+ */
+@Composable
+private fun DeviceAuthorizationCard(
+    userCode: String,
+    onReopenBrowser: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = "请在浏览器中完成授权",
+                fontWeight = FontWeight.Medium,
+                fontSize = 15.sp,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = userCode,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 30.sp,
+                modifier = Modifier
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "若浏览器未打开或已关闭，可重新打开授权页面。",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Row {
+                TextButton(onClick = onReopenBrowser) { Text("重新打开浏览器") }
+                TextButton(onClick = onCancel) { Text("取消") }
             }
         }
     }

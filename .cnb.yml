@@ -1,5 +1,8 @@
 # CNB 云原生构建流水线
 #
+# OAuth 模式：CNB 设备授权（RFC 8628，/oauth2/device/auth + /oauth2/token）。
+# 应用是 public client，只需要注入 CNB_OAUTH_CLIENT_ID，不需要回调地址或 client_secret。
+#
 # 触发策略：
 # - Pull Request：仅执行 CI，验证预合并代码，不打包 APK
 # - main push：合并后的主分支仅执行 CI
@@ -25,6 +28,9 @@
 #
 # 三道防线保证不再产出无法登录的 APK：Gradle 顶层校验（缺失即失败）、
 # verify-apk.sh 拦截残留占位符、打包 stage 失败即终止后续上传。
+#
+# 注意：client_id 注入正确并不等于能登录成功——登录能否走通还取决于
+# 客户端使用的 OAuth 模式与服务端端点是否一致（当前为设备授权，见 README）。
 
 main:
   pull_request:

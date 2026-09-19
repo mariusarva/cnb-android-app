@@ -12,24 +12,15 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 import okhttp3.FormBody
-import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okio.ByteString
 import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.data.local.OAuthCredentialStore
-import top.maimaioo.cnbapp.android.data.local.PendingAuthorizationResult
 import java.io.IOException
-import java.net.URI
-import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
-import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 data class OAuthConfig(
     val clientId: String,
-    val redirectUri: String,
     val webBaseUrl: String,
 )
 
@@ -40,23 +31,34 @@ data class OAuthConfig(
  */
 const val PLACEHOLDER_CLIENT_ID = "YOUR_CLIENT_ID"
 
-sealed interface OAuthCallbackResult {
-    data object Ignored : OAuthCallbackResult
-    data class AuthorizationCode(val code: String, val codeVerifier: String) : OAuthCallbackResult
-    data object Cancelled : OAuthCallbackResult
-    data class ProviderError(val error: String, val description: String?) : OAuthCallbackResult
-    data class Rejected(val reason: Reason) : OAuthCallbackResult
+/**
+ * RFC 8628 设备授权响应。
+ * 字段名与 CNB `/oauth2/device/auth` 的返回保持一致。
+ */
+data class DeviceAuthorization(
+    val deviceCode: String,
+    val userCode: String,
+    val verificationUri: String,
+    val verificationUriComplete: String,
+    val expiresInSeconds: Long,
+    val intervalSeconds: Long,
+)
 
-    enum class Reason {
-        MALFORMED_URI,
-        MALFORMED_QUERY,
-        MISSING_STATE,
-        DUPLICATE_PARAMETER,
-        EXPIRED_STATE,
-        STATE_MISMATCH,
-        REPLAYED_OR_MISSING_STATE,
-        MISSING_CODE,
-    }
+/** 设备授权轮询结果。 */
+sealed interface DeviceTokenResult {
+    data class Authorized(val token: TokenResponse) : DeviceTokenResult
+
+    /** authorization_pending：用户还没在浏览器里完成授权，继续按 interval 轮询。 */
+    data object Pending : DeviceTokenResult
+
+    /** slow_down：轮询太快，需要增大间隔。 */
+    data object SlowDown : DeviceTokenResult
+
+    data object AccessDenied : DeviceTokenResult
+
+    data object Expired : DeviceTokenResult
+
+    data class Failed(val error: String, val description: String?) : DeviceTokenResult
 }
 
 /** Thrown when required public-client configuration is missing (build-time injection). */
@@ -68,22 +70,38 @@ data class TokenResponse(
     val expiresIn: Long,
     val tokenType: String,
     val scope: String,
+    val idToken: String? = null,
 )
 
 class OAuthHttpException(val statusCode: Int) : IllegalStateException("OAuth request failed (HTTP $statusCode)")
 
 /**
- * CNB public-client OAuth flow。
+ * CNB public-client OAuth 登录，使用 **OAuth 2.0 设备授权模式（RFC 8628）**。
  *
- * CNB 官方 OAuth 文档只提供 Authorization Code（`/oauth2/auth` + `/oauth2/token`）流程，
- * 不支持设备授权（RFC 8628，`/oauth2/device/auth`）——该端点会返回 401 invalid_client。
- * 因此这里走 Authorization Code + PKCE，回调通过 Deep Link 回到应用。
+ * 为什么不用 Authorization Code + PKCE：
+ *   CNB 的授权服务只面向「已登记回调地址的 Web/桌面应用」；Android 自定义
+ *   URI Scheme（`top.maimaioo.cnbapp.android://oauth/callback`）无法稳定被
+ *   浏览器回跳，且 `client_secret` 不能内嵌进 APK。
+ *   官方 CLI（cnb-cli）用的就是设备授权：它是 public client，直接凭
+ *   `client_id` 换令牌，不需要回调地址，也不需要 secret。
+ *
+ * 流程：
+ *   1. `POST /oauth2/device/auth` {client_id} -> device_code / user_code / verification_uri_complete
+ *   2. 用户在浏览器打开 verification_uri_complete 完成授权
+ *   3. 应用按 interval 轮询 `POST /oauth2/token`
+ *      {grant_type=urn:ietf:params:oauth:grant-type:device_code, device_code, client_id}
+ *      直到拿到 access_token，或收到 access_denied / expired_token
+ *
+ * 端点实测（2026-09-19，https://cnb.cool）：
+ *   - device/auth 200 + 完整字段；未知 client_id -> 401 invalid_client
+ *   - token 轮询未授权 -> 400 authorization_pending（符合 RFC 8628 §3.5）
+ *
+ * 参考实现：https://cnb.cool/cnb/skills/cnb-api-generate/-/blob/main/client/lib/login.ts
  */
 class OAuthManager(
     private val credentialStore: OAuthCredentialStore,
     private val config: OAuthConfig = OAuthConfig(
         clientId = BuildConfig.CNB_OAUTH_CLIENT_ID,
-        redirectUri = BuildConfig.CNB_OAUTH_REDIRECT_URI,
         webBaseUrl = BuildConfig.CNB_WEB_BASE_URL,
     ),
     private val client: OkHttpClient = OkHttpClient.Builder()
@@ -93,124 +111,76 @@ class OAuthManager(
         .build(),
 ) {
 
-    private val expectedRedirect = parseRedirect(config.redirectUri)
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** Persist a fresh state/verifier pair before handing the user to the browser. */
-    fun beginAuthorization(nowMillis: Long = System.currentTimeMillis()): String {
-        requireClientId()
-        val verifier = generateCodeVerifier()
-        val state = generateState()
-        credentialStore.savePendingAuthorization(state, verifier, nowMillis)
-        return buildAuthorizationUrl(state, generateCodeChallenge(verifier))
-    }
-
-    fun openAuthPage(context: Context) {
-        val url = beginAuthorization()
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        try {
-            context.startActivity(intent)
-        } catch (error: ActivityNotFoundException) {
-            credentialStore.clearPendingAuthorization()
-            throw error
-        } catch (error: SecurityException) {
-            credentialStore.clearPendingAuthorization()
-            throw error
-        }
-    }
-
-    fun clearPendingAuthorization() = credentialStore.clearPendingAuthorization()
-
-    fun buildAuthorizationUrl(state: String, challenge: String): String =
-        config.webBaseUrl.toHttpUrl().newBuilder()
-            .addPathSegments("oauth2/auth")
-            .addQueryParameter("response_type", "code")
-            .addQueryParameter("client_id", config.clientId)
-            .addQueryParameter("redirect_uri", config.redirectUri)
-            .addQueryParameter("state", state)
-            .addQueryParameter("code_challenge", challenge)
-            .addQueryParameter("code_challenge_method", "S256")
-            .build()
-            .toString()
-
-    /** Validate the redirect origin and atomically consume the matching one-time state. */
-    fun validateCallback(
-        callbackUrl: String?,
-        nowMillis: Long = System.currentTimeMillis(),
-    ): OAuthCallbackResult {
-        if (callbackUrl.isNullOrBlank()) return OAuthCallbackResult.Ignored
-        val actual = try {
-            URI(callbackUrl)
-        } catch (_: Exception) {
-            return OAuthCallbackResult.Rejected(OAuthCallbackResult.Reason.MALFORMED_URI)
-        }
-        if (!matchesRedirect(actual)) return OAuthCallbackResult.Ignored
-
-        val parameters = try {
-            parseQuery(actual.rawQuery)
-        } catch (_: IllegalArgumentException) {
-            return OAuthCallbackResult.Rejected(OAuthCallbackResult.Reason.MALFORMED_QUERY)
-        }
-        val states = parameters["state"].orEmpty()
-        if (states.isEmpty() || (states.size == 1 && states.single().isBlank())) {
-            return OAuthCallbackResult.Rejected(OAuthCallbackResult.Reason.MISSING_STATE)
-        }
-        if (states.size != 1) {
-            return OAuthCallbackResult.Rejected(OAuthCallbackResult.Reason.DUPLICATE_PARAMETER)
-        }
-
-        val verifier = when (
-            val consumed = credentialStore.consumePendingAuthorization(
-                state = states.single(),
-                nowMillis = nowMillis,
-                maxAgeMillis = AUTHORIZATION_TTL_MILLIS,
+    init {
+        if (config.clientId.isBlank() || config.clientId == PLACEHOLDER_CLIENT_ID) {
+            throw OAuthConfigurationException(
+                "CNB OAuth client_id 未配置，请通过 CNB_OAUTH_CLIENT_ID 注入后重新打包",
             )
-        ) {
-            is PendingAuthorizationResult.Accepted -> consumed.verifier
-            is PendingAuthorizationResult.Rejected -> {
-                val reason = when (consumed.reason) {
-                    PendingAuthorizationResult.Reason.EXPIRED -> OAuthCallbackResult.Reason.EXPIRED_STATE
-                    PendingAuthorizationResult.Reason.STATE_MISMATCH -> OAuthCallbackResult.Reason.STATE_MISMATCH
-                    PendingAuthorizationResult.Reason.NO_PENDING_REQUEST,
-                    PendingAuthorizationResult.Reason.INVALID_TRANSACTION ->
-                        OAuthCallbackResult.Reason.REPLAYED_OR_MISSING_STATE
-                }
-                return OAuthCallbackResult.Rejected(reason)
-            }
         }
-
-        val errors = parameters["error"].orEmpty()
-        val descriptions = parameters["error_description"].orEmpty()
-        val codes = parameters["code"].orEmpty()
-        if (errors.size > 1 || descriptions.size > 1 || codes.size > 1) {
-            return OAuthCallbackResult.Rejected(OAuthCallbackResult.Reason.DUPLICATE_PARAMETER)
-        }
-        if (errors.isNotEmpty()) {
-            val error = errors.single()
-            if (error.equals("access_denied", ignoreCase = true)) return OAuthCallbackResult.Cancelled
-            return OAuthCallbackResult.ProviderError(error, descriptions.singleOrNull())
-        }
-        val code = codes.singleOrNull()?.takeIf(String::isNotBlank)
-            ?: return OAuthCallbackResult.Rejected(OAuthCallbackResult.Reason.MISSING_CODE)
-        return OAuthCallbackResult.AuthorizationCode(code, verifier)
     }
 
-    suspend fun exchangeCode(code: String, codeVerifier: String): TokenResponse = withContext(Dispatchers.IO) {
-        require(code.isNotBlank()) { "OAuth authorization code is missing" }
-        require(codeVerifier.isNotBlank()) { "OAuth code verifier is missing" }
+    /** 步骤 1：申请设备码，返回需要在浏览器打开的授权链接。 */
+    fun requestDeviceAuthorization(): DeviceAuthorization {
         val body = FormBody.Builder()
-            .add("grant_type", "authorization_code")
             .add("client_id", config.clientId)
-            .add("code", code)
-            .add("redirect_uri", config.redirectUri)
-            .add("code_verifier", codeVerifier)
+            .build()
+        val request = Request.Builder()
+            .url(deviceAuthorizationEndpoint())
+            .post(body)
+            .build()
+        client.newCall(request).execute().use { response ->
+            val payload = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                if (response.code == 401) {
+                    throw OAuthConfigurationException(
+                        "CNB 拒绝了 client_id（HTTP 401 invalid_client）：请在 CNB 侧确认该 client_id 已为上架应用登记",
+                    )
+                }
+                throw OAuthHttpException(response.code)
+            }
+            return parseDeviceAuthorization(payload)
+        }
+    }
+
+    /** 步骤 3 的单词轮询。调用方负责按 interval 循环，并在超时后停止。 */
+    fun pollDeviceToken(deviceCode: String): DeviceTokenResult {
+        val body = FormBody.Builder()
+            .add("grant_type", DEVICE_CODE_GRANT_TYPE)
+            .add("device_code", deviceCode)
+            .add("client_id", config.clientId)
             .build()
         val request = Request.Builder()
             .url(tokenEndpoint())
             .post(body)
             .build()
-        executeTokenRequest(request)
+        val response = try {
+            client.newCall(request).execute()
+        } catch (_: IOException) {
+            // 网络抖动不应终结整轮轮询，交由调用方下一轮重试
+            return DeviceTokenResult.Pending
+        }
+        response.use {
+            val payload = it.body?.string().orEmpty()
+            if (it.isSuccessful) {
+                return DeviceTokenResult.Authorized(parseTokenResponse(payload, fallbackRefreshToken = null))
+            }
+            val fields = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull()
+            val error = fields?.get("error")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val description = fields?.get("error_description")?.jsonPrimitive?.contentOrNull
+            return when (error) {
+                "authorization_pending" -> DeviceTokenResult.Pending
+                "slow_down" -> DeviceTokenResult.SlowDown
+                "access_denied" -> DeviceTokenResult.AccessDenied
+                "expired_token", "invalid_grant" -> DeviceTokenResult.Expired
+                else -> DeviceTokenResult.Failed(error.ifBlank { "HTTP ${it.code}" }, description)
+            }
+        }
     }
+
+    /** 授权成功后落盘令牌。 */
+    fun persistToken(token: TokenResponse) = saveToken(token)
 
     suspend fun refreshToken(): TokenResponse? = withContext(Dispatchers.IO) {
         refreshTokenBlocking()
@@ -256,12 +226,10 @@ class OAuthManager(
     /** Best-effort revocation. Local credentials are always removed, even if CNB is unavailable. */
     suspend fun revoke() = withContext(Dispatchers.IO) {
         val tokens = synchronized(credentialStore) {
-            listOf(
-                credentialStore.accessToken to "access_token",
-                credentialStore.refreshToken to "refresh_token",
-            ).also { credentialStore.clear() }
+            credentialStore.accessToken to credentialStore.refreshToken
+                .also { credentialStore.clear() }
         }
-        for ((token, hint) in tokens) {
+        for ((token, hint) in listOf(tokens.first to "access_token", tokens.second to "refresh_token")) {
             if (token.isNullOrBlank()) continue
             val body = FormBody.Builder()
                 .add("client_id", config.clientId)
@@ -280,12 +248,31 @@ class OAuthManager(
         }
     }
 
-    private fun executeTokenRequest(request: Request): TokenResponse {
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw OAuthHttpException(response.code)
-            return parseTokenResponse(response.body?.string().orEmpty(), fallbackRefreshToken = null)
-                .also(::saveToken)
+    private fun parseDeviceAuthorization(payload: String): DeviceAuthorization {
+        val fields = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrElse {
+            throw IllegalStateException("CNB 返回了无法解析的设备授权响应")
         }
+        fun string(name: String): String? = fields[name]?.jsonPrimitive?.contentOrNull
+        val deviceCode = string("device_code")?.takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("CNB 设备授权响应缺少 device_code")
+        val userCode = string("user_code")?.takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("CNB 设备授权响应缺少 user_code")
+        val verificationUri = string("verification_uri")?.takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("CNB 设备授权响应缺少 verification_uri")
+        val expiresIn = fields["expires_in"]?.jsonPrimitive?.longOrNull ?: DEFAULT_DEVICE_CODE_TTL_SECONDS
+        // RFC 8628 §3.2 允许省略 interval，缺省按 5 秒
+        val interval = fields["interval"]?.jsonPrimitive?.longOrNull?.takeIf { it > 0 }
+            ?: DEFAULT_POLL_INTERVAL_SECONDS
+        return DeviceAuthorization(
+            deviceCode = deviceCode,
+            userCode = userCode,
+            verificationUri = verificationUri,
+            // CNB 实测返回 verification_uri_complete，兜底用 verification_uri + user_code 拼
+            verificationUriComplete = string("verification_uri_complete")?.takeIf(String::isNotBlank)
+                ?: "$verificationUri?user_code=$userCode",
+            expiresInSeconds = expiresIn,
+            intervalSeconds = interval,
+        )
     }
 
     private fun parseTokenResponse(body: String, fallbackRefreshToken: String?): TokenResponse {
@@ -305,6 +292,7 @@ class OAuthManager(
             expiresIn = expiresIn,
             tokenType = string("token_type")?.ifBlank { "bearer" } ?: "bearer",
             scope = string("scope").orEmpty(),
+            idToken = string("id_token")?.takeIf(String::isNotBlank),
         )
     }
 
@@ -314,69 +302,30 @@ class OAuthManager(
         credentialStore.expiresAtMillis = System.currentTimeMillis() + token.expiresIn * 1_000L
     }
 
-    private fun requireClientId() {
-        if (config.clientId.isBlank() || config.clientId == PLACEHOLDER_CLIENT_ID) {
-            throw OAuthConfigurationException(
-                "CNB OAuth client_id 未配置，请通过 CNB_OAUTH_CLIENT_ID 注入后重新打包",
-            )
-        }
-    }
+    private fun deviceAuthorizationEndpoint() = "${config.webBaseUrl.trimEnd('/')}/oauth2/device/auth"
 
     private fun tokenEndpoint() = "${config.webBaseUrl.trimEnd('/')}/oauth2/token"
+
     private fun revokeEndpoint() = "${config.webBaseUrl.trimEnd('/')}/oauth2/revoke"
 
-    private fun matchesRedirect(actual: URI): Boolean =
-        actual.scheme.equals(expectedRedirect.scheme, ignoreCase = true) &&
-            actual.host.equals(expectedRedirect.host, ignoreCase = true) &&
-            actual.rawPath == expectedRedirect.rawPath &&
-            actual.rawUserInfo == null &&
-            actual.port == -1 &&
-            actual.rawFragment == null
-
-    private fun parseQuery(rawQuery: String?): Map<String, List<String>> {
-        if (rawQuery.isNullOrEmpty()) return emptyMap()
-        val result = linkedMapOf<String, MutableList<String>>()
-        rawQuery.split('&').filter(String::isNotEmpty).forEach { pair ->
-            val separator = pair.indexOf('=')
-            val key = decodeQueryPart(if (separator < 0) pair else pair.substring(0, separator))
-            val value = if (separator < 0) "" else decodeQueryPart(pair.substring(separator + 1))
-            result.getOrPut(key) { mutableListOf() }.add(value)
-        }
-        return result
-    }
-
-    private fun decodeQueryPart(value: String) = URLDecoder.decode(value, StandardCharsets.UTF_8.name())
-
     companion object {
-        const val AUTHORIZATION_TTL_MILLIS = 10 * 60 * 1_000L
+        /** RFC 8628 §3.4 规定的 device_code grant 类型。 */
+        const val DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
+
+        const val DEFAULT_DEVICE_CODE_TTL_SECONDS = 600L
+        const val DEFAULT_POLL_INTERVAL_SECONDS = 5L
+
         private const val DEFAULT_TOKEN_TTL_SECONDS = 28_800L
-        private val secureRandom = SecureRandom()
-
-        fun generateCodeVerifier(): String = randomUrlSafeValue()
-
-        fun generateState(): String = randomUrlSafeValue()
-
-        fun generateCodeChallenge(codeVerifier: String): String {
-            require(codeVerifier.length in 43..128) { "Invalid PKCE code_verifier length" }
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest(codeVerifier.toByteArray(StandardCharsets.US_ASCII))
-            return ByteString.of(*digest).base64Url().trimEnd('=')
-        }
-
-        private fun randomUrlSafeValue(): String {
-            val bytes = ByteArray(32)
-            secureRandom.nextBytes(bytes)
-            return ByteString.of(*bytes).base64Url().trimEnd('=')
-        }
-
-        private fun parseRedirect(value: String): URI {
-            val uri = URI(value)
-            require(
-                uri.isAbsolute && !uri.scheme.isNullOrBlank() && !uri.host.isNullOrBlank() &&
-                    uri.rawPath == "/callback" && uri.rawUserInfo == null && uri.port == -1 &&
-                    uri.rawQuery == null && uri.rawFragment == null
-            ) { "CNB OAuth redirect URI must contain a scheme, host, and /callback path only" }
-            return uri
-        }
     }
+}
+
+/**
+ * 打开设备授权链接。
+ *
+ * 设备授权不依赖自定义 URI Scheme 回跳，所以这里只负责把用户送到浏览器，
+ * 授权结果由轮询拿回。缺少浏览器时抛 [ActivityNotFoundException]，由调用方提示用户。
+ */
+fun openDeviceVerificationPage(context: Context, url: String) {
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
 }

@@ -2,170 +2,175 @@ package top.maimaioo.cnbapp.android.auth
 
 import kotlinx.coroutines.runBlocking
 import okhttp3.FormBody
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import top.maimaioo.cnbapp.android.data.local.OAuthCredentialStore
 import top.maimaioo.cnbapp.android.data.local.PendingAuthorizationResult
-import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 
 class OAuthManagerTest {
 
     private val config = OAuthConfig(
         clientId = "public-client-id",
-        redirectUri = "top.maimaioo.cnbapp.android://oauth/callback",
         webBaseUrl = "https://cnb.example",
     )
 
     @Test
-    fun pkceVerifierChallengeAndAuthorizationUrlUseS256() {
-        val verifier = OAuthManager.generateCodeVerifier()
-        val challenge = OAuthManager.generateCodeChallenge(verifier)
-        val expectedChallenge = MessageDigest.getInstance("SHA-256")
-            .digest(verifier.toByteArray(StandardCharsets.US_ASCII))
-            .let { okio.ByteString.of(*it).base64Url().trimEnd('=') }
-
-        assertTrue(verifier.matches(Regex("[A-Za-z0-9_-]{43}")))
-        assertEquals(expectedChallenge, challenge)
-        assertNotEquals(verifier, OAuthManager.generateCodeVerifier())
-
-        val manager = OAuthManager(MemoryCredentialStore(), config)
-        val url = manager.buildAuthorizationUrl("state value", challenge).toHttpUrl()
-        assertEquals("code", url.queryParameter("response_type"))
-        assertEquals(config.clientId, url.queryParameter("client_id"))
-        assertEquals(config.redirectUri, url.queryParameter("redirect_uri"))
-        assertEquals("state value", url.queryParameter("state"))
-        assertEquals(challenge, url.queryParameter("code_challenge"))
-        assertEquals("S256", url.queryParameter("code_challenge_method"))
-    }
-
-    @Test
-    fun authorizationStateIsPersistedThenConsumedOnce() {
-        val store = MemoryCredentialStore()
-        val manager = OAuthManager(store, config)
-        val now = 10_000L
-        val url = manager.beginAuthorization(now).toHttpUrl()
-        val state = url.queryParameter("state")!!
-        val verifier = store.pendingVerifier
-        assertNotNull(verifier)
-
-        val callback = "${config.redirectUri}?code=auth-code&state=$state"
-        val result = manager.validateCallback(callback, now + 1)
-        assertEquals(OAuthCallbackResult.AuthorizationCode("auth-code", verifier!!), result)
-        assertNull(store.pendingVerifier)
-        assertEquals(
-            OAuthCallbackResult.Rejected(OAuthCallbackResult.Reason.REPLAYED_OR_MISSING_STATE),
-            manager.validateCallback(callback, now + 2),
-        )
-    }
-
-    @Test
-    fun missingMismatchedAndExpiredStateAreRejectedWithoutExchangingCode() {
-        val store = MemoryCredentialStore()
-        val manager = OAuthManager(store, config)
-        val now = 20_000L
-        val url = manager.beginAuthorization(now).toHttpUrl()
-        val state = url.queryParameter("state")!!
-        val savedVerifier = store.pendingVerifier
-
-        assertEquals(
-            OAuthCallbackResult.Rejected(OAuthCallbackResult.Reason.MISSING_STATE),
-            manager.validateCallback("${config.redirectUri}?code=auth-code", now + 1),
-        )
-        assertEquals(
-            OAuthCallbackResult.Rejected(OAuthCallbackResult.Reason.STATE_MISMATCH),
-            manager.validateCallback("${config.redirectUri}?code=auth-code&state=other", now + 1),
-        )
-        assertEquals(savedVerifier, store.pendingVerifier)
-
-        assertEquals(
-            OAuthCallbackResult.Rejected(OAuthCallbackResult.Reason.EXPIRED_STATE),
-            manager.validateCallback(
-                "${config.redirectUri}?code=auth-code&state=$state",
-                now + OAuthManager.AUTHORIZATION_TTL_MILLIS + 1,
-            ),
-        )
-        assertNull(store.pendingVerifier)
-    }
-
-    @Test
-    fun callbackMustMatchConfiguredSchemeHostAndPath() {
-        val store = MemoryCredentialStore()
-        val manager = OAuthManager(store, config)
-        manager.beginAuthorization(30_000L)
-
-        assertEquals(
-            OAuthCallbackResult.Ignored,
-            manager.validateCallback("top.maimaioo.cnbapp://oauth/callback?code=x&state=y", 30_001L),
-        )
-        assertEquals(
-            OAuthCallbackResult.Ignored,
-            manager.validateCallback("${config.redirectUri}/extra?code=x&state=y", 30_001L),
-        )
-        assertNotNull(store.pendingVerifier)
-    }
-
-    @Test
-    fun providerErrorAndDescriptionAreParsedAndStateIsConsumed() {
-        val store = MemoryCredentialStore()
-        val manager = OAuthManager(store, config)
-        val url = manager.beginAuthorization(40_000L).toHttpUrl()
-        val state = url.queryParameter("state")!!
-
-        assertEquals(
-            OAuthCallbackResult.Cancelled,
-            manager.validateCallback(
-                "${config.redirectUri}?error=access_denied&error_description=User%20cancelled&state=$state",
-                40_001L,
-            ),
-        )
-        assertNull(store.pendingVerifier)
-
-        val secondUrl = manager.beginAuthorization(41_000L).toHttpUrl()
-        val secondState = secondUrl.queryParameter("state")!!
-        assertEquals(
-            OAuthCallbackResult.ProviderError("server_error", "Try again later"),
-            manager.validateCallback(
-                "${config.redirectUri}?error=server_error&error_description=Try%20again%20later&state=$secondState",
-                41_001L,
-            ),
-        )
-    }
-
-    @Test
-    fun authorizationCodeRequestUsesPublicClientAndContainsNoSecret() = runBlocking {
-        val store = MemoryCredentialStore()
+    fun deviceAuthorizationRequestUsesPublicClientAndDeviceGrant() {
         var capturedRequest: Request? = null
-        val client = recordingClient { request ->
-            capturedRequest = request
-            """{"access_token":"access-value","refresh_token":"refresh-value","expires_in":3600,"token_type":"bearer"}"""
-        }
-        val manager = OAuthManager(store, config, client)
+        val manager = OAuthManager(
+            MemoryCredentialStore(),
+            config,
+            recordingClient { request ->
+                capturedRequest = request
+                DEVICE_AUTHORIZATION_RESPONSE
+            },
+        )
 
-        manager.exchangeCode("auth-code", "verifier-value")
+        val authorization = manager.requestDeviceAuthorization()
 
         val request = capturedRequest!!
+        assertEquals("POST", request.method)
+        assertEquals("https://cnb.example/oauth2/device/auth", request.url.toString())
         val form = request.formParameters()
-        assertEquals("authorization_code", form["grant_type"])
         assertEquals(config.clientId, form["client_id"])
-        assertEquals("auth-code", form["code"])
-        assertEquals(config.redirectUri, form["redirect_uri"])
-        assertEquals("verifier-value", form["code_verifier"])
         assertFalse(form.containsKey("client_secret"))
         assertNull(request.header("Authorization"))
+
+        assertEquals("cnb_dc_device", authorization.deviceCode)
+        assertEquals("KUcKWKpT", authorization.userCode)
+        assertEquals("https://cnb.example/oauth2/device/verify", authorization.verificationUri)
+        assertEquals(
+            "https://cnb.example/oauth2/device/verify?user_code=KUcKWKpT",
+            authorization.verificationUriComplete,
+        )
+        assertEquals(599L, authorization.expiresInSeconds)
+        assertEquals(5L, authorization.intervalSeconds)
+    }
+
+    /** 缺失 verification_uri_complete 时应能兜底拼接，且 interval 缺省按 RFC 8628 取 5 秒。 */
+    @Test
+    fun deviceAuthorizationToleratesMissingOptionalFields() {
+        val manager = OAuthManager(
+            MemoryCredentialStore(),
+            config,
+            recordingClient {
+                """
+                {"device_code":"d","user_code":"abcd-efgh",
+                 "verification_uri":"https://cnb.example/oauth2/device/verify","expires_in":300}
+                """.trimIndent()
+            },
+        )
+
+        val authorization = manager.requestDeviceAuthorization()
+
+        assertEquals(
+            "https://cnb.example/oauth2/device/verify?user_code=abcd-efgh",
+            authorization.verificationUriComplete,
+        )
+        assertTrue(authorization.intervalSeconds > 0)
+    }
+
+    @Test
+    fun deviceTokenPollingSendsDeviceCodeGrantWithoutSecret() {
+        var capturedRequest: Request? = null
+        val store = MemoryCredentialStore()
+        val manager = OAuthManager(
+            store,
+            config,
+            recordingClient { request ->
+                capturedRequest = request
+                """{"access_token":"access-value","refresh_token":"refresh-value","expires_in":28800}"""
+            },
+        )
+
+        val result = manager.pollDeviceToken("cnb_dc_device")
+
+        val request = capturedRequest!!
+        assertEquals("https://cnb.example/oauth2/token", request.url.toString())
+        val form = request.formParameters()
+        assertEquals(OAuthManager.DEVICE_CODE_GRANT_TYPE, form["grant_type"])
+        assertEquals("cnb_dc_device", form["device_code"])
+        assertEquals(config.clientId, form["client_id"])
+        assertFalse(form.containsKey("client_secret"))
+        assertNull(request.header("Authorization"))
+
+        val token = (result as DeviceTokenResult.Authorized).token
+        assertEquals("access-value", token.accessToken)
+        assertEquals("refresh-value", token.refreshToken)
+    }
+
+    /** 未授权时必须识别为 Pending 并继续轮询，而不是当成失败。 */
+    @Test
+    fun authorizationPendingKeepsPolling() {
+        val manager = OAuthManager(
+            MemoryCredentialStore(),
+            config,
+            recordingClient(
+                """{"error":"authorization_pending","error_description":"still waiting"}""",
+                statusCode = 400,
+            ),
+        )
+
+        assertEquals(DeviceTokenResult.Pending, manager.pollDeviceToken("cnb_dc_device"))
+    }
+
+    @Test
+    fun slowDownAccessDeniedAndExpiredAreClassified() {
+        fun poll(payload: String, statusCode: Int = 400): DeviceTokenResult {
+            val manager = OAuthManager(
+                MemoryCredentialStore(),
+                config,
+                recordingClient(payload, statusCode),
+            )
+            return manager.pollDeviceToken("cnb_dc_device")
+        }
+
+        assertEquals(DeviceTokenResult.SlowDown, poll("""{"error":"slow_down"}"""))
+        assertEquals(DeviceTokenResult.AccessDenied, poll("""{"error":"access_denied"}"""))
+        assertEquals(DeviceTokenResult.Expired, poll("""{"error":"expired_token"}"""))
+    }
+
+    @Test
+    fun unknownTokenErrorIsReportedAsFailure() {
+        val manager = OAuthManager(
+            MemoryCredentialStore(),
+            config,
+            recordingClient("""{"error":"server_error","error_description":"boom"}""", statusCode = 500),
+        )
+
+        val result = manager.pollDeviceToken("cnb_dc_device")
+        assertTrue(result is DeviceTokenResult.Failed)
+        assertEquals("server_error", (result as DeviceTokenResult.Failed).error)
+    }
+
+    @Test
+    fun persistTokenStoresCredentialsAndExpiry() {
+        val store = MemoryCredentialStore()
+        val manager = OAuthManager(store, config, recordingClient { "{}" })
+
+        manager.persistToken(
+            TokenResponse(
+                accessToken = "access-value",
+                refreshToken = "refresh-value",
+                expiresIn = 3600,
+                tokenType = "bearer",
+                scope = "",
+            ),
+        )
+
         assertEquals("access-value", store.accessToken)
+        assertEquals("refresh-value", store.refreshToken)
+        assertTrue(store.expiresAtMillis > System.currentTimeMillis())
     }
 
     @Test
@@ -208,35 +213,53 @@ class OAuthManagerTest {
             accessToken = "expired-access"
             refreshToken = "invalid-refresh"
         }
-        val unauthorizedClient = OkHttpClient.Builder()
-            .addInterceptor { chain ->
-                Response.Builder()
-                    .request(chain.request())
-                    .protocol(Protocol.HTTP_1_1)
-                    .code(401)
-                    .message("Unauthorized")
-                    .body("{}".toResponseBody("application/json".toMediaType()))
-                    .build()
-            }
-            .build()
-        val unauthorizedManager = OAuthManager(store, config, unauthorizedClient)
+        val unauthorizedManager = OAuthManager(
+            store,
+            config,
+            recordingClient("{}", statusCode = 401),
+        )
 
         assertNull(unauthorizedManager.refreshTokenBlocking())
         assertNull(store.accessToken)
         assertNull(store.refreshToken)
     }
 
-    private fun recordingClient(responseBody: (Request) -> String): OkHttpClient =
+    /** 占位符 client_id 必须在构造时就失败，避免打包出登录不了的 APK。 */
+    @Test
+    fun placeholderClientIdIsRejectedAtConstructionTime() {
+        val manager = runCatching {
+            OAuthManager(
+                MemoryCredentialStore(),
+                OAuthConfig(clientId = PLACEHOLDER_CLIENT_ID, webBaseUrl = config.webBaseUrl),
+                recordingClient { "{}" },
+            )
+        }
+
+        assertTrue(manager.exceptionOrNull() is OAuthConfigurationException)
+    }
+
+    private fun recordingClient(
+        responseBody: String,
+        statusCode: Int = 200,
+    ): OkHttpClient = fakeClient({ responseBody }, statusCode)
+
+    private fun recordingClient(
+        responseBody: (Request) -> String,
+    ): OkHttpClient = fakeClient(responseBody, 200)
+
+    private fun fakeClient(
+        responseBody: (Request) -> String,
+        statusCode: Int,
+    ): OkHttpClient =
         OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val request = chain.request()
-                val body = responseBody(request)
                 Response.Builder()
                     .request(request)
                     .protocol(Protocol.HTTP_1_1)
-                    .code(200)
-                    .message("OK")
-                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .code(statusCode)
+                    .message("response")
+                    .body(responseBody(request).toResponseBody("application/json".toMediaType()))
                     .build()
             }
             .build()
@@ -248,49 +271,30 @@ class OAuthManagerTest {
         }
     }
 
+    private companion object {
+        val DEVICE_AUTHORIZATION_RESPONSE = """
+            {"device_code":"cnb_dc_device","user_code":"KUcKWKpT",
+             "verification_uri":"https://cnb.example/oauth2/device/verify",
+             "verification_uri_complete":"https://cnb.example/oauth2/device/verify?user_code=KUcKWKpT",
+             "expires_in":599,"interval":5}
+        """.trimIndent()
+    }
+
     private class MemoryCredentialStore : OAuthCredentialStore {
         override var accessToken: String? = null
         override var refreshToken: String? = null
         override var expiresAtMillis: Long = 0L
 
-        private var pendingState: String? = null
-        var pendingVerifier: String? = null
-            private set
-        private var pendingCreatedAt: Long = 0L
-
-        override fun savePendingAuthorization(state: String, verifier: String, createdAtMillis: Long) {
-            pendingState = state
-            pendingVerifier = verifier
-            pendingCreatedAt = createdAtMillis
-        }
+        override fun savePendingAuthorization(state: String, verifier: String, createdAtMillis: Long) = Unit
 
         override fun consumePendingAuthorization(
             state: String,
             nowMillis: Long,
             maxAgeMillis: Long,
-        ): PendingAuthorizationResult {
-            val savedState = pendingState
-            val verifier = pendingVerifier
-            if (savedState.isNullOrBlank() || verifier.isNullOrBlank()) {
-                return PendingAuthorizationResult.Rejected(PendingAuthorizationResult.Reason.NO_PENDING_REQUEST)
-            }
-            val age = nowMillis - pendingCreatedAt
-            if (age < 0L || age > maxAgeMillis) {
-                clearPendingAuthorization()
-                return PendingAuthorizationResult.Rejected(PendingAuthorizationResult.Reason.EXPIRED)
-            }
-            if (!MessageDigest.isEqual(savedState.toByteArray(), state.toByteArray())) {
-                return PendingAuthorizationResult.Rejected(PendingAuthorizationResult.Reason.STATE_MISMATCH)
-            }
-            clearPendingAuthorization()
-            return PendingAuthorizationResult.Accepted(verifier)
-        }
+        ): PendingAuthorizationResult =
+            PendingAuthorizationResult.Rejected(PendingAuthorizationResult.Reason.NO_PENDING_REQUEST)
 
-        override fun clearPendingAuthorization() {
-            pendingState = null
-            pendingVerifier = null
-            pendingCreatedAt = 0L
-        }
+        override fun clearPendingAuthorization() = Unit
 
         override fun clearCredentials() {
             accessToken = null

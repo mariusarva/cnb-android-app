@@ -1,5 +1,3 @@
-import java.net.URI
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -7,8 +5,13 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-// 构建期注入的公开配置。CNB_OAUTH_CLIENT_ID 会随 public client APK 发布，
-// 但必须由环境/密钥仓库注入；缺失时不再静默回退占位符，否则会产出无法登录的 APK。
+// 构建期注入的公开配置。
+//
+// OAuth 模式：CNB 设备授权（RFC 8628）。
+// 应用是 public client，只凭 client_id 走 /oauth2/device/auth + /oauth2/token，
+// 不需要回调地址，也不内嵌 client_secret。
+// CNB_OAUTH_CLIENT_ID 会随 APK 发布，但必须由环境/密钥仓库注入；
+// 缺失时不再静默回退占位符，否则会产出无法登录的 APK。
 val placeholderClientId = "YOUR_CLIENT_ID"
 
 // 仅解析依赖（如 .cnb/Dockerfile 的镜像预热、IDE 的 Gradle Sync）不需要 client_id，
@@ -37,25 +40,11 @@ if (!skipClientIdCheck) {
         "CNB_OAUTH_CLIENT_ID 不能是占位符 $placeholderClientId，请注入真实 client_id"
     }
 }
-val cnbOAuthRedirectUri = providers.gradleProperty("CNB_OAUTH_REDIRECT_URI")
-    .orElse(providers.environmentVariable("CNB_OAUTH_REDIRECT_URI"))
-    .getOrElse("top.maimaioo.cnbapp.android://oauth/callback")
-val parsedCnbOAuthRedirectUri = runCatching { URI(cnbOAuthRedirectUri) }
-    .getOrElse { throw GradleException("CNB_OAUTH_REDIRECT_URI must be an absolute URI") }
-require(
-    parsedCnbOAuthRedirectUri.isAbsolute &&
-        !parsedCnbOAuthRedirectUri.scheme.isNullOrBlank() &&
-        !parsedCnbOAuthRedirectUri.host.isNullOrBlank() &&
-        parsedCnbOAuthRedirectUri.rawPath == "/callback" &&
-        parsedCnbOAuthRedirectUri.rawUserInfo == null &&
-        parsedCnbOAuthRedirectUri.port == -1 &&
-        parsedCnbOAuthRedirectUri.rawQuery == null &&
-        parsedCnbOAuthRedirectUri.rawFragment == null
-) { "CNB_OAUTH_REDIRECT_URI must have a scheme, host, and /callback path only" }
 
 val cnbUpdateApiBaseUrl = providers.gradleProperty("CNB_UPDATE_API_BASE_URL")
     .orElse(providers.environmentVariable("CNB_UPDATE_API_BASE_URL"))
     .getOrElse("https://auth.maimaioo.top/")
+
 fun String.asBuildConfigString(): String =
     "\"${replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")}\""
 require(cnbUpdateApiBaseUrl.endsWith('/')) {
@@ -77,14 +66,9 @@ android {
             useSupportLibrary = true
         }
 
-        manifestPlaceholders["cnbOAuthRedirectScheme"] = parsedCnbOAuthRedirectUri.scheme
-        manifestPlaceholders["cnbOAuthRedirectHost"] = parsedCnbOAuthRedirectUri.host
-        manifestPlaceholders["cnbOAuthRedirectPath"] = parsedCnbOAuthRedirectUri.rawPath
-
         // 可通过 -P 参数或同名环境变量注入；client_id 会随 public client APK 发布。
         // 编译期即写入 BuildConfig，并在生成 BuildConfig 前再次校验，避免占位符进包。
         buildConfigField("String", "CNB_OAUTH_CLIENT_ID", cnbOAuthClientId.asBuildConfigString())
-        buildConfigField("String", "CNB_OAUTH_REDIRECT_URI", cnbOAuthRedirectUri.asBuildConfigString())
         // 微信开放平台 AppId
         buildConfigField("String", "WECHAT_APP_ID", "\"${project.findProperty("WECHAT_APP_ID") ?: "YOUR_WECHAT_APP_ID"}\"")
         buildConfigField("String", "CNB_API_BASE_URL", "\"https://api.cnb.cool\"")
