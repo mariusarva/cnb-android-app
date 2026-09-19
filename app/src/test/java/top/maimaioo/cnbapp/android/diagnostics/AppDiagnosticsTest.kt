@@ -30,4 +30,14 @@ class AppDiagnosticsTest {
         assertEquals(12, first.length)
         assertFalse(first.contains("cnb-app-mm"))
     }
+
+    @Test
+    fun recordDoesNotFailWhenAndroidLogIsUnavailableInJvmTests() {
+        AppDiagnostics.clear()
+
+        AppDiagnostics.record("test", "diagnostic event")
+
+        assertEquals("diagnostic event", AppDiagnostics.entries.value.single().message)
+        AppDiagnostics.clear()
+    }
 }

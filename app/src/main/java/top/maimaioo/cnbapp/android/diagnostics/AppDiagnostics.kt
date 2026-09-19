@@ -50,7 +50,10 @@ object AppDiagnostics {
         synchronized(lock) {
             _entries.value = (_entries.value + entry).takeLast(MAX_ENTRIES)
         }
-        Log.println(level.logPriority, TAG, "[$category] $safeMessage")
+        // JVM 单元测试使用 Android 桩；诊断输出失败不能影响认证或网络逻辑。
+        runCatching {
+            Log.println(level.logPriority, TAG, "[$category] $safeMessage")
+        }
     }
 
     fun clear() {
