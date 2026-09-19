@@ -25,6 +25,13 @@ data class OAuthConfig(
     val webBaseUrl: String,
 )
 
+/**
+ * 未注入 client_id 时 BuildConfig 里会保留的占位符。
+ * 必须与 app/build.gradle.kts 的 placeholderClientId 保持一致；
+ * CI 的 .cnb/verify-apk.sh 也以这个字面量为标志判定「占位符进了包」。
+ */
+private const val PLACEHOLDER_CLIENT_ID = "YOUR_CLIENT_ID"
+
 /** Values safe to show while device authorization is pending. */
 class DeviceAuthorization internal constructor(
     val userCode: String,
@@ -283,7 +290,7 @@ class OAuthManager(
     }
 
     private fun requireClientId() {
-        if (config.clientId.isBlank() || config.clientId == "YOUR_CLIENT_ID") {
+        if (config.clientId.isBlank() || config.clientId == PLACEHOLDER_CLIENT_ID) {
             throw OAuthConfigurationException(
                 "CNB OAuth client_id 未配置，请通过 CNB_OAUTH_CLIENT_ID 注入后重新打包",
             )

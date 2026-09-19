@@ -19,13 +19,45 @@ command -v unzip >/dev/null 2>&1 || {
 package_name="$(aapt dump badging "$apk_path" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
 test "$package_name" = "$expected_package"
 
-# 打包时 CNB_OAUTH_CLIENT_ID 未注入的真实后果：BuildConfig 里会烙上占位符，
-# 登录页会提示「应用未配置 client_id」。这里做最后一道拦截，确保不会把
-# 无法登录的 APK 上传出去。
-assert_no_placeholder() {
-  if unzip -p "$apk_path" 'classes*.dex' | grep -a -q "$placeholder_client_id"; then
+# 校验「BuildConfig 里真正内联的 client_id 不是占位符」。
+#
+# 为什么不 grep dex：OAuthManager.kt 里有一处
+#   config.clientId == PLACEHOLDER_CLIENT_ID
+# 的哨兵比较，那个 "YOUR_CLIENT_ID" 常量**无论注入成功与否都会合法地留在 dex
+# 字符串表里**。所以「dex 里出现 YOUR_CLIENT_ID」永远为真，用它做判据必然误报
+# —— 之前的实现就是这样把已经注入成功的包判成了失败。
+#
+# 改为读打包产物里真正的 BuildConfig.java（AGP 生成的最终值），
+# 直接比对字段的值。这是唯一能区分「真值」与「占位符」的位置。
+generated_build_config() {
+  for candidate in \
+    "app/build/generated/source/buildConfig/${variant}/top/maimaioo/cnbapp/android/BuildConfig.java" \
+    "app/build/generated/source/buildConfig/debug/top/maimaioo/cnbapp/android/BuildConfig.java"; do
+    if [ -f "$candidate" ]; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+assert_client_id_injected() {
+  build_config="$(generated_build_config)" || {
+    echo "找不到 BuildConfig.java，无法校验 client_id 注入情况" >&2
+    echo "请在打包 stage 保留 app/build/generated 产物" >&2
+    exit 1
+  }
+
+  actual="$(sed -n 's/.*CNB_OAUTH_CLIENT_ID = "\([^"]*\)".*/\1/p' "$build_config" | head -n 1)"
+
+  if [ -z "$actual" ]; then
+    echo "BuildConfig.java 中没有 CNB_OAUTH_CLIENT_ID 字段: $build_config" >&2
+    exit 1
+  fi
+
+  if [ "$actual" = "$placeholder_client_id" ]; then
     cat >&2 <<'MSG'
-APK contains placeholder YOUR_CLIENT_ID.
+BuildConfig.CNB_OAUTH_CLIENT_ID is still the placeholder YOUR_CLIENT_ID.
 打包阶段没有拿到真实 client_id，checklist：
   1. .cnb.yml 的打包 stage 是否先 source 了 ./.cnb/resolve-build-env.sh
   2. 密钥仓库 env.cnbapp.yml 是否声明了 allow_slugs 允许本仓库引用
@@ -34,8 +66,11 @@ APK contains placeholder YOUR_CLIENT_ID.
 MSG
     exit 1
   fi
+
+  # 只打印长度，不外泄值
+  echo "BuildConfig.CNB_OAUTH_CLIENT_ID 已注入（长度 ${#actual}）"
 }
-assert_no_placeholder
+assert_client_id_injected
 
 if [ "$variant" = "release" ]; then
   if unzip -l "$apk_path" | grep -q 'top/maimaioo/cnbapp/android/debug/ScreenshotActivity'; then
