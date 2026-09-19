@@ -60,11 +60,6 @@ main:
               - settings.gradle.kts
               - build.gradle.kts
               - app/build.gradle.kts
-            # 预热的只是依赖缓存，不生成 BuildConfig；显式传入占位符避免
-            # app/build.gradle.kts 的「client_id 缺失即失败」校验把镜像层打挂。
-            buildArgs:
-              CNB_OAUTH_CLIENT_ID: YOUR_CLIENT_ID
-              CNB_UPDATE_API_BASE_URL: https://auth.maimaioo.top/
           exports:
             name: ANDROID_BUILD_IMAGE
         - name: ci-tests
@@ -106,11 +101,6 @@ main:
               - settings.gradle.kts
               - build.gradle.kts
               - app/build.gradle.kts
-            # 预热的只是依赖缓存，不生成 BuildConfig；显式传入占位符避免
-            # app/build.gradle.kts 的「client_id 缺失即失败」校验把镜像层打挂。
-            buildArgs:
-              CNB_OAUTH_CLIENT_ID: YOUR_CLIENT_ID
-              CNB_UPDATE_API_BASE_URL: https://auth.maimaioo.top/
           exports:
             name: ANDROID_BUILD_IMAGE
         - name: ci-tests
@@ -160,11 +150,6 @@ $:
               - settings.gradle.kts
               - build.gradle.kts
               - app/build.gradle.kts
-            # 预热的只是依赖缓存，不生成 BuildConfig；显式传入占位符避免
-            # app/build.gradle.kts 的「client_id 缺失即失败」校验把镜像层打挂。
-            buildArgs:
-              CNB_OAUTH_CLIENT_ID: YOUR_CLIENT_ID
-              CNB_UPDATE_API_BASE_URL: https://auth.maimaioo.top/
           exports:
             name: ANDROID_BUILD_IMAGE
         - name: ci-tests
@@ -227,11 +212,6 @@ $:
               - settings.gradle.kts
               - build.gradle.kts
               - app/build.gradle.kts
-            # 预热的只是依赖缓存，不生成 BuildConfig；显式传入占位符避免
-            # app/build.gradle.kts 的「client_id 缺失即失败」校验把镜像层打挂。
-            buildArgs:
-              CNB_OAUTH_CLIENT_ID: YOUR_CLIENT_ID
-              CNB_UPDATE_API_BASE_URL: https://auth.maimaioo.top/
           exports:
             name: ANDROID_BUILD_IMAGE
         - name: test-and-release-build

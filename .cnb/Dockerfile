@@ -51,15 +51,14 @@ COPY app/build.gradle.kts app/build.gradle.kts
 
 # Resolve plugin and app dependencies into the build image. Source files are
 # intentionally excluded so Kotlin/Compose edits do not invalidate this layer.
-# 预热的只是依赖缓存，不生成 BuildConfig，因此显式传入占位符，
-# 让 CNB_OAUTH_CLIENT_ID 的「缺失即失败」校验只作用于真正打包的 stage。
-# 否则镜像层会在没有密钥的 docker build 环境里直接失败（PR #10 的回归）。
+# 这里只预热依赖缓存，不产出 APK，因此显式跳过 client_id 校验：
+#   - docker build 环境看不到 imports 注入的密钥
+#   - app/build.gradle.kts 的「client_id 缺失/占位符即失败」是给打包用的，
+#     不加开关会让镜像层直接构建失败，整条流水线跑不到打包（PR #10 的回归）
+# 打包 stage 绝不会设置这个开关，verify-apk.sh 也会兜底拦截占位符。
 # Maven Central 对公共构建出口限流（HTTP 429），settings.gradle.kts 已配置镜像回退；
 # 这里再对预热做有限次重试，避免偶发限流直接导致镜像构建失败。
-ARG CNB_OAUTH_CLIENT_ID=YOUR_CLIENT_ID
-ARG CNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/
-ENV CNB_OAUTH_CLIENT_ID=${CNB_OAUTH_CLIENT_ID}
-ENV CNB_UPDATE_API_BASE_URL=${CNB_UPDATE_API_BASE_URL}
+ENV CNB_SKIP_OAUTH_CLIENT_ID_CHECK=true
 
 RUN chmod +x ./gradlew \
     && for attempt in 1 2 3; do \
