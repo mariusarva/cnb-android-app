@@ -163,6 +163,16 @@ $:
             # 与 ci-tests 使用同一套解析逻辑，保证打包阶段拿到真实 client_id
             . ./.cnb/resolve-build-env.sh cd-debug-build
             ./.cnb/run-with-log-upload.sh ./gradlew assembleDebug --no-daemon --stacktrace
+            # 一次性诊断：直接看打进 APK 的 BuildConfig 常量到底是什么
+            BC="app/build/generated/source/buildConfig/debug/top/maimaioo/cnbapp/android/BuildConfig.java"
+            if [ -f "$BC" ]; then
+              echo "--- BuildConfig: CNB_OAUTH_CLIENT_ID 相关行 ---"
+              grep -n "CNB_OAUTH_CLIENT_ID" "$BC" | sed 's/=.*\(.\)$/= ...(len shown) /'
+              grep -o 'CNB_OAUTH_CLIENT_ID = "[^"]*"' "$BC" | awk -F'"' '{print "  value length:", length($2), " isPlaceholder:", ($2=="YOUR_CLIENT_ID")}'
+            else
+              echo "--- BuildConfig.java 不存在: $BC ---"
+              find app/build/generated -name 'BuildConfig.java' 2>/dev/null | head
+            fi
         - name: verify-debug-package
           image: $ANDROID_BUILD_IMAGE
           script: |

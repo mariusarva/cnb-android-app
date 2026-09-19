@@ -50,13 +50,4 @@ CNB_UPDATE_API_BASE_URL="$(_CNB_resolve_var \
 export CNB_OAUTH_CLIENT_ID
 export CNB_UPDATE_API_BASE_URL
 
-# 只打印长度与指纹，不外泄值；用于确认「拿到的到底是真值还是占位符」。
-# client_id 是 public client 的公开标识，不是 secret，但保持脱敏习惯。
-_fp() {
-  printf '%s' "$1" | wc -c | tr -d ' '
-}
-echo "$CNB_ENV_STAGE: client_id resolved (len=$(_fp "$CNB_OAUTH_CLIENT_ID")" \
-  ", placeholder=$([ "$CNB_OAUTH_CLIENT_ID" = "YOUR_CLIENT_ID" ] && echo yes || echo no)" \
-  ", update_api=$CNB_UPDATE_API_BASE_URL)" >&2
-
 unset _candidate _value
