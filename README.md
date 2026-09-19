@@ -100,6 +100,13 @@ export CNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/
    - 未授权时服务端返回 `authorization_pending`（继续轮询），`slow_down` 时增大间隔，`access_denied` / `expired_token` 时终止并提示用户；
    - 令牌刷新与撤销同样只发送 `client_id`，不发送 `client_secret` 或 Basic 凭据。
 
+Debug 诊断控制台：
+
+   - 仅 Debug APK 的登录页显示“打开 Debug 控制台”入口，Release 不合并对应 Activity 和 Manifest；
+   - 控制台显示 OAuth、更新和 API 请求的阶段、HTTP 状态、耗时、异常类型和 client_id 脱敏指纹；
+   - 不记录请求体、Authorization、`client_secret`、access token、refresh token、device code 或授权码；
+   - 可用“复制脱敏日志”导出诊断内容，提交日志前仍应人工检查是否包含业务隐私。
+
 端点实测（2026-09-19，`https://cnb.cool`）：
 
 | 请求 | 结果 |

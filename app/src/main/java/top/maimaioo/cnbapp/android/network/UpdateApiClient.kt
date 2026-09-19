@@ -19,6 +19,7 @@ object UpdateApiClient {
         .baseUrl(BuildConfig.CNB_UPDATE_API_BASE_URL)
         .client(
             OkHttpClient.Builder()
+                .addInterceptor(DiagnosticInterceptor("update-api"))
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(20, TimeUnit.SECONDS)
                 .writeTimeout(15, TimeUnit.SECONDS)

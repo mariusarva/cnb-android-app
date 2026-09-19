@@ -16,6 +16,9 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.data.local.OAuthCredentialStore
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.network.DiagnosticInterceptor
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -105,6 +108,7 @@ class OAuthManager(
         webBaseUrl = BuildConfig.CNB_WEB_BASE_URL,
     ),
     private val client: OkHttpClient = OkHttpClient.Builder()
+        .addInterceptor(DiagnosticInterceptor("oauth-http"))
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -123,6 +127,10 @@ class OAuthManager(
 
     /** 步骤 1：申请设备码，返回需要在浏览器打开的授权链接。 */
     fun requestDeviceAuthorization(): DeviceAuthorization {
+        AppDiagnostics.record(
+            "oauth",
+            "申请设备授权 POST /oauth2/device/auth; client_id length=${config.clientId.length}, fingerprint=${AppDiagnostics.fingerprint(config.clientId)}",
+        )
         val body = FormBody.Builder()
             .add("client_id", config.clientId)
             .build()
@@ -133,6 +141,11 @@ class OAuthManager(
         client.newCall(request).execute().use { response ->
             val payload = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
+                AppDiagnostics.record(
+                    "oauth",
+                    "设备授权 HTTP ${response.code}; error=${oauthErrorCode(payload)}",
+                    DiagnosticLevel.ERROR,
+                )
                 if (response.code == 401) {
                     throw OAuthConfigurationException(
                         "CNB 拒绝了 client_id（HTTP 401 invalid_client）：请在 CNB 侧确认该 client_id 已为上架应用登记",
@@ -140,12 +153,14 @@ class OAuthManager(
                 }
                 throw OAuthHttpException(response.code)
             }
+            AppDiagnostics.record("oauth", "设备授权申请成功; response fields will not be displayed")
             return parseDeviceAuthorization(payload)
         }
     }
 
     /** 步骤 3 的单词轮询。调用方负责按 interval 循环，并在超时后停止。 */
     fun pollDeviceToken(deviceCode: String): DeviceTokenResult {
+        AppDiagnostics.record("oauth", "轮询设备授权令牌 POST /oauth2/token")
         val body = FormBody.Builder()
             .add("grant_type", DEVICE_CODE_GRANT_TYPE)
             .add("device_code", deviceCode)
@@ -164,11 +179,21 @@ class OAuthManager(
         response.use {
             val payload = it.body?.string().orEmpty()
             if (it.isSuccessful) {
+                AppDiagnostics.record("oauth", "令牌轮询成功; token 已安全保存")
                 return DeviceTokenResult.Authorized(parseTokenResponse(payload, fallbackRefreshToken = null))
             }
             val fields = runCatching { json.parseToJsonElement(payload).jsonObject }.getOrNull()
             val error = fields?.get("error")?.jsonPrimitive?.contentOrNull.orEmpty()
             val description = fields?.get("error_description")?.jsonPrimitive?.contentOrNull
+            AppDiagnostics.record(
+                "oauth",
+                "令牌轮询 HTTP ${it.code}; error=${error.ifBlank { "unknown" }}",
+                if (error == "authorization_pending" || error == "slow_down") {
+                    DiagnosticLevel.INFO
+                } else {
+                    DiagnosticLevel.ERROR
+                },
+            )
             return when (error) {
                 "authorization_pending" -> DeviceTokenResult.Pending
                 "slow_down" -> DeviceTokenResult.SlowDown
@@ -208,12 +233,14 @@ class OAuthManager(
 
         response.use {
             if (!it.isSuccessful) {
+                AppDiagnostics.record("oauth", "刷新令牌 HTTP ${it.code}", DiagnosticLevel.ERROR)
                 if (it.code == 400 || it.code == 401 || it.code == 403) {
                     credentialStore.clearCredentials()
                 }
                 return@synchronized null
             }
             try {
+                AppDiagnostics.record("oauth", "刷新令牌成功")
                 parseTokenResponse(it.body?.string().orEmpty(), fallbackRefreshToken = refresh)
                     .also(::saveToken)
             } catch (_: Exception) {
@@ -241,7 +268,9 @@ class OAuthManager(
                 .post(body)
                 .build()
             try {
-                client.newCall(request).execute().use { }
+                client.newCall(request).execute().use { response ->
+                    AppDiagnostics.record("oauth", "撤销令牌 HTTP ${response.code}")
+                }
             } catch (_: IOException) {
                 // Local logout is complete even if server-side revocation is unavailable.
             }
@@ -295,6 +324,10 @@ class OAuthManager(
             idToken = string("id_token")?.takeIf(String::isNotBlank),
         )
     }
+
+    private fun oauthErrorCode(body: String): String = runCatching {
+        json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.contentOrNull
+    }.getOrNull()?.takeIf(String::isNotBlank) ?: "unknown"
 
     private fun saveToken(token: TokenResponse) {
         credentialStore.accessToken = token.accessToken

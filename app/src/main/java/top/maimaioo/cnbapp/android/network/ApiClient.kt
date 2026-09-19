@@ -8,7 +8,6 @@ import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Authenticator
 import okhttp3.Response
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import okhttp3.MediaType.Companion.toMediaType
@@ -53,19 +52,10 @@ object ApiClient {
                 .build()
         }
 
-        val logging = HttpLoggingInterceptor().apply {
-            redactHeader("Authorization")
-            level = if (BuildConfig.DEBUG) {
-                HttpLoggingInterceptor.Level.BODY
-            } else {
-                HttpLoggingInterceptor.Level.NONE
-            }
-        }
-
         val okHttpClient = OkHttpClient.Builder()
             .addInterceptor(authInterceptor(tokenStore, oauthManager))
             .authenticator(authenticator)
-            .addInterceptor(logging)
+            .addInterceptor(DiagnosticInterceptor("cnb-api"))
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

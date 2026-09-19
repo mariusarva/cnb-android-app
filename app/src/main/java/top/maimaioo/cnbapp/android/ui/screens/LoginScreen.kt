@@ -1,5 +1,7 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import android.content.Intent
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +31,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 
 /**
@@ -39,6 +43,7 @@ fun LoginScreen(
     authViewModel: AuthViewModel,
     onOpenUpdate: () -> Unit,
 ) {
+    val context = LocalContext.current
     val loading by authViewModel.loading.collectAsState()
     val authorizing by authViewModel.isAuthorizing.collectAsState()
     val deviceAuthorization by authViewModel.deviceAuthorization.collectAsState()
@@ -135,6 +140,22 @@ fun LoginScreen(
 
             TextButton(onClick = onOpenUpdate) {
                 Text("检查应用更新")
+            }
+
+            if (BuildConfig.DEBUG) {
+                TextButton(
+                    onClick = {
+                        context.startActivity(
+                            Intent().setClassName(
+                                context,
+                                "top.maimaioo.cnbapp.android.debug.DebugConsoleActivity",
+                            ),
+                        )
+                    },
+                    modifier = Modifier.widthIn(min = 160.dp),
+                ) {
+                    Text("打开 Debug 控制台")
+                }
             }
         }
     }

@@ -18,6 +18,8 @@ import top.maimaioo.cnbapp.android.auth.OAuthConfigurationException
 import top.maimaioo.cnbapp.android.auth.OAuthManager
 import top.maimaioo.cnbapp.android.auth.openDeviceVerificationPage
 import top.maimaioo.cnbapp.android.data.model.User
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 
 /** CNB 设备授权登录的界面状态。 */
@@ -93,11 +95,21 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
             val authorization = try {
                 oauthManager.requestDeviceAuthorization()
             } catch (configurationError: OAuthConfigurationException) {
+                AppDiagnostics.record(
+                    "oauth-ui",
+                    "设备授权配置被拒绝: ${configurationError::class.java.simpleName}",
+                    DiagnosticLevel.ERROR,
+                )
                 _isAuthorizing.value = false
                 _error.value = configurationError.message
                     ?: "应用未配置 CNB client_id，请使用注入 client_id 的构建重新安装。"
                 return@launch
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                AppDiagnostics.record(
+                    "oauth-ui",
+                    "设备授权申请异常: ${error::class.java.simpleName}",
+                    DiagnosticLevel.ERROR,
+                )
                 _isAuthorizing.value = false
                 _error.value = "无法发起 CNB 设备授权，请检查网络后重试。"
                 return@launch
@@ -112,6 +124,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                 openDeviceVerificationPage(getApplication(), authorization.verificationUriComplete)
             } catch (_: ActivityNotFoundException) {
                 // 设备授权不强依赖浏览器唤起：界面会展示授权链接与 user_code，可手动打开。
+                AppDiagnostics.record("oauth-ui", "系统没有可用浏览器，保留手动授权入口", DiagnosticLevel.WARN)
             }
 
             startPolling(authorization.deviceCode, authorization.intervalSeconds, authorization.expiresInSeconds)

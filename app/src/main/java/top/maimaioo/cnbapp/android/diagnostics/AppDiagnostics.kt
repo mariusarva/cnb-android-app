@@ -1,0 +1,90 @@
+package top.maimaioo.cnbapp.android.diagnostics
+
+import android.util.Log
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import top.maimaioo.cnbapp.android.BuildConfig
+import java.security.MessageDigest
+
+enum class DiagnosticLevel {
+    INFO,
+    WARN,
+    ERROR,
+}
+
+data class DiagnosticEntry(
+    val timestampMillis: Long,
+    val level: DiagnosticLevel,
+    val category: String,
+    val message: String,
+)
+
+/**
+ * 仅用于 Debug 构建的进程内诊断缓冲区。
+ *
+ * 诊断内容必须是经过筛选的事件摘要，不允许把请求体、令牌、设备码或授权码写入这里。
+ */
+object AppDiagnostics {
+
+    private const val TAG = "CNBDebug"
+    private const val MAX_ENTRIES = 200
+
+    private val lock = Any()
+    private val _entries = MutableStateFlow<List<DiagnosticEntry>>(emptyList())
+    val entries: StateFlow<List<DiagnosticEntry>> = _entries.asStateFlow()
+
+    fun record(
+        category: String,
+        message: String,
+        level: DiagnosticLevel = DiagnosticLevel.INFO,
+    ) {
+        if (!BuildConfig.DEBUG) return
+        val safeMessage = sanitize(message)
+        val entry = DiagnosticEntry(
+            timestampMillis = System.currentTimeMillis(),
+            level = level,
+            category = category,
+            message = safeMessage,
+        )
+        synchronized(lock) {
+            _entries.value = (_entries.value + entry).takeLast(MAX_ENTRIES)
+        }
+        Log.println(level.logPriority, TAG, "[$category] $safeMessage")
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            _entries.value = emptyList()
+        }
+    }
+
+    /** 返回可在控制台显示的 client_id 指纹，不返回原值。 */
+    fun fingerprint(value: String): String = sha256(value).take(12)
+
+    /** 单元测试可复用的通用敏感字段脱敏逻辑。 */
+    internal fun sanitize(value: String): String {
+        var result = value
+        result = result.replace(
+            Regex("(?i)\\b(access_token|refresh_token|client_secret|device_code|code_verifier)\\b\\s*[\\\"']?\\s*([:=])\\s*[\\\"']?[^\\\"'\\s,;&]+"),
+            "$1$2<redacted>",
+        )
+        result = result.replace(
+            Regex("(?i)\\bAuthorization\\b\\s*[\\\"']?\\s*([:=])\\s*[\\\"']?Bearer\\s+[^\\\"'\\s,;&]+"),
+            "Authorization$1 Bearer <redacted>",
+        )
+        return result
+    }
+
+    private fun sha256(value: String): String = MessageDigest
+        .getInstance("SHA-256")
+        .digest(value.toByteArray(Charsets.UTF_8))
+        .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+
+    private val DiagnosticLevel.logPriority: Int
+        get() = when (this) {
+            DiagnosticLevel.INFO -> Log.INFO
+            DiagnosticLevel.WARN -> Log.WARN
+            DiagnosticLevel.ERROR -> Log.ERROR
+        }
+}

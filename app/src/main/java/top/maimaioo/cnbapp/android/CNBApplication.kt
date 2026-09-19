@@ -3,6 +3,7 @@ package top.maimaioo.cnbapp.android
 import android.app.Application
 import top.maimaioo.cnbapp.android.data.local.TokenStore
 import top.maimaioo.cnbapp.android.data.local.EncryptedUpdateGrantStore
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.network.ApiClient
 import top.maimaioo.cnbapp.android.network.UpdateApiClient
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
@@ -26,6 +27,10 @@ class CNBApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        AppDiagnostics.record(
+            "app",
+            "启动 ${BuildConfig.APPLICATION_ID} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}); client_id length=${BuildConfig.CNB_OAUTH_CLIENT_ID.length}, fingerprint=${AppDiagnostics.fingerprint(BuildConfig.CNB_OAUTH_CLIENT_ID)}",
+        )
         tokenStore = TokenStore(this)
         apiRepository = CNBApiRepository(ApiClient.create(tokenStore))
         updateRepository = UpdateRepository(
