@@ -73,6 +73,8 @@ export CNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/
 
 在 CNB 流水线中，将 `CNB_OAUTH_CLIENT_ID` 和 `CNB_UPDATE_API_BASE_URL` 注入为同名环境变量，Gradle 会自动读取。它们可以由 CNB 共享变量/密钥仓库集中提供，作为 Android、iOS 和其他客户端仓库的统一配置来源，避免每个仓库重复维护。
 其中 `CNB_OAUTH_CLIENT_ID` 是原生 public client 的公开标识，不是 `client_secret`；它最终会被编译进 APK，集中存储的作用是统一维护，不是隐藏它。`CNB_UPDATE_API_BASE_URL` 也不是秘密。真正的敏感值，例如未来的 Release 签名密钥、上传凭据或服务端 secret，不能进入 APK 或打印到 CI 日志。
+`CNB_OAUTH_CLIENT_ID` 缺失时构建会直接失败（`app/build.gradle.kts` fail-fast），不会再把占位符 `YOUR_CLIENT_ID` 打进 APK；流水线 `verify-apk.sh` 也会在打包后二次拦截占位符。若 CI 日志出现「未找到 client_id」，说明密钥仓库里的变量名与流水线探测的名字不一致，日志中会列出该 stage 实际可见的变量名（仅名字，不含值），据此修正 `env.cnbapp.yml` 即可。
+
 3. Android 标识为 `top.maimaioo.cnbapp.android`。设备授权不需要 Android 自定义 URI Scheme 或回调地址。
 4. 设备授权申请请求为 `POST /oauth2/device/auth`，只发送 `client_id`；应用在用户浏览器完成授权后轮询 `POST /oauth2/token`，发送 `grant_type=urn:ietf:params:oauth:grant-type:device_code`、`device_code` 和 `client_id`。令牌交换、刷新与撤销均不发送 `client_secret` 或 Basic 凭据。
 

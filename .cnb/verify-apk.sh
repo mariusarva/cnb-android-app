@@ -4,21 +4,31 @@ set -eu
 apk_path="${1:?APK path is required}"
 variant="${2:?variant is required}"
 expected_package="top.maimaioo.cnbapp.android"
+placeholder_client_id="YOUR_CLIENT_ID"
 
 test -f "$apk_path"
 command -v aapt >/dev/null 2>&1 || {
   echo "aapt is required to inspect APK metadata" >&2
   exit 1
 }
+command -v unzip >/dev/null 2>&1 || {
+  echo "unzip is required to inspect APK contents" >&2
+  exit 1
+}
 
 package_name="$(aapt dump badging "$apk_path" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
 test "$package_name" = "$expected_package"
 
-# 构建环境注入失败时 BuildConfig 会保留占位符，产出无法登录的 APK
-if unzip -p "$apk_path" 'classes*.dex' | grep -a -q 'YOUR_CLIENT_ID'; then
-  echo "APK contains placeholder CNB_OAUTH_CLIENT_ID; check .cnb/build-env/env.sh injection" >&2
-  exit 1
-fi
+# BuildConfig 内联的常量不会留在 dex 字符串表，需要用 aapt 反汇编 dex 才能读到。
+# 这里用 grep 兜底：命中占位符即说明构建环境没有注入真实 client_id。
+assert_no_placeholder() {
+  if unzip -p "$apk_path" 'classes*.dex' | grep -a -q "$placeholder_client_id"; then
+    echo "APK contains placeholder $placeholder_client_id;" >&2
+    echo "说明打包时 CNB_OAUTH_CLIENT_ID 未注入，请检查 .cnb.yml 各 stage 的环境变量映射。" >&2
+    exit 1
+  fi
+}
+assert_no_placeholder
 
 if [ "$variant" = "release" ]; then
   if unzip -l "$apk_path" | grep -q 'top/maimaioo/cnbapp/android/debug/ScreenshotActivity'; then

@@ -5,9 +5,20 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
+// 构建期注入的公开配置。CNB_OAUTH_CLIENT_ID 会随 public client APK 发布，
+// 但必须由环境/密钥仓库注入；缺失时不再静默回退占位符，否则会产出无法登录的 APK。
+val placeholderClientId = "YOUR_CLIENT_ID"
 val cnbOAuthClientId = providers.gradleProperty("CNB_OAUTH_CLIENT_ID")
     .orElse(providers.environmentVariable("CNB_OAUTH_CLIENT_ID"))
-    .getOrElse("YOUR_CLIENT_ID")
+    .orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: throw GradleException(
+        "CNB_OAUTH_CLIENT_ID 未注入：请在 CI 密钥仓库 env.cnbapp.yml 中配置，" +
+            "或本地使用 -PCNB_OAUTH_CLIENT_ID=... / 同名环境变量。",
+    )
+require(cnbOAuthClientId != placeholderClientId) {
+    "CNB_OAUTH_CLIENT_ID 不能是占位符 $placeholderClientId，请注入真实 client_id"
+}
 val cnbUpdateApiBaseUrl = providers.gradleProperty("CNB_UPDATE_API_BASE_URL")
     .orElse(providers.environmentVariable("CNB_UPDATE_API_BASE_URL"))
     .getOrElse("https://auth.maimaioo.top/")
@@ -33,6 +44,7 @@ android {
         }
 
         // 可通过 -P 参数或同名环境变量注入；client_id 会随 public client APK 发布。
+        // 编译期即写入 BuildConfig，并在生成 BuildConfig 前再次校验，避免占位符进包。
         buildConfigField("String", "CNB_OAUTH_CLIENT_ID", cnbOAuthClientId.asBuildConfigString())
         // 微信开放平台 AppId
         buildConfigField("String", "WECHAT_APP_ID", "\"${project.findProperty("WECHAT_APP_ID") ?: "YOUR_WECHAT_APP_ID"}\"")

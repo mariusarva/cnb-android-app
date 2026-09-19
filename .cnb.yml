@@ -12,6 +12,11 @@
 # 由密钥仓库 env.cnbapp.yml 通过 imports 注入到各 stage 环境（脚本中引用时
 # 去掉 CNB_ 前缀，因 CNB_ 为系统保留前缀），在每个跑 Gradle 的 stage 内
 # 直接 export 为 Gradle 约定变量名；不要把真实值写入此文件。
+#
+# 排障提示：若日志出现 "未找到 client_id"，说明密钥仓库里的变量名与脚本
+# 探测的名字都不一致；日志里会打印当前 stage 实际可见的变量名（仅名字，
+# 值不外泄），照此修正 env.cnbapp.yml 即可。app/build.gradle.kts 在 client_id
+# 缺失时会直接构建失败，verify-apk.sh 也会拦截占位符，不会再产出无法登录的 APK。
 
 main:
   pull_request:
@@ -52,13 +57,27 @@ main:
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            export CNB_OAUTH_CLIENT_ID="$OAUTH_CLIENT_ID"
-            export CNB_UPDATE_API_BASE_URL="$UPDATE_API_BASE_URL"
-            if [ -z "$CNB_OAUTH_CLIENT_ID" ] || [ -z "$CNB_UPDATE_API_BASE_URL" ]; then
-              echo "ci-tests: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; available env names:" >&2
+            # 密钥仓库变量名在不同环境可能有前缀差异，这里按优先级探测；
+            # 探测失败即终止，避免产出内置占位符的 APK。
+            resolve_var() {
+              for candidate in "$@"; do
+                eval "value=\${$candidate:-}"
+                if [ -n "$value" ]; then printf '%s' "$value"; return 0; fi
+              done
+              return 1
+            }
+            CLIENT_ID="$(resolve_var OAUTH_CLIENT_ID CNB_OAUTH_CLIENT_ID APP_OAUTH_CLIENT_ID)" || {
+              echo "ci-tests: 未找到 client_id（已尝试 OAUTH_CLIENT_ID/CNB_OAUTH_CLIENT_ID/APP_OAUTH_CLIENT_ID），当前可见变量名：" >&2
               env | sed -n 's/=.*//p' | sort >&2
               exit 1
-            fi
+            }
+            UPDATE_API="$(resolve_var UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
+              echo "ci-tests: 未找到 UPDATE_API_BASE_URL" >&2
+              env | sed -n 's/=.*//p' | sort >&2
+              exit 1
+            }
+            export CNB_OAUTH_CLIENT_ID="$CLIENT_ID"
+            export CNB_UPDATE_API_BASE_URL="$UPDATE_API"
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
   push:
@@ -99,13 +118,27 @@ main:
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            export CNB_OAUTH_CLIENT_ID="$OAUTH_CLIENT_ID"
-            export CNB_UPDATE_API_BASE_URL="$UPDATE_API_BASE_URL"
-            if [ -z "$CNB_OAUTH_CLIENT_ID" ] || [ -z "$CNB_UPDATE_API_BASE_URL" ]; then
-              echo "ci-tests: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; available env names:" >&2
+            # 密钥仓库变量名在不同环境可能有前缀差异，这里按优先级探测；
+            # 探测失败即终止，避免产出内置占位符的 APK。
+            resolve_var() {
+              for candidate in "$@"; do
+                eval "value=\${$candidate:-}"
+                if [ -n "$value" ]; then printf '%s' "$value"; return 0; fi
+              done
+              return 1
+            }
+            CLIENT_ID="$(resolve_var OAUTH_CLIENT_ID CNB_OAUTH_CLIENT_ID APP_OAUTH_CLIENT_ID)" || {
+              echo "ci-tests: 未找到 client_id（已尝试 OAUTH_CLIENT_ID/CNB_OAUTH_CLIENT_ID/APP_OAUTH_CLIENT_ID），当前可见变量名：" >&2
               env | sed -n 's/=.*//p' | sort >&2
               exit 1
-            fi
+            }
+            UPDATE_API="$(resolve_var UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
+              echo "ci-tests: 未找到 UPDATE_API_BASE_URL" >&2
+              env | sed -n 's/=.*//p' | sort >&2
+              exit 1
+            }
+            export CNB_OAUTH_CLIENT_ID="$CLIENT_ID"
+            export CNB_UPDATE_API_BASE_URL="$UPDATE_API"
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
 $:
@@ -154,24 +187,52 @@ $:
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            export CNB_OAUTH_CLIENT_ID="$OAUTH_CLIENT_ID"
-            export CNB_UPDATE_API_BASE_URL="$UPDATE_API_BASE_URL"
-            if [ -z "$CNB_OAUTH_CLIENT_ID" ] || [ -z "$CNB_UPDATE_API_BASE_URL" ]; then
-              echo "ci-tests: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; available env names:" >&2
+            # 密钥仓库变量名在不同环境可能有前缀差异，这里按优先级探测；
+            # 探测失败即终止，避免产出内置占位符的 APK。
+            resolve_var() {
+              for candidate in "$@"; do
+                eval "value=\${$candidate:-}"
+                if [ -n "$value" ]; then printf '%s' "$value"; return 0; fi
+              done
+              return 1
+            }
+            CLIENT_ID="$(resolve_var OAUTH_CLIENT_ID CNB_OAUTH_CLIENT_ID APP_OAUTH_CLIENT_ID)" || {
+              echo "ci-tests: 未找到 client_id（已尝试 OAUTH_CLIENT_ID/CNB_OAUTH_CLIENT_ID/APP_OAUTH_CLIENT_ID），当前可见变量名：" >&2
               env | sed -n 's/=.*//p' | sort >&2
               exit 1
-            fi
+            }
+            UPDATE_API="$(resolve_var UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
+              echo "ci-tests: 未找到 UPDATE_API_BASE_URL" >&2
+              env | sed -n 's/=.*//p' | sort >&2
+              exit 1
+            }
+            export CNB_OAUTH_CLIENT_ID="$CLIENT_ID"
+            export CNB_UPDATE_API_BASE_URL="$UPDATE_API"
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
         - name: cd-debug-build
           image: $ANDROID_BUILD_IMAGE
           script: |
-            export CNB_OAUTH_CLIENT_ID="$OAUTH_CLIENT_ID"
-            export CNB_UPDATE_API_BASE_URL="$UPDATE_API_BASE_URL"
-            if [ -z "$CNB_OAUTH_CLIENT_ID" ] || [ -z "$CNB_UPDATE_API_BASE_URL" ]; then
-              echo "cd-debug-build: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; available env names:" >&2
+            # 密钥仓库变量名在不同环境可能有前缀差异，这里按优先级探测；
+            # 探测失败即终止，避免产出内置占位符的 APK。
+            resolve_var() {
+              for candidate in "$@"; do
+                eval "value=\${$candidate:-}"
+                if [ -n "$value" ]; then printf '%s' "$value"; return 0; fi
+              done
+              return 1
+            }
+            CLIENT_ID="$(resolve_var OAUTH_CLIENT_ID CNB_OAUTH_CLIENT_ID APP_OAUTH_CLIENT_ID)" || {
+              echo "cd-debug-build: 未找到 client_id（已尝试 OAUTH_CLIENT_ID/CNB_OAUTH_CLIENT_ID/APP_OAUTH_CLIENT_ID），当前可见变量名：" >&2
               env | sed -n 's/=.*//p' | sort >&2
               exit 1
-            fi
+            }
+            UPDATE_API="$(resolve_var UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
+              echo "cd-debug-build: 未找到 UPDATE_API_BASE_URL" >&2
+              env | sed -n 's/=.*//p' | sort >&2
+              exit 1
+            }
+            export CNB_OAUTH_CLIENT_ID="$CLIENT_ID"
+            export CNB_UPDATE_API_BASE_URL="$UPDATE_API"
             ./.cnb/run-with-log-upload.sh ./gradlew assembleDebug --no-daemon --stacktrace
         - name: verify-debug-package
           image: $ANDROID_BUILD_IMAGE
@@ -227,13 +288,27 @@ $:
         - name: test-and-release-build
           image: $ANDROID_BUILD_IMAGE
           script: |
-            export CNB_OAUTH_CLIENT_ID="$OAUTH_CLIENT_ID"
-            export CNB_UPDATE_API_BASE_URL="$UPDATE_API_BASE_URL"
-            if [ -z "$CNB_OAUTH_CLIENT_ID" ] || [ -z "$CNB_UPDATE_API_BASE_URL" ]; then
-              echo "test-and-release-build: OAUTH_CLIENT_ID or UPDATE_API_BASE_URL is empty; available env names:" >&2
+            # 密钥仓库变量名在不同环境可能有前缀差异，这里按优先级探测；
+            # 探测失败即终止，避免产出内置占位符的 APK。
+            resolve_var() {
+              for candidate in "$@"; do
+                eval "value=\${$candidate:-}"
+                if [ -n "$value" ]; then printf '%s' "$value"; return 0; fi
+              done
+              return 1
+            }
+            CLIENT_ID="$(resolve_var OAUTH_CLIENT_ID CNB_OAUTH_CLIENT_ID APP_OAUTH_CLIENT_ID)" || {
+              echo "test-and-release-build: 未找到 client_id（已尝试 OAUTH_CLIENT_ID/CNB_OAUTH_CLIENT_ID/APP_OAUTH_CLIENT_ID），当前可见变量名：" >&2
               env | sed -n 's/=.*//p' | sort >&2
               exit 1
-            fi
+            }
+            UPDATE_API="$(resolve_var UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
+              echo "test-and-release-build: 未找到 UPDATE_API_BASE_URL" >&2
+              env | sed -n 's/=.*//p' | sort >&2
+              exit 1
+            }
+            export CNB_OAUTH_CLIENT_ID="$CLIENT_ID"
+            export CNB_UPDATE_API_BASE_URL="$UPDATE_API"
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
         - name: verify-release-package
           image: $ANDROID_BUILD_IMAGE
