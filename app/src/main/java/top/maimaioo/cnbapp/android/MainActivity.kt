@@ -1,5 +1,6 @@
 package top.maimaioo.cnbapp.android
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -25,5 +26,21 @@ class MainActivity : ComponentActivity() {
                 CNBAuthGraph(authViewModel)
             }
         }
+        // 处理初始 Deep Link（冷启动时的 OAuth 回调）
+        if (intent?.data != null) {
+            authViewModel.handleOAuthCallback(intent)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        // 处理 CNB OAuth Deep Link 回调
+        authViewModel.handleOAuthCallback(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        authViewModel.onHostResumed()
     }
 }

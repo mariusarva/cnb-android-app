@@ -49,7 +49,7 @@ app/src/main/java/top/maimaioo/cnbapp/android/
 
 ### 1. CNB OAuth 应用
 
-1. 向 CNB 管理员申请启用设备授权模式并获取原生 public client 的 `client_id`。Android 不配置 `client_secret`
+1. 向 CNB 管理员申请上架 OAuth 应用并获取 `client_id`（回调地址填 `top.maimaioo.cnbapp.android://oauth/callback`）。CNB 只提供 Authorization Code 流程，Android 端使用 public client + PKCE，不配置 `client_secret`
 2. 本地构建时通过 Gradle 参数或同名环境变量配置。不要把个人配置写入并提交仓库中的 `gradle.properties`：
 
 ```bash
@@ -92,10 +92,10 @@ export CNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/
    `allow_images` 是必须的：`upload-debug-apk` 用的是第三方插件镜像 `cnbcool/attachments`，`imports` 的文件只要被插件任务引用就会被计入引用鉴权；插件任务下 `imports` 变量不传递给插件本体，但 `settings` 里的变量替换会用到。
 3. **变量名是否被日志打印出来** —— 脚本失败时会列出该 stage 实际可见的变量名（仅名字，不含值），据此修正 `env.cnbapp.yml` 即可。
 
-3. Android 标识为 `top.maimaioo.cnbapp.android`。设备授权不需要 Android 自定义 URI Scheme 或回调地址。
-4. 设备授权申请请求为 `POST /oauth2/device/auth`，只发送 `client_id`；应用在用户浏览器完成授权后轮询 `POST /oauth2/token`，发送 `grant_type=urn:ietf:params:oauth:grant-type:device_code`、`device_code` 和 `client_id`。令牌交换、刷新与撤销均不发送 `client_secret` 或 Basic 凭据。
+3. Android 标识为 `top.maimaioo.cnbapp.android`，回调地址为自定义 URI Scheme `top.maimaioo.cnbapp.android://oauth/callback`，通过 Deep Link 回到应用。
+4. 授权请求打开 `GET /oauth2/auth`，携带 `response_type=code`、`client_id`、`redirect_uri`、`state` 与 PKCE 的 `code_challenge`；回调拿到 `code` 后调用 `POST /oauth2/token`（`grant_type=authorization_code` + `code_verifier`）换取令牌。令牌刷新与撤销均不发送 `client_secret` 或 Basic 凭据。
 
-OAuth 认证边界：Android 直接访问 CNB 的设备授权端点、令牌端点和撤销端点。流程是“申请设备码 → 展示 user_code 和授权地址 → 浏览器授权 → 按 RFC 8628 轮询 → 加密保存令牌”；应用不保存 device_code，取消或超时会停止轮询。因此 CNB OAuth 本身不需要增加 `auth.maimaioo.top`，也不能把 CNB `client_secret` 放到这个 Android 应用或自建服务中。
+OAuth 认证边界：Android 直接访问 CNB 的授权端点、令牌端点和撤销端点。流程是“生成 state/verifier → 打开授权页 → 浏览器授权后 Deep Link 回调 → 校验 state 一次性消费 → 换令牌 → 加密保存令牌”；应用不落盘保存 `code` 与 `code_verifier`。CNB 官方 OAuth 文档没有设备授权（RFC 8628）端点，因此应用不使用 `POST /oauth2/device/auth`（该端点会返回 401 `invalid_client`）。CNB OAuth 本身不需要增加 `auth.maimaioo.top`，也不能把 CNB `client_secret` 放到这个 Android 应用或自建服务中。
 
 微信 SDK 相关源码暂留作后续开发，但未完成服务端身份交换与 CNB 账号绑定；当前应用不注册微信回调 Activity、不显示微信登录入口，也不将微信登录作为可用功能。若后续恢复该能力，微信开放平台登记的 Android 包名应为 `top.maimaioo.cnbapp.android`，并需重新核验发布签名。
 
