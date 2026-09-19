@@ -19,12 +19,19 @@ command -v unzip >/dev/null 2>&1 || {
 package_name="$(aapt dump badging "$apk_path" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
 test "$package_name" = "$expected_package"
 
-# BuildConfig 内联的常量不会留在 dex 字符串表，需要用 aapt 反汇编 dex 才能读到。
-# 这里用 grep 兜底：命中占位符即说明构建环境没有注入真实 client_id。
+# 打包时 CNB_OAUTH_CLIENT_ID 未注入的真实后果：BuildConfig 里会烙上占位符，
+# 登录页会提示「应用未配置 client_id」。这里做最后一道拦截，确保不会把
+# 无法登录的 APK 上传出去。
 assert_no_placeholder() {
   if unzip -p "$apk_path" 'classes*.dex' | grep -a -q "$placeholder_client_id"; then
-    echo "APK contains placeholder $placeholder_client_id;" >&2
-    echo "说明打包时 CNB_OAUTH_CLIENT_ID 未注入，请检查 .cnb.yml 各 stage 的环境变量映射。" >&2
+    cat >&2 <<'MSG'
+APK contains placeholder YOUR_CLIENT_ID.
+打包阶段没有拿到真实 client_id，checklist：
+  1. .cnb.yml 的打包 stage 是否先 source 了 ./.cnb/resolve-build-env.sh
+  2. 密钥仓库 env.cnbapp.yml 是否声明了 allow_slugs 允许本仓库引用
+     （未声明时代码只认密钥仓库管理员/负责人触发的流水线）
+  3. imports 的引用路径是否可解析（先看 ci-tests 日志里打印的可见变量名）
+MSG
     exit 1
   fi
 }

@@ -51,8 +51,16 @@ COPY app/build.gradle.kts app/build.gradle.kts
 
 # Resolve plugin and app dependencies into the build image. Source files are
 # intentionally excluded so Kotlin/Compose edits do not invalidate this layer.
+# 预热的只是依赖缓存，不生成 BuildConfig，因此显式传入占位符，
+# 让 CNB_OAUTH_CLIENT_ID 的「缺失即失败」校验只作用于真正打包的 stage。
+# 否则镜像层会在没有密钥的 docker build 环境里直接失败（PR #10 的回归）。
 # Maven Central 对公共构建出口限流（HTTP 429），settings.gradle.kts 已配置镜像回退；
 # 这里再对预热做有限次重试，避免偶发限流直接导致镜像构建失败。
+ARG CNB_OAUTH_CLIENT_ID=YOUR_CLIENT_ID
+ARG CNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/
+ENV CNB_OAUTH_CLIENT_ID=${CNB_OAUTH_CLIENT_ID}
+ENV CNB_UPDATE_API_BASE_URL=${CNB_UPDATE_API_BASE_URL}
+
 RUN chmod +x ./gradlew \
     && for attempt in 1 2 3; do \
         echo "==> Gradle dependency warm-up attempt ${attempt}/3" \

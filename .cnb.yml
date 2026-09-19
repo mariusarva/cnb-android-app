@@ -9,14 +9,22 @@
 # - vscode：使用默认开发环境配置
 #
 # 构建变量：CNB_OAUTH_CLIENT_ID、CNB_UPDATE_API_BASE_URL
-# 由密钥仓库 env.cnbapp.yml 通过 imports 注入到各 stage 环境（脚本中引用时
-# 去掉 CNB_ 前缀，因 CNB_ 为系统保留前缀），在每个跑 Gradle 的 stage 内
-# 直接 export 为 Gradle 约定变量名；不要把真实值写入此文件。
+# 密钥仓库 env.cnbapp.yml 里存的是 OAUTH_CLIENT_ID / UPDATE_API_BASE_URL
+# （CNB_ 是系统内置变量前缀，所以密钥文件里不带前缀），由 imports 注入到每个
+# pipeline 的 stage 环境；跑 Gradle 前统一 source ./.cnb/resolve-build-env.sh
+# 把两者映射成 Gradle 约定的 CNB_* 名字。不要把真实值写入此文件。
 #
-# 排障提示：若日志出现 "未找到 client_id"，说明密钥仓库里的变量名与脚本
-# 探测的名字都不一致；日志里会打印当前 stage 实际可见的变量名（仅名字，
-# 值不外泄），照此修正 env.cnbapp.yml 即可。app/build.gradle.kts 在 client_id
-# 缺失时会直接构建失败，verify-apk.sh 也会拦截占位符，不会再产出无法登录的 APK。
+# 为什么必须用 source 而不是 `VAR=$(fn ...)`：命令替换是子 shell，里面 export
+# 的变量不会回传父 shell，打包阶段就拿不到 client_id —— 这正是 debug APK 里
+# 出现 YOUR_CLIENT_ID 的直接原因。
+#
+# 排障提示：日志出现 "未找到 client_id" 时，resolve-build-env.sh 会列出当前
+# stage 真实可见的变量名（仅名字，不外泄值）。若变量名都对却没注入，去查密钥
+# 文件的引用鉴权：未声明 allow_slugs 时，只有密钥仓库管理员/负责人触发的流水线
+# 才有权引用，其他人触发会静默拿不到变量。
+#
+# 三道防线保证不再产出无法登录的 APK：Gradle 顶层校验（缺失即失败）、
+# verify-apk.sh 拦截残留占位符、打包 stage 失败即终止后续上传。
 
 main:
   pull_request:
@@ -52,32 +60,17 @@ main:
               - settings.gradle.kts
               - build.gradle.kts
               - app/build.gradle.kts
+            # 预热的只是依赖缓存，不生成 BuildConfig；显式传入占位符避免
+            # app/build.gradle.kts 的「client_id 缺失即失败」校验把镜像层打挂。
+            buildArgs:
+              CNB_OAUTH_CLIENT_ID: YOUR_CLIENT_ID
+              CNB_UPDATE_API_BASE_URL: https://auth.maimaioo.top/
           exports:
             name: ANDROID_BUILD_IMAGE
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            # 密钥仓库变量名在不同环境可能有前缀差异，这里按优先级探测；
-            # 探测失败即终止，避免产出内置占位符的 APK。
-            resolve_var() {
-              for candidate in "$@"; do
-                eval "value=\${$candidate:-}"
-                if [ -n "$value" ]; then printf '%s' "$value"; return 0; fi
-              done
-              return 1
-            }
-            CLIENT_ID="$(resolve_var OAUTH_CLIENT_ID CNB_OAUTH_CLIENT_ID APP_OAUTH_CLIENT_ID)" || {
-              echo "ci-tests: 未找到 client_id（已尝试 OAUTH_CLIENT_ID/CNB_OAUTH_CLIENT_ID/APP_OAUTH_CLIENT_ID），当前可见变量名：" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            }
-            UPDATE_API="$(resolve_var UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
-              echo "ci-tests: 未找到 UPDATE_API_BASE_URL" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            }
-            export CNB_OAUTH_CLIENT_ID="$CLIENT_ID"
-            export CNB_UPDATE_API_BASE_URL="$UPDATE_API"
+            . ./.cnb/resolve-build-env.sh ci-tests
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
   push:
@@ -113,32 +106,17 @@ main:
               - settings.gradle.kts
               - build.gradle.kts
               - app/build.gradle.kts
+            # 预热的只是依赖缓存，不生成 BuildConfig；显式传入占位符避免
+            # app/build.gradle.kts 的「client_id 缺失即失败」校验把镜像层打挂。
+            buildArgs:
+              CNB_OAUTH_CLIENT_ID: YOUR_CLIENT_ID
+              CNB_UPDATE_API_BASE_URL: https://auth.maimaioo.top/
           exports:
             name: ANDROID_BUILD_IMAGE
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            # 密钥仓库变量名在不同环境可能有前缀差异，这里按优先级探测；
-            # 探测失败即终止，避免产出内置占位符的 APK。
-            resolve_var() {
-              for candidate in "$@"; do
-                eval "value=\${$candidate:-}"
-                if [ -n "$value" ]; then printf '%s' "$value"; return 0; fi
-              done
-              return 1
-            }
-            CLIENT_ID="$(resolve_var OAUTH_CLIENT_ID CNB_OAUTH_CLIENT_ID APP_OAUTH_CLIENT_ID)" || {
-              echo "ci-tests: 未找到 client_id（已尝试 OAUTH_CLIENT_ID/CNB_OAUTH_CLIENT_ID/APP_OAUTH_CLIENT_ID），当前可见变量名：" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            }
-            UPDATE_API="$(resolve_var UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
-              echo "ci-tests: 未找到 UPDATE_API_BASE_URL" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            }
-            export CNB_OAUTH_CLIENT_ID="$CLIENT_ID"
-            export CNB_UPDATE_API_BASE_URL="$UPDATE_API"
+            . ./.cnb/resolve-build-env.sh ci-tests
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
 $:
@@ -182,57 +160,23 @@ $:
               - settings.gradle.kts
               - build.gradle.kts
               - app/build.gradle.kts
+            # 预热的只是依赖缓存，不生成 BuildConfig；显式传入占位符避免
+            # app/build.gradle.kts 的「client_id 缺失即失败」校验把镜像层打挂。
+            buildArgs:
+              CNB_OAUTH_CLIENT_ID: YOUR_CLIENT_ID
+              CNB_UPDATE_API_BASE_URL: https://auth.maimaioo.top/
           exports:
             name: ANDROID_BUILD_IMAGE
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            # 密钥仓库变量名在不同环境可能有前缀差异，这里按优先级探测；
-            # 探测失败即终止，避免产出内置占位符的 APK。
-            resolve_var() {
-              for candidate in "$@"; do
-                eval "value=\${$candidate:-}"
-                if [ -n "$value" ]; then printf '%s' "$value"; return 0; fi
-              done
-              return 1
-            }
-            CLIENT_ID="$(resolve_var OAUTH_CLIENT_ID CNB_OAUTH_CLIENT_ID APP_OAUTH_CLIENT_ID)" || {
-              echo "ci-tests: 未找到 client_id（已尝试 OAUTH_CLIENT_ID/CNB_OAUTH_CLIENT_ID/APP_OAUTH_CLIENT_ID），当前可见变量名：" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            }
-            UPDATE_API="$(resolve_var UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
-              echo "ci-tests: 未找到 UPDATE_API_BASE_URL" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            }
-            export CNB_OAUTH_CLIENT_ID="$CLIENT_ID"
-            export CNB_UPDATE_API_BASE_URL="$UPDATE_API"
+            . ./.cnb/resolve-build-env.sh ci-tests
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
         - name: cd-debug-build
           image: $ANDROID_BUILD_IMAGE
           script: |
-            # 密钥仓库变量名在不同环境可能有前缀差异，这里按优先级探测；
-            # 探测失败即终止，避免产出内置占位符的 APK。
-            resolve_var() {
-              for candidate in "$@"; do
-                eval "value=\${$candidate:-}"
-                if [ -n "$value" ]; then printf '%s' "$value"; return 0; fi
-              done
-              return 1
-            }
-            CLIENT_ID="$(resolve_var OAUTH_CLIENT_ID CNB_OAUTH_CLIENT_ID APP_OAUTH_CLIENT_ID)" || {
-              echo "cd-debug-build: 未找到 client_id（已尝试 OAUTH_CLIENT_ID/CNB_OAUTH_CLIENT_ID/APP_OAUTH_CLIENT_ID），当前可见变量名：" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            }
-            UPDATE_API="$(resolve_var UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
-              echo "cd-debug-build: 未找到 UPDATE_API_BASE_URL" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            }
-            export CNB_OAUTH_CLIENT_ID="$CLIENT_ID"
-            export CNB_UPDATE_API_BASE_URL="$UPDATE_API"
+            # 与 ci-tests 使用同一套解析逻辑，保证打包阶段拿到真实 client_id
+            . ./.cnb/resolve-build-env.sh cd-debug-build
             ./.cnb/run-with-log-upload.sh ./gradlew assembleDebug --no-daemon --stacktrace
         - name: verify-debug-package
           image: $ANDROID_BUILD_IMAGE
@@ -283,32 +227,17 @@ $:
               - settings.gradle.kts
               - build.gradle.kts
               - app/build.gradle.kts
+            # 预热的只是依赖缓存，不生成 BuildConfig；显式传入占位符避免
+            # app/build.gradle.kts 的「client_id 缺失即失败」校验把镜像层打挂。
+            buildArgs:
+              CNB_OAUTH_CLIENT_ID: YOUR_CLIENT_ID
+              CNB_UPDATE_API_BASE_URL: https://auth.maimaioo.top/
           exports:
             name: ANDROID_BUILD_IMAGE
         - name: test-and-release-build
           image: $ANDROID_BUILD_IMAGE
           script: |
-            # 密钥仓库变量名在不同环境可能有前缀差异，这里按优先级探测；
-            # 探测失败即终止，避免产出内置占位符的 APK。
-            resolve_var() {
-              for candidate in "$@"; do
-                eval "value=\${$candidate:-}"
-                if [ -n "$value" ]; then printf '%s' "$value"; return 0; fi
-              done
-              return 1
-            }
-            CLIENT_ID="$(resolve_var OAUTH_CLIENT_ID CNB_OAUTH_CLIENT_ID APP_OAUTH_CLIENT_ID)" || {
-              echo "test-and-release-build: 未找到 client_id（已尝试 OAUTH_CLIENT_ID/CNB_OAUTH_CLIENT_ID/APP_OAUTH_CLIENT_ID），当前可见变量名：" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            }
-            UPDATE_API="$(resolve_var UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
-              echo "test-and-release-build: 未找到 UPDATE_API_BASE_URL" >&2
-              env | sed -n 's/=.*//p' | sort >&2
-              exit 1
-            }
-            export CNB_OAUTH_CLIENT_ID="$CLIENT_ID"
-            export CNB_UPDATE_API_BASE_URL="$UPDATE_API"
+            . ./.cnb/resolve-build-env.sh test-and-release-build
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
         - name: verify-release-package
           image: $ANDROID_BUILD_IMAGE
