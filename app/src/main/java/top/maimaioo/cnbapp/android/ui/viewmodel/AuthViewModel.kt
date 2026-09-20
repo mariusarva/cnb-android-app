@@ -93,7 +93,8 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
         _isAuthorizing.value = true
         viewModelScope.launch {
             val authorization = try {
-                oauthManager.requestDeviceAuthorization()
+                // requestDeviceAuthorization 使用 OkHttp 同步请求，不能在主线程执行。
+                withContextIo { oauthManager.requestDeviceAuthorization() }
             } catch (configurationError: OAuthConfigurationException) {
                 AppDiagnostics.record(
                     "oauth-ui",

@@ -4,7 +4,6 @@ import okhttp3.Interceptor
 import okhttp3.Response
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
-import java.io.IOException
 
 /** 只记录请求摘要，不记录 query、headers 或 body。 */
 class DiagnosticInterceptor(
@@ -21,7 +20,7 @@ class DiagnosticInterceptor(
             val elapsed = (System.nanoTime() - startedAt) / 1_000_000L
             AppDiagnostics.record(category, "HTTP ${response.code} (${elapsed}ms) $endpoint")
             response
-        } catch (error: IOException) {
+        } catch (error: Exception) {
             val elapsed = (System.nanoTime() - startedAt) / 1_000_000L
             AppDiagnostics.record(
                 category,

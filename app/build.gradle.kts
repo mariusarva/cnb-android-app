@@ -71,7 +71,7 @@ android {
         buildConfigField("String", "CNB_OAUTH_CLIENT_ID", cnbOAuthClientId.asBuildConfigString())
         // 微信开放平台 AppId
         buildConfigField("String", "WECHAT_APP_ID", "\"${project.findProperty("WECHAT_APP_ID") ?: "YOUR_WECHAT_APP_ID"}\"")
-        buildConfigField("String", "CNB_API_BASE_URL", "\"https://api.cnb.cool\"")
+        buildConfigField("String", "CNB_API_BASE_URL", "\"https://api.cnb.cool/\"")
         buildConfigField("String", "CNB_WEB_BASE_URL", "\"https://cnb.cool\"")
         buildConfigField("String", "CNB_UPDATE_API_BASE_URL", cnbUpdateApiBaseUrl.asBuildConfigString())
     }
