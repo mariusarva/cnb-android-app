@@ -4,6 +4,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.maimaioo.cnbapp.android.AppIdentity
 import top.maimaioo.cnbapp.android.data.local.UpdateGrantStore
 import top.maimaioo.cnbapp.android.data.model.UpdateCheckRequest
 import top.maimaioo.cnbapp.android.data.model.UpdateCheckResponse
@@ -33,6 +34,7 @@ class UpdateRepositoryTest {
         assertEquals("short-lived-grant", store.grantToken)
         assertTrue(result is UpdateCheckResult.Available)
         assertEquals("alpha", (result as UpdateCheckResult.Available).update.channel)
+        assertEquals(AppIdentity.cnbAppId, api.lastAppId)
         assertEquals("invite-code", api.lastRequest?.inviteCode)
     }
 
@@ -78,12 +80,15 @@ class UpdateRepositoryTest {
     private class FakeUpdateApi(
         private val response: UpdateCheckResponse,
     ) : UpdateApiService {
+        var lastAppId: String? = null
         var lastRequest: UpdateCheckRequest? = null
 
         override suspend fun check(
+            appId: String,
             authorization: String?,
             request: UpdateCheckRequest,
         ): UpdateCheckResponse {
+            lastAppId = appId
             lastRequest = request
             return response
         }
