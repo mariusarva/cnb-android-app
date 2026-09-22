@@ -10,9 +10,73 @@ command -v aapt >/dev/null 2>&1 || {
   echo "aapt is required to inspect APK metadata" >&2
   exit 1
 }
+command -v unzip >/dev/null 2>&1 || {
+  echo "unzip is required to inspect APK contents" >&2
+  exit 1
+}
 
 package_name="$(aapt dump badging "$apk_path" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
 test "$package_name" = "$expected_package"
+
+generated_build_config() {
+  for candidate in \
+    "app/build/generated/source/buildConfig/${variant}/top/maimaioo/cnbapp/android/BuildConfig.java" \
+    "app/build/generated/source/buildConfig/debug/top/maimaioo/cnbapp/android/BuildConfig.java"; do
+    if [ -f "$candidate" ]; then
+      printf '%s' "$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+assert_oauth_configuration() {
+  build_config="$(generated_build_config)" || {
+    echo "找不到 BuildConfig.java，无法校验 OAuth 模式" >&2
+    echo "请在打包 stage 保留 app/build/generated 产物" >&2
+    exit 1
+  }
+
+  mode="$(sed -n 's/.*CNB_OAUTH_MODE = "\([^"]*\)".*/\1/p' "$build_config" | head -n 1)"
+  app_id="$(sed -n 's/.*CNB_APP_ID = "\([^"]*\)".*/\1/p' "$build_config" | head -n 1)"
+  actual="$(sed -n 's/.*CNB_OAUTH_CLIENT_ID = "\([^"]*\)".*/\1/p' "$build_config" | head -n 1)"
+  if [ -z "$mode" ] || [ -z "$app_id" ] || ! grep -q 'CNB_OAUTH_CLIENT_ID' "$build_config"; then
+    echo "BuildConfig.java 中缺少 OAuth 配置字段: $build_config" >&2
+    exit 1
+  fi
+  case "$app_id" in
+    build-cache-placeholder|*[!A-Za-z0-9._-]*)
+      echo "BuildConfig.java 中的 CNB_APP_ID 无效: $build_config" >&2
+      exit 1
+      ;;
+  esac
+  if grep -q 'CNB_OAUTH_CLIENT_SECRET' "$build_config"; then
+    echo "BuildConfig.java 不得包含 CNB_OAUTH_CLIENT_SECRET" >&2
+    exit 1
+  fi
+
+  case "$mode" in
+    broker)
+      if [ -n "$actual" ]; then
+        echo "Broker APK 不得包含 CNB_OAUTH_CLIENT_ID" >&2
+        exit 1
+      fi
+      echo "OAuth mode=broker；CNB client_id 未进入 APK"
+      ;;
+    public_client)
+      if [ -z "$actual" ]; then
+        echo "public_client APK 缺少公开 CNB_OAUTH_CLIENT_ID" >&2
+        exit 1
+      fi
+      echo "OAuth mode=public_client；公开 client_id 已注入（长度 ${#actual}）"
+      ;;
+    *)
+      echo "不支持的 BuildConfig.CNB_OAUTH_MODE=$mode" >&2
+      exit 1
+      ;;
+  esac
+}
+assert_oauth_configuration
 
 if [ "$variant" = "release" ]; then
   if unzip -l "$apk_path" | grep -q 'top/maimaioo/cnbapp/android/debug/ScreenshotActivity'; then

@@ -6,38 +6,17 @@ import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import java.security.MessageDigest
 
 interface OAuthCredentialStore {
     var accessToken: String?
     var refreshToken: String?
     var expiresAtMillis: Long
 
-    fun savePendingAuthorization(state: String, verifier: String, createdAtMillis: Long)
-    fun consumePendingAuthorization(
-        state: String,
-        nowMillis: Long,
-        maxAgeMillis: Long
-    ): PendingAuthorizationResult
-
-    fun clearPendingAuthorization()
     fun clearCredentials()
     fun clear()
 }
 
-sealed interface PendingAuthorizationResult {
-    data class Accepted(val verifier: String) : PendingAuthorizationResult
-    data class Rejected(val reason: Reason) : PendingAuthorizationResult
-
-    enum class Reason {
-        NO_PENDING_REQUEST,
-        EXPIRED,
-        STATE_MISMATCH,
-        INVALID_TRANSACTION,
-    }
-}
-
-/** Encrypted storage for credentials and the one-time OAuth transaction. */
+/** Encrypted storage for long-lived OAuth credentials. */
 class TokenStore(context: Context) : OAuthCredentialStore {
 
     private val appContext = context.applicationContext
@@ -47,6 +26,7 @@ class TokenStore(context: Context) : OAuthCredentialStore {
 
     init {
         migrateLegacyPreferences()
+        clearLegacyOAuthTransaction()
     }
 
     override var accessToken: String?
@@ -76,68 +56,6 @@ class TokenStore(context: Context) : OAuthCredentialStore {
     val isLoggedIn: Boolean
         get() = !accessToken.isNullOrBlank()
 
-    override fun savePendingAuthorization(state: String, verifier: String, createdAtMillis: Long) {
-        check(
-            prefs.edit()
-                .putString(KEY_PENDING_STATE, state)
-                .putString(KEY_PENDING_VERIFIER, verifier)
-                .putLong(KEY_PENDING_CREATED_AT, createdAtMillis)
-                .commit()
-        ) { "Unable to persist OAuth authorization state" }
-    }
-
-    override fun consumePendingAuthorization(
-        state: String,
-        nowMillis: Long,
-        maxAgeMillis: Long
-    ): PendingAuthorizationResult = synchronized(this) {
-        val savedState = prefs.getString(KEY_PENDING_STATE, null)
-        val verifier = prefs.getString(KEY_PENDING_VERIFIER, null)
-        val createdAt = prefs.getLong(KEY_PENDING_CREATED_AT, 0L)
-
-        if (savedState.isNullOrBlank() || verifier.isNullOrBlank() || createdAt <= 0L) {
-            clearPendingAuthorization()
-            return@synchronized PendingAuthorizationResult.Rejected(
-                PendingAuthorizationResult.Reason.NO_PENDING_REQUEST
-            )
-        }
-
-        val age = nowMillis - createdAt
-        if (age < 0L || age > maxAgeMillis) {
-            clearPendingAuthorization()
-            return@synchronized PendingAuthorizationResult.Rejected(
-                PendingAuthorizationResult.Reason.EXPIRED
-            )
-        }
-
-        val matches = MessageDigest.isEqual(
-            savedState.toByteArray(Charsets.UTF_8),
-            state.toByteArray(Charsets.UTF_8)
-        )
-        if (!matches) {
-            return@synchronized PendingAuthorizationResult.Rejected(
-                PendingAuthorizationResult.Reason.STATE_MISMATCH
-            )
-        }
-
-        check(
-            prefs.edit()
-                .remove(KEY_PENDING_STATE)
-                .remove(KEY_PENDING_VERIFIER)
-                .remove(KEY_PENDING_CREATED_AT)
-                .commit()
-        ) { "Unable to consume OAuth authorization state" }
-        PendingAuthorizationResult.Accepted(verifier)
-    }
-
-    override fun clearPendingAuthorization() {
-        prefs.edit()
-            .remove(KEY_PENDING_STATE)
-            .remove(KEY_PENDING_VERIFIER)
-            .remove(KEY_PENDING_CREATED_AT)
-            .apply()
-    }
-
     override fun clearCredentials() {
         val hadCredentials = !accessToken.isNullOrBlank() || !refreshToken.isNullOrBlank()
         prefs.edit()
@@ -159,7 +77,12 @@ class TokenStore(context: Context) : OAuthCredentialStore {
         if (prefs.getBoolean(KEY_MIGRATED, false)) return
 
         val legacy = appContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
-        val editor = prefs.edit().putBoolean(KEY_MIGRATED, true)
+        val editor = prefs.edit()
+            .putBoolean(KEY_MIGRATED, true)
+            // 删除旧版 PKCE 状态/Verifier，当前 Device Flow 不持久化 OAuth 事务。
+            .remove(LEGACY_PENDING_STATE)
+            .remove(LEGACY_PENDING_VERIFIER)
+            .remove(LEGACY_PENDING_CREATED_AT)
         if (prefs.getString(KEY_ACCESS_TOKEN, null).isNullOrBlank()) {
             legacy.getString(KEY_ACCESS_TOKEN, null)?.let { editor.putString(KEY_ACCESS_TOKEN, it) }
             legacy.getString(KEY_REFRESH_TOKEN, null)?.let { editor.putString(KEY_REFRESH_TOKEN, it) }
@@ -172,6 +95,20 @@ class TokenStore(context: Context) : OAuthCredentialStore {
         if (editor.commit()) legacy.edit().clear().commit()
     }
 
+    private fun clearLegacyOAuthTransaction() {
+        prefs.edit()
+            .remove(LEGACY_PENDING_STATE)
+            .remove(LEGACY_PENDING_VERIFIER)
+            .remove(LEGACY_PENDING_CREATED_AT)
+            .apply()
+        appContext.getSharedPreferences(LEGACY_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .remove(LEGACY_PENDING_STATE)
+            .remove(LEGACY_PENDING_VERIFIER)
+            .remove(LEGACY_PENDING_CREATED_AT)
+            .apply()
+    }
+
     companion object {
         private const val LEGACY_PREFS_NAME = "cnb_auth"
         private const val PREFS_NAME = "cnb_auth_secure"
@@ -180,9 +117,9 @@ class TokenStore(context: Context) : OAuthCredentialStore {
         private const val KEY_REFRESH_TOKEN = "refresh_token"
         private const val KEY_EXPIRES_AT = "expires_at"
         private const val KEY_USER_JSON = "user_json"
-        private const val KEY_PENDING_STATE = "oauth_pending_state"
-        private const val KEY_PENDING_VERIFIER = "oauth_pending_verifier"
-        private const val KEY_PENDING_CREATED_AT = "oauth_pending_created_at"
+        private const val LEGACY_PENDING_STATE = "oauth_pending_state"
+        private const val LEGACY_PENDING_VERIFIER = "oauth_pending_verifier"
+        private const val LEGACY_PENDING_CREATED_AT = "oauth_pending_created_at"
 
         private fun createEncryptedPreferences(context: Context): SharedPreferences {
             val masterKey = MasterKey.Builder(context)

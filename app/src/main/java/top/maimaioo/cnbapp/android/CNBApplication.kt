@@ -1,8 +1,11 @@
 package top.maimaioo.cnbapp.android
 
 import android.app.Application
+import top.maimaioo.cnbapp.android.auth.InstallationIdStore
+import top.maimaioo.cnbapp.android.auth.OAuthManager
 import top.maimaioo.cnbapp.android.data.local.TokenStore
 import top.maimaioo.cnbapp.android.data.local.EncryptedUpdateGrantStore
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.network.ApiClient
 import top.maimaioo.cnbapp.android.network.UpdateApiClient
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
@@ -17,6 +20,12 @@ class CNBApplication : Application() {
     lateinit var tokenStore: TokenStore
         private set
 
+    lateinit var installationIdStore: InstallationIdStore
+        private set
+
+    lateinit var oauthManager: OAuthManager
+        private set
+
     lateinit var apiRepository: CNBApiRepository
         private set
 
@@ -26,8 +35,17 @@ class CNBApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        AppDiagnostics.record(
+            "app",
+            "启动 ${BuildConfig.APPLICATION_ID} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}); OAuth mode=${BuildConfig.CNB_OAUTH_MODE}",
+        )
         tokenStore = TokenStore(this)
-        apiRepository = CNBApiRepository(ApiClient.create(tokenStore))
+        installationIdStore = InstallationIdStore(this)
+        oauthManager = OAuthManager(
+            credentialStore = tokenStore,
+            installationIdProvider = installationIdStore,
+        )
+        apiRepository = CNBApiRepository(ApiClient.create(tokenStore, oauthManager))
         updateRepository = UpdateRepository(
             api = UpdateApiClient.create(),
             grantStore = EncryptedUpdateGrantStore(this),

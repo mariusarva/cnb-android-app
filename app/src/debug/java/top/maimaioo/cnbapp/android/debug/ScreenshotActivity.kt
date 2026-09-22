@@ -160,7 +160,7 @@ private val demoRepos = listOf(
 )
 
 private val demoIssues = listOf(
-    Issue(id = 1, number = 18, title = "接入 OAuth Authorization Code + PKCE", state = "open", comments = 3, author = demoUser),
+    Issue(id = 1, number = 18, title = "接入 OAuth Device Flow 双模式", state = "open", comments = 3, author = demoUser),
     Issue(id = 2, number = 16, title = "完善仓库代码浏览与分支切换", state = "open", comments = 2, author = demoUser),
     Issue(id = 3, number = 12, title = "优化构建记录状态展示", state = "open", comments = 5, author = demoUser),
 )
@@ -343,7 +343,7 @@ private fun ProfileStat(label: String, value: Int) {
 @Composable
 private fun DemoIssueDetail() {
     val comments = listOf(
-        Note(id = 1, author = demoUser, created_at = "2026-09-14 15:20", body = "CNB 已确认支持 public client 与 PKCE。"),
+        Note(id = 1, author = demoUser, created_at = "2026-09-14 15:20", body = "CNB public client 需要明确登记为 none；默认使用 AuthService Broker。"),
         Note(id = 2, author = User(username = "reviewer"), created_at = "2026-09-14 16:05", body = "一个 OAuth 应用可以配置多个 redirect_uri。"),
     )
     var comment by remember { mutableStateOf("") }
@@ -389,13 +389,13 @@ private fun DemoIssueDetail() {
                 Card(modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("接入 OAuth Authorization Code + PKCE", modifier = Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("接入 OAuth Device Flow 双模式", modifier = Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
                         }
                         Spacer(modifier = Modifier.height(8.dp))
                         Text("@${demoUser.username} · #18 · open", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text("使用 public client + PKCE，并对 state 和回调地址进行一次性校验。", fontSize = 14.sp)
+                        Text("支持 AuthService Broker 与 CNB public client 两种显式模式。", fontSize = 14.sp)
                     }
                 }
             }

@@ -4,7 +4,7 @@
 
 ## ✨ 功能特性
 
-- 🔐 **CNB 授权登录**：原生 public client，使用 Authorization Code + PKCE，通过系统浏览器完成授权
+- 🔐 **CNB 授权登录**：支持 AuthService Broker 与 CNB public client 两种显式 OAuth 2.0 Device Authorization Grant 模式
 - 🏠 **首页**：欢迎卡片、我的组织、最近仓库
 - 📦 **仓库**：仓库列表、仓库详情、代码浏览（目录树 + 文件内容）、分支、Tag
 - 🗂 **任务 Issue**：我创建的 Issue（开启/已关闭）、Issue 详情、发表评论
@@ -29,7 +29,10 @@ app/src/main/java/top/maimaioo/cnbapp/android/
 ├── CNBApplication.kt          # 应用入口，初始化网络与加密令牌存储
 ├── MainActivity.kt             # 主 Activity，承载导航
 ├── auth/
-│   └── OAuthManager.kt         # CNB OAuth 2.0 授权流程
+│   ├── OAuthManager.kt         # 两套 OAuth provider 的统一门面
+│   ├── BrokerOAuthProvider.kt   # AuthService Broker
+│   ├── PublicClientOAuthProvider.kt # CNB public client 直连
+│   └── InstallationIdStore.kt  # 加密保存安装实例 ID
 ├── data/
 │   ├── local/TokenStore.kt     # 令牌安全存储
 │   └── model/Models.kt         # 数据模型（用户/仓库/Issue/PR 等）
@@ -47,41 +50,132 @@ app/src/main/java/top/maimaioo/cnbapp/android/
 
 ## ⚙️ 配置指南（必读）
 
-### 1. CNB OAuth 应用
+### 1. CNB OAuth 应用与模式选择
 
-1. 向 CNB 管理员登记原生 public client，获取 `client_id` 并登记精确回调地址。Android 不配置 `client_secret`
-2. 本地构建时通过 Gradle 参数或同名环境变量配置。不要把个人配置写入并提交仓库中的 `gradle.properties`：
+应用支持两套互斥的 OAuth 2.0 Device Authorization Grant（RFC 8628）模式。模式由 `CNB_OAUTH_MODE` 显式选择，网络失败时不会自动切换。
+
+| 对比项 | AuthService Broker | CNB public client 直连 |
+|---|---|---|
+| secret 暴露面 | CNB 应用凭据只在 AuthService 服务端 | 不存在 CNB secret；公开 `client_id` 会进入 APK |
+| CNB 登记要求 | 可使用需要服务端认证的 confidential client | 必须明确登记 `token_endpoint_auth_method=none` |
+| 授权状态 | `device_code` 留在 Broker，Android 只拿一次性 `poll_token` | Android 在内存中短暂持有 CNB `device_code` |
+| 离线/弱网 | 需要访问 AuthService；轮询由 Broker 继续对接 CNB | Android 直接访问 CNB，少一层服务但更依赖 CNB 网络 |
+| 服务端依赖 | 依赖 AuthService、Redis、CNB 服务端配置 | 不依赖 AuthService OAuth API |
+| token 交付 | Broker 成功 poll 后一次性交付 token | CNB token endpoint 直接交付 token |
+| 限流与撤销 | AuthService 可按 IP、安装实例和应用统一限流，统一 refresh/revoke | 由 CNB endpoint 直接限流和撤销，安装实例不进入 OAuth 请求 |
+| 伪造 APK 风险 | 公开 header 仍可伪造；真正的设备证明需后续 Keystore/Play Integrity | 公开 `client_id` 本来就可复制，且 device flow 由伪造 APK 直接承担 |
+| 迁移成本 | 需要部署并维护 Broker API | 接入简单，但 CNB 登记变为 none 后才能启用 |
+
+两种模式取得 token 后，普通 CNB Open API 仍由 Android 直接访问 `https://api.cnb.cool`；AuthService 不代理普通 API。Broker 并非单纯“更安全”，核心差异是 `device_code` 是否经过 Broker，以及服务端能否统一限流、撤销和未来的安装实例绑定。
+
+默认模式是 `broker`，因为当前 CNB 应用已验证需要服务端凭据。模式是构建期参数，参数优先级高于同名环境变量；构建出的 APK 只包含被选中的 provider 配置，不在运行时自动切换。
+
+Broker 本地构建：
 
 ```bash
-# CNB OAuth
-export CNB_OAUTH_CLIENT_ID=你的client_id
-export CNB_OAUTH_REDIRECT_URI=top.maimaioo.cnbapp.android://oauth/callback
-
-# 更新策略服务（默认值为 https://auth.maimaioo.top/）
-export CNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/
-
-./gradlew assembleDebug
+./gradlew assembleDebug \
+  -PCNB_APP_ID=cnb-android-app \
+  -PCNB_OAUTH_MODE=broker \
+  -PCNB_AUTH_SERVICE_BASE_URL=https://auth.maimaioo.top \
+  -PCNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top
 ```
 
-也可以使用命令行参数：
+只有在 CNB 书面确认该应用登记为 public client/`none` 后，才使用 public client 构建。public client 构建统一使用 `CNB_OAUTH_MODE=public_client`：
 
 ```bash
-./gradlew \
-  -PCNB_OAUTH_CLIENT_ID=你的client_id \
-  -PCNB_OAUTH_REDIRECT_URI=top.maimaioo.cnbapp.android://oauth/callback \
-  -PCNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top/ \
-  assembleDebug
+./gradlew assembleDebug \
+  -PCNB_APP_ID=cnb-android-app \
+  -PCNB_OAUTH_MODE=public_client \
+  -PCNB_OAUTH_CLIENT_ID=公开的client_id \
+  -PCNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top
 ```
 
-在 CNB 流水线中，将 `CNB_OAUTH_CLIENT_ID`、`CNB_OAUTH_REDIRECT_URI` 和
-`CNB_UPDATE_API_BASE_URL` 注入为同名环境变量，Gradle 会自动读取。它们可以由 CNB 共享变量/密钥仓库集中提供，作为 Android、iOS 和其他客户端仓库的统一配置来源，避免每个仓库重复维护。
-其中 `CNB_OAUTH_CLIENT_ID` 是原生 public client 的公开标识，不是 `client_secret`；它最终会被编译进 APK，集中存储的作用是统一维护，不是隐藏它。`CNB_UPDATE_API_BASE_URL` 也不是秘密；`CNB_OAUTH_REDIRECT_URI` 则必须按平台分别配置并精确匹配，不能因为共用配置仓库而让所有平台使用同一个回调地址。
-真正的敏感值，例如未来的 Release 签名密钥、上传凭据或服务端 secret，也可以由 CNB 密钥仓库注入，但不能进入 APK 或打印到 CI 日志。
+也可以使用环境变量构建：
 
-3. Android 标识为 `top.maimaioo.cnbapp.android`，回调为 `top.maimaioo.cnbapp.android://oauth/callback`。Manifest 的 scheme、host、path 与 BuildConfig 均由这一 URI 配置生成。
-4. CNB 尚需确认接受此完整自定义 URI Scheme 并按完整地址精确匹配。令牌交换、刷新与撤销请求只发送 public client 的 `client_id`，不发送 secret 或 Basic 凭据。
+```bash
+CNB_APP_ID=cnb-android-app CNB_OAUTH_MODE=broker ./gradlew assembleDebug
+CNB_APP_ID=cnb-android-app CNB_OAUTH_MODE=public_client CNB_OAUTH_CLIENT_ID=公开的client_id ./gradlew assembleDebug
+```
 
-OAuth 认证边界：Android 直接访问 CNB 的授权端点 `https://cnb.cool/oauth2/auth`、令牌端点 `https://cnb.cool/oauth2/token` 和撤销端点。流程是“生成 state/verifier → 浏览器授权 → 回调严格校验 state → 使用 code + verifier 换取令牌 → 加密保存令牌”；因此 CNB OAuth 本身不需要增加 `auth.maimaioo.top`，也不能把 CNB `client_secret` 放到这个 Android 应用或自建服务中。
+`CNB_APP_ID`、`-PCNB_OAUTH_MODE` 和 `-PCNB_OAUTH_CLIENT_ID` 不是 secret；但命令行参数可能出现在本机进程列表或 CI 日志中，CI 优先使用受控环境变量注入。Broker 模式即使构建环境中残留了 `CNB_OAUTH_CLIENT_ID`，Gradle 也会强制将 APK 中的值置空。
+
+public client 模式的 `client_id` 是公开标识，不是 secret；它可以进入 APK，但 Android 永远不发送或猜测任何 CNB secret。Broker 模式的 `CNB_OAUTH_CLIENT_ID` 会被强制置空，Android 不配置、不发送 CNB client_id。任何 secret、Redis 凭据、签名密钥和上传凭据都不能进入 APK、Gradle、CI 或日志。
+
+CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP_ID`、`OAUTH_MODE`、`OAUTH_CLIENT_ID`、`AUTH_SERVICE_BASE_URL` 和 `UPDATE_API_BASE_URL`。当前 Android App ID 值仍为 `cnb-android-app`，由流水线注入为 `CNB_APP_ID`，不会在 Android 源码中硬编码。多平台共享配置时可并存 `IOS_APP_ID`、`MACOS_APP_ID` 等字段，Android 只读取 `ANDROID_APP_ID`；区分平台的是配置变量名，不改变 Android App ID 的实际值。Broker 模式必须单独提供 `AUTH_SERVICE_BASE_URL`，它是授权 Broker 地址，不会再默认复用更新服务地址；`BROKER_BASE_URL` 也作为兼容别名支持。public client 模式不需要 Broker 地址。`OAUTH_MODE` 是唯一模式开关，允许值为 `broker` 或 `public_client`；`OAUTH_CLIENT_ID` 只在 `public_client` 模式读取。各打包 stage 必须先 `source ./.cnb/resolve-build-env.sh`。最终 APK 由 `.cnb/verify-apk.sh` 检查：Broker 不含 client_id，public client 含公开 client_id，且 App ID 已注入。
+
+共享配置仓库 `env.cnbapp.yml` 示例（仅配置公开路由信息和客户端构建参数，不放任何 CNB `client_secret`、Broker token 或签名密钥）：
+
+```yaml
+# Android 客户端
+ANDROID_APP_ID: cnb-android-app
+# IOS_APP_ID: IOS-cnb-ios-app
+# MACOS_APP_ID: MACOS-cnb-macos-app
+OAUTH_MODE: broker
+AUTH_SERVICE_BASE_URL: https://auth.maimaioo.top
+UPDATE_API_BASE_URL: https://auth.maimaioo.top
+
+# 只有构建 public_client 版本时才配置公开 client_id；Broker 版本不要配置它。
+# OAUTH_MODE: public_client
+# OAUTH_CLIENT_ID: <公开的 CNB client_id>
+
+# 允许本仓库引用；按你的共享仓库权限规则调整。
+allow_slugs:
+  - wuyin.keji/Project/**
+allow_events:
+  - "*"
+allow_images:
+  - "*"
+```
+
+Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLIENT_SECRET`、`client_secret`、TOTP、Broker 固定 token 或其他服务端凭据。如果同一个配置仓库还服务于 AuthService，应该为 Android 单独提供只含上述公开配置的 env 文件；AuthService 的 CNB client_id/client_secret 只留在 AuthService 的服务端部署环境，不通过本仓库的 `imports` 注入。
+
+若 CI 日志出现模式或配置错误，按顺序排查：
+
+1. **打包 stage 是否 source 了 `.cnb/resolve-build-env.sh`** —— 解析函数若写成 `VAR=$(fn ...)`，命令替换的子 shell 会让 `export` 失效，打包阶段静默拿不到值；
+2. **密钥文件是否授权给本仓库引用** —— `env.cnbapp.yml` 没有声明 `allow_slugs` 时，只有密钥仓库的管理员/负责人触发的流水线才有权引用，其他成员触发会静默拿不到变量。建议在密钥文件里显式声明：
+   ```yaml
+   allow_slugs:
+     - wuyin.keji/Project/**
+   allow_events:
+     - push
+   allow_images:
+     - "*"
+   ```
+   `allow_images` 是必须的：`upload-debug-apk` 用的是第三方插件镜像 `cnbcool/attachments`，`imports` 的文件只要被插件任务引用就会被计入引用鉴权；插件任务下 `imports` 变量不传递给插件本体，但 `settings` 里的变量替换会用到。
+3. **变量名是否被日志打印出来** —— 脚本失败时会列出该 stage 实际可见的变量名（仅名字，不含值），据此修正 `env.cnbapp.yml` 即可。
+
+1. Android 标识为 `top.maimaioo.cnbapp.android`，**不声明任何 OAuth 回调 Deep Link**：设备授权由应用轮询取回结果，浏览器不回调应用。
+2. Broker 流程：
+   - 首次使用生成并以 Android 加密存储保存 16-128 字符的随机 `installation_id`；
+   - `POST /v1/oauth/cnb/device-authorizations`，发送 JSON `{}`、`X-App-ID: cnb-android-app` 和 `X-Installation-ID`；
+   - 只在内存中保存 AuthService 返回的 `id`、`poll_token`、`user_code`、验证地址和过期信息，不解析或持久化 CNB `device_code`；
+   - 按 `interval`/`Retry-After` 轮询 `/{id}/poll`，发送 `Authorization: Bearer <poll_token>`；`202` 继续，`200` 一次性取得 token，`403/404/410` 清理会话；
+   - refresh/revoke 只调用 AuthService 的 JSON endpoint，退出登录先清除本地凭据。
+3. public client 流程：
+   - `POST /oauth2/device/auth`、`POST /oauth2/token`、`POST /oauth2/revoke` 只发送公开 `client_id`；
+   - `device_code` 只在内存中保留到本次轮询结束，不写入日志、诊断界面或持久化存储；
+   - 使用 CNB 返回的 `interval`、`slow_down`、`expires_in` 和 `Retry-After`；CNB 返回 `invalid_client`/401 时明确停用该 provider，绝不把 secret 塞进 APK。
+
+Debug 诊断控制台：
+
+   - 仅 Debug APK 的登录页显示“打开 Debug 控制台”入口，Release 不合并对应 Activity 和 Manifest；
+   - 控制台显示 OAuth、更新和 API 请求的阶段、HTTP 状态、耗时、异常类型和公开 client_id 脱敏指纹；
+   - 不记录请求体、Authorization、任何 secret、access token、refresh token、device code、poll_token 或授权码；
+   - 可用“复制脱敏日志”导出诊断内容，提交日志前仍应人工检查是否包含业务隐私。
+
+端点实测（2026-09-19，`https://cnb.cool`）：
+
+| 请求 | 结果 |
+|---|---|
+| `POST /oauth2/device/auth`（`client_id=cnb_cli`） | 200 + 完整设备码字段 |
+| `POST /oauth2/device/auth`（未知 client_id） | 401 `invalid_client` |
+| `POST /oauth2/device/auth`（缺 `client_id`） | 400 `invalid_request` |
+| `POST /oauth2/token`（device_code grant，未授权） | 400 `authorization_pending` |
+| `POST /oauth2/token`（device_code grant，无效 device_code） | 400 `invalid_grant` |
+
+参考实现：CNB 官方 CLI 使用同一类设备授权流程，见 `cnb/skills/cnb-api-generate` 的 `client/lib/login.ts` 与 `client/utils/device-auth.ts`。这只能说明协议形态，不能证明本应用的 `client_id` 已登记为 public/`none`；Android 只有在 CNB 明确确认登记后才允许构建 public client 版本。
+
+OAuth 认证边界：默认 Android 访问 AuthService Broker；只有明确配置 `public_client` 时才直接访问 CNB OAuth。两种模式都使用“申请设备授权 → 打开浏览器 → 轮询令牌 → 加密保存令牌”，且都不需要 Android 回调地址。AuthService 的 CNB secret 只允许由服务端持有。
 
 微信 SDK 相关源码暂留作后续开发，但未完成服务端身份交换与 CNB 账号绑定；当前应用不注册微信回调 Activity、不显示微信登录入口，也不将微信登录作为可用功能。若后续恢复该能力，微信开放平台登记的 Android 包名应为 `top.maimaioo.cnbapp.android`，并需重新核验发布签名。
 
@@ -89,14 +183,14 @@ Debug 构建包含独立的演示截图页面，页面标有“Debug 功能预�
 
 ### 2. 应用更新服务
 
-更新页位于“我的 → 应用更新”。客户端默认检查 Release；邀请码只提交给 `https://auth.maimaioo.top/v1/apps/cnb-android/update/check`，由服务端校验并决定是否开放 Alpha 或 Debug 通道。服务端返回的 `grant_token` 仅以加密形式保存，邀请码不会持久化。
+更新页位于“我的 → 应用更新”。客户端默认检查 Release；邀请码只提交给 `https://auth.maimaioo.top/v1/apps/cnb-android-app/update/check`，由服务端校验并决定是否开放 Alpha 或 Debug 通道。服务端返回的 `grant_token` 仅以加密形式保存，邀请码不会持久化。
 
 当前应用仍处于 Debug 迭代阶段，`auth.maimaioo.top` 更新授权服务尚未部署；客户端暂不执行 Alpha 安装后的首次启动资格激活。未来正式分发 Alpha 时，再由服务端验证内测资格并决定是否允许继续使用和更新。
 
 更新服务协议示例：
 
 ```http
-POST /v1/apps/cnb-android/update/check
+POST /v1/apps/cnb-android-app/update/check
 Content-Type: application/json
 Authorization: Bearer <短期 grant_token>   # 稳定版首次检查可省略
 

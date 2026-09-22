@@ -1,5 +1,3 @@
-import java.net.URI
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -7,33 +5,115 @@ plugins {
     id("org.jetbrains.kotlin.plugin.serialization")
 }
 
-val cnbOAuthClientId = providers.gradleProperty("CNB_OAUTH_CLIENT_ID")
+// 构建期注入的公开配置。
+//
+// OAuth 模式可以显式选择；缺省为 Broker：APK 不配置 CNB client_id，
+// AuthService 在服务端持有 CNB 应用凭据。只有 CNB 明确登记为
+// token_endpoint_auth_method=none 时，才允许构建 public_client 版本。
+val cnbOAuthModeValue = providers.gradleProperty("CNB_OAUTH_MODE")
+    .orElse(providers.environmentVariable("CNB_OAUTH_MODE"))
+    .orNull
+val cnbOAuthAuthStyle = providers.gradleProperty("CNB_OAUTH_AUTH_STYLE")
+    .orElse(providers.environmentVariable("CNB_OAUTH_AUTH_STYLE"))
+    .orNull
+val cnbOAuthModeInput = (cnbOAuthModeValue ?: when (cnbOAuthAuthStyle?.trim()?.lowercase()) {
+    "none" -> "public_client"
+    "basic", "body" -> "broker"
+    else -> "broker"
+}).trim().lowercase()
+val cnbOAuthMode = when (cnbOAuthModeInput) {
+    "broker", "auth_service", "authservice" -> "broker"
+    "public", "public_client", "none" -> "public_client"
+    else -> throw GradleException("CNB_OAUTH_MODE 必须是 broker 或 public_client")
+}
+require(cnbOAuthMode == "broker" || cnbOAuthMode == "public_client") {
+    "CNB_OAUTH_MODE 必须是 broker 或 public_client"
+}
+
+// 仅解析依赖（如 .cnb/Dockerfile 的镜像预热、IDE 的 Gradle Sync）不需要 client_id，
+// 此时允许显式声明跳过校验，避免把校验误伤到不产出 APK 的调用上。
+// 打包 APK 时绝不允许设置这个开关——verify-apk.sh 会兜底拦截。
+val skipClientIdCheck = providers.gradleProperty("cnbSkipOAuthClientIdCheck")
+    .orElse(providers.environmentVariable("CNB_SKIP_OAUTH_CLIENT_ID_CHECK"))
+    .orNull
+    ?.equals("true", ignoreCase = true)
+    ?: false
+
+// 依赖预热只需要完成 Gradle 配置，不会产出 APK；Dockerfile 可在该阶段使用
+// 缓存占位值。实际 CI 打包必须由共享配置仓库注入 APP_ID。
+val skipBuildConfigValidation = providers.gradleProperty("cnbSkipBuildConfigValidation")
+    .orElse(providers.environmentVariable("CNB_SKIP_BUILD_CONFIG_VALIDATION"))
+    .orNull
+    ?.equals("true", ignoreCase = true)
+    ?: false
+
+val configuredCnbAppId = providers.gradleProperty("CNB_APP_ID")
+    .orElse(providers.environmentVariable("CNB_APP_ID"))
+    .orNull
+    ?.trim()
+    ?.takeIf { it.isNotBlank() }
+    ?: if (skipBuildConfigValidation) "build-cache-placeholder" else throw GradleException(
+        "必须注入 CNB_APP_ID（共享配置仓库中的 APP_ID），实际 APK 构建不允许缺少 App ID",
+    )
+require(configuredCnbAppId.matches(Regex("[A-Za-z0-9._-]+"))) {
+    "CNB_APP_ID 只能包含字母、数字、点、下划线和连字符"
+}
+
+val configuredCnbOAuthClientId = providers.gradleProperty("CNB_OAUTH_CLIENT_ID")
     .orElse(providers.environmentVariable("CNB_OAUTH_CLIENT_ID"))
-    .getOrElse("YOUR_CLIENT_ID")
-val cnbOAuthRedirectUri = providers.gradleProperty("CNB_OAUTH_REDIRECT_URI")
-    .orElse(providers.environmentVariable("CNB_OAUTH_REDIRECT_URI"))
-    .getOrElse("top.maimaioo.cnbapp.android://oauth/callback")
-val cnbUpdateApiBaseUrl = providers.gradleProperty("CNB_UPDATE_API_BASE_URL")
+    .orNull
+    ?.takeIf { it.isNotBlank() }
+    ?: ""
+
+// Broker APK 永远不配置 CNB client_id，即使构建环境残留了 public-client 配置。
+// 只有显式选择 public_client 时才把公开 client_id 写入 BuildConfig。
+val cnbOAuthClientId = if (cnbOAuthMode == "public_client") {
+    configuredCnbOAuthClientId
+} else {
+    ""
+}
+
+if (cnbOAuthMode == "public_client") {
+    if (!skipClientIdCheck) {
+        require(cnbOAuthClientId.isNotBlank()) {
+            "public_client 模式必须注入公开 CNB_OAUTH_CLIENT_ID；Broker 模式不需要它"
+        }
+    }
+}
+
+logger.lifecycle("CNB OAuth build mode: $cnbOAuthMode")
+
+val rawCnbUpdateApiBaseUrl = providers.gradleProperty("CNB_UPDATE_API_BASE_URL")
     .orElse(providers.environmentVariable("CNB_UPDATE_API_BASE_URL"))
     .getOrElse("https://auth.maimaioo.top/")
+
+val rawCnbAuthServiceBaseUrl = providers.gradleProperty("CNB_AUTH_SERVICE_BASE_URL")
+    .orElse(providers.environmentVariable("CNB_AUTH_SERVICE_BASE_URL"))
+    .orNull
+    ?.trim()
+    ?.takeIf { it.isNotBlank() }
+
+fun String.asHttpsBaseUrl(name: String): String {
+    val value = trim()
+    require(value.startsWith("https://") && value.length > "https://".length) {
+        "$name must use HTTPS"
+    }
+    return value.trimEnd('/') + "/"
+}
+
+val cnbUpdateApiBaseUrl = rawCnbUpdateApiBaseUrl.asHttpsBaseUrl("CNB_UPDATE_API_BASE_URL")
+val cnbAuthServiceBaseUrl = when {
+    rawCnbAuthServiceBaseUrl != null ->
+        rawCnbAuthServiceBaseUrl.asHttpsBaseUrl("CNB_AUTH_SERVICE_BASE_URL")
+    cnbOAuthMode == "broker" && !skipBuildConfigValidation ->
+        throw GradleException(
+            "Broker 模式必须注入 CNB_AUTH_SERVICE_BASE_URL（共享配置仓库中的 AUTH_SERVICE_BASE_URL）",
+        )
+    else -> cnbUpdateApiBaseUrl
+}
+
 fun String.asBuildConfigString(): String =
     "\"${replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")}\""
-require(cnbUpdateApiBaseUrl.endsWith('/')) {
-    "CNB_UPDATE_API_BASE_URL must end with / for Retrofit"
-}
-val parsedCnbOAuthRedirectUri = runCatching { URI(cnbOAuthRedirectUri) }
-    .getOrElse { throw GradleException("CNB_OAUTH_REDIRECT_URI must be an absolute URI") }
-require(
-    parsedCnbOAuthRedirectUri.isAbsolute &&
-        !parsedCnbOAuthRedirectUri.scheme.isNullOrBlank() &&
-        !parsedCnbOAuthRedirectUri.host.isNullOrBlank() &&
-        parsedCnbOAuthRedirectUri.rawPath == "/callback" &&
-        parsedCnbOAuthRedirectUri.rawUserInfo == null &&
-        parsedCnbOAuthRedirectUri.port == -1 &&
-        parsedCnbOAuthRedirectUri.rawQuery == null &&
-        parsedCnbOAuthRedirectUri.rawFragment == null
-) { "CNB_OAUTH_REDIRECT_URI must have a scheme, host, and /callback path only" }
-
 android {
     namespace = "top.maimaioo.cnbapp.android"
     compileSdk = 34
@@ -50,17 +130,15 @@ android {
             useSupportLibrary = true
         }
 
-        manifestPlaceholders["cnbOAuthRedirectScheme"] = parsedCnbOAuthRedirectUri.scheme
-        manifestPlaceholders["cnbOAuthRedirectHost"] = parsedCnbOAuthRedirectUri.host
-        manifestPlaceholders["cnbOAuthRedirectPath"] = parsedCnbOAuthRedirectUri.rawPath
-
-        // 可通过 -P 参数或同名环境变量注入；client_id 会随 public client APK 发布。
+        buildConfigField("String", "CNB_OAUTH_MODE", cnbOAuthMode.asBuildConfigString())
+        buildConfigField("String", "CNB_APP_ID", configuredCnbAppId.asBuildConfigString())
+        // 仅 public_client 构建会写入公开 client_id；Broker 构建为空。
         buildConfigField("String", "CNB_OAUTH_CLIENT_ID", cnbOAuthClientId.asBuildConfigString())
-        buildConfigField("String", "CNB_OAUTH_REDIRECT_URI", cnbOAuthRedirectUri.asBuildConfigString())
         // 微信开放平台 AppId
         buildConfigField("String", "WECHAT_APP_ID", "\"${project.findProperty("WECHAT_APP_ID") ?: "YOUR_WECHAT_APP_ID"}\"")
-        buildConfigField("String", "CNB_API_BASE_URL", "\"https://api.cnb.cool\"")
+        buildConfigField("String", "CNB_API_BASE_URL", "\"https://api.cnb.cool/\"")
         buildConfigField("String", "CNB_WEB_BASE_URL", "\"https://cnb.cool\"")
+        buildConfigField("String", "CNB_AUTH_SERVICE_BASE_URL", cnbAuthServiceBaseUrl.asBuildConfigString())
         buildConfigField("String", "CNB_UPDATE_API_BASE_URL", cnbUpdateApiBaseUrl.asBuildConfigString())
     }
 
@@ -116,7 +194,6 @@ dependencies {
     implementation("com.squareup.retrofit2:retrofit:2.11.0")
     implementation("com.squareup.retrofit2:converter-kotlinx-serialization:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.squareup.okhttp3:logging-interceptor:4.12.0")
 
     // 序列化
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.1")

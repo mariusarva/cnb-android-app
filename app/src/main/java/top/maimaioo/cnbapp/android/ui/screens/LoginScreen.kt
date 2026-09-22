@@ -1,18 +1,38 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import android.content.Intent
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
+import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 
 /**
@@ -23,8 +43,10 @@ fun LoginScreen(
     authViewModel: AuthViewModel,
     onOpenUpdate: () -> Unit,
 ) {
+    val context = LocalContext.current
     val loading by authViewModel.loading.collectAsState()
     val authorizing by authViewModel.isAuthorizing.collectAsState()
+    val deviceAuthorization by authViewModel.deviceAuthorization.collectAsState()
     val error by authViewModel.error.collectAsState()
 
     Surface(modifier = Modifier.fillMaxSize()) {
@@ -33,36 +55,32 @@ fun LoginScreen(
                 .fillMaxSize()
                 .padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+            verticalArrangement = Arrangement.Center,
         ) {
             // Logo
             Box(
                 modifier = Modifier
                     .size(88.dp)
                     .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(22.dp)),
-                contentAlignment = Alignment.Center
+                contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "CNB",
                     color = Color.White,
                     fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
                 )
             }
 
             Spacer(modifier = Modifier.height(24.dp))
 
-            Text(
-                text = "欢迎使用 CNB",
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold
-            )
+            Text(text = "欢迎使用 CNB", fontSize = 24.sp, fontWeight = FontWeight.Bold)
 
             Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 text = "云原生构建 · 代码托管 · 一站式研发",
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
             Spacer(modifier = Modifier.height(20.dp))
@@ -70,14 +88,14 @@ fun LoginScreen(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 color = MaterialTheme.colorScheme.secondaryContainer,
-                shape = RoundedCornerShape(8.dp)
+                shape = RoundedCornerShape(8.dp),
             ) {
                 Text(
                     text = "本软件为第三方开发的非官方客户端，与 CNB 官方无关。",
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
                     color = MaterialTheme.colorScheme.onSecondaryContainer,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.Medium,
                 )
             }
 
@@ -85,7 +103,7 @@ fun LoginScreen(
 
             // 微信登录暂不开放：尚未接入服务端身份交换和 CNB 账号绑定流程。
 
-            // CNB 授权登录
+            // CNB 设备授权登录
             OutlinedButton(
                 onClick = {
                     authViewModel.clearError()
@@ -95,9 +113,18 @@ fun LoginScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
-                shape = RoundedCornerShape(14.dp)
+                shape = RoundedCornerShape(14.dp),
             ) {
                 Text(if (authorizing) "等待 CNB 授权" else "使用 CNB 账号授权登录", fontSize = 17.sp)
+            }
+
+            if (deviceAuthorization != null) {
+                Spacer(modifier = Modifier.height(20.dp))
+                DeviceAuthorizationCard(
+                    userCode = deviceAuthorization!!.userCode,
+                    onReopenBrowser = authViewModel::reopenVerificationPage,
+                    onCancel = authViewModel::cancelAuthorization,
+                )
             }
 
             Spacer(modifier = Modifier.height(20.dp))
@@ -108,17 +135,77 @@ fun LoginScreen(
 
             if (error != null) {
                 Spacer(modifier = Modifier.height(16.dp))
-                Text(
-                    text = error.orEmpty(),
-                    color = MaterialTheme.colorScheme.error,
-                    fontSize = 13.sp
-                )
+                Text(text = error.orEmpty(), color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
             }
 
             TextButton(onClick = onOpenUpdate) {
                 Text("检查应用更新")
             }
 
+            if (BuildConfig.DEBUG) {
+                TextButton(
+                    onClick = {
+                        context.startActivity(
+                            Intent().setClassName(
+                                context,
+                                "top.maimaioo.cnbapp.android.debug.DebugConsoleActivity",
+                            ),
+                        )
+                    },
+                    modifier = Modifier.widthIn(min = 160.dp),
+                ) {
+                    Text("打开 Debug 控制台")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 设备授权等待卡片：展示 user_code，并允许重新唤起浏览器或取消。
+ * 授权期间应用在后台轮询令牌端点，无需用户手动回跳。
+ */
+@Composable
+private fun DeviceAuthorizationCard(
+    userCode: String,
+    onReopenBrowser: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = "请在浏览器中完成授权",
+                fontWeight = FontWeight.Medium,
+                fontSize = 15.sp,
+            )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text(
+                text = userCode,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Bold,
+                fontSize = 30.sp,
+                modifier = Modifier
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "若浏览器未打开或已关闭，可重新打开授权页面。",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Row {
+                TextButton(onClick = onReopenBrowser) { Text("重新打开浏览器") }
+                TextButton(onClick = onCancel) { Text("取消") }
+            }
         }
     }
 }

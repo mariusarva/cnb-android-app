@@ -51,5 +51,26 @@ COPY app/build.gradle.kts app/build.gradle.kts
 
 # Resolve plugin and app dependencies into the build image. Source files are
 # intentionally excluded so Kotlin/Compose edits do not invalidate this layer.
+# 这里只预热依赖缓存，不产出 APK，因此显式跳过 public client_id 和 APP_ID 校验：
+#   - docker build 环境看不到 imports 注入的密钥
+#   - app/build.gradle.kts 的「public_client 缺少 client_id 即失败」是给打包用的，
+#     不加开关会让镜像层直接构建失败，整条流水线跑不到打包（PR #10 的回归）
+# 打包 stage 绝不会设置这个开关，verify-apk.sh 会校验最终 OAuth mode 边界。
+# Maven Central 对公共构建出口限流（HTTP 429），settings.gradle.kts 已配置镜像回退；
+# 这里再对预热做有限次重试，避免偶发限流直接导致镜像构建失败。
+ENV CNB_SKIP_OAUTH_CLIENT_ID_CHECK=true
+ENV CNB_SKIP_BUILD_CONFIG_VALIDATION=true
+
 RUN chmod +x ./gradlew \
-    && ./gradlew --no-daemon :app:dependencies
+    && for attempt in 1 2 3; do \
+        echo "==> Gradle dependency warm-up attempt ${attempt}/3" \
+        && if ./gradlew --no-daemon :app:dependencies; then \
+            exit 0; \
+        fi; \
+        if [ "${attempt}" -lt 3 ]; then \
+            echo "==> warm-up failed, retrying in 20s" >&2; \
+            sleep 20; \
+        fi; \
+    done; \
+    echo "==> Gradle dependency warm-up failed after 3 attempts" >&2; \
+    exit 1
