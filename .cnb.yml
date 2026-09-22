@@ -1,7 +1,10 @@
 # CNB 云原生构建流水线
 #
-# OAuth 模式：CNB 设备授权（RFC 8628，/oauth2/device/auth + /oauth2/token）。
-# 应用是 public client，只需要注入 CNB_OAUTH_CLIENT_ID，不需要回调地址或 client_secret。
+# OAuth 模式默认是 AuthService Broker。构建时由 OAUTH_MODE/CNB_OAUTH_MODE
+# 选择 broker 或 public_client；public_client 只能通过显式的 OAUTH_MODE
+# 配置启用，并且 CNB 应用必须明确登记
+# token_endpoint_auth_method=none。
+# OAUTH_AUTH_STYLE=none/basic/body 仅作为旧配置兼容映射，不作为新配置写法。
 #
 # 触发策略：
 # - Pull Request：仅执行 CI，验证预合并代码，不打包 APK
@@ -11,23 +14,28 @@
 # - Android 构建镜像：由 .cnb/Dockerfile 在流水线中自行构建
 # - vscode：使用默认开发环境配置
 #
-# 构建变量：CNB_OAUTH_CLIENT_ID、CNB_UPDATE_API_BASE_URL
-# 密钥仓库 env.cnbapp.yml 里存的是 OAUTH_CLIENT_ID / UPDATE_API_BASE_URL
+# 构建变量：CNB_APP_ID、CNB_OAUTH_MODE、CNB_OAUTH_CLIENT_ID（仅 public_client）、
+# CNB_AUTH_SERVICE_BASE_URL、CNB_UPDATE_API_BASE_URL；Broker 模式必须提供
+# CNB_AUTH_SERVICE_BASE_URL。
+# 受控配置仓库 env.cnbapp.yml 里可存 ANDROID_APP_ID（推荐）或 APP_ID，及
+# OAUTH_MODE / OAUTH_CLIENT_ID /
+# AUTH_SERVICE_BASE_URL / UPDATE_API_BASE_URL
 # （CNB_ 是系统内置变量前缀，所以密钥文件里不带前缀），由 imports 注入到每个
 # pipeline 的 stage 环境；跑 Gradle 前统一 source ./.cnb/resolve-build-env.sh
 # 把两者映射成 Gradle 约定的 CNB_* 名字。不要把真实值写入此文件。
+# Android 仓库引用的配置文件不得包含 CNB client_secret、TOTP 或 Broker 固定 token；
+# AuthService 的服务端凭据必须使用独立的服务端环境配置。
 #
 # 为什么必须用 source 而不是 `VAR=$(fn ...)`：命令替换是子 shell，里面 export
-# 的变量不会回传父 shell，打包阶段就拿不到 client_id —— 这正是 debug APK 里
-# 出现 YOUR_CLIENT_ID 的直接原因。
+# 的变量不会回传父 shell，打包阶段就拿不到模式配置。
 #
-# 排障提示：日志出现 "未找到 client_id" 时，resolve-build-env.sh 会列出当前
+# 排障提示：日志出现 "未找到 APP_ID/client_id" 时，resolve-build-env.sh 会列出当前
 # stage 真实可见的变量名（仅名字，不外泄值）。若变量名都对却没注入，去查密钥
 # 文件的引用鉴权：未声明 allow_slugs 时，只有密钥仓库管理员/负责人触发的流水线
 # 才有权引用，其他人触发会静默拿不到变量。
 #
-# 三道防线保证不再产出无法登录的 APK：Gradle 顶层校验（缺失即失败）、
-# verify-apk.sh 拦截残留占位符、打包 stage 失败即终止后续上传。
+# 三道防线保证模式边界一致：Gradle 顶层校验、verify-apk.sh 校验最终
+# BuildConfig、打包 stage 失败即终止后续上传。
 #
 # 注意：client_id 注入正确并不等于能登录成功——登录能否走通还取决于
 # 客户端使用的 OAuth 模式与服务端端点是否一致（当前为设备授权，见 README）。
@@ -166,7 +174,7 @@ $:
         - name: cd-debug-build
           image: $ANDROID_BUILD_IMAGE
           script: |
-            # 与 ci-tests 使用同一套解析逻辑，保证打包阶段拿到真实 client_id
+            # 与 ci-tests 使用同一套解析逻辑，保证打包阶段拿到 OAuth mode
             . ./.cnb/resolve-build-env.sh cd-debug-build
             ./.cnb/run-with-log-upload.sh ./gradlew assembleDebug --no-daemon --stacktrace
         - name: verify-debug-package
@@ -176,14 +184,15 @@ $:
         - name: rename-debug-apk
           image: $ANDROID_BUILD_IMAGE
           script: |
+            . ./.cnb/resolve-build-env.sh rename-debug-apk
             VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
             mv app/build/outputs/apk/debug/app-debug.apk \
-               "cnb-android-app-v${VERSION}-debug-${CNB_COMMIT_SHORT}.apk"
+               "cnb-android-app-v${VERSION}-debug-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
         - name: upload-debug-apk
           image: cnbcool/attachments:latest
           settings:
             attachments:
-              - 'cnb-android-app-v*-*-*.apk'
+              - 'cnb-android-app-v*-debug-*-*.apk'
 
   tag_push:
     - name: tagged-release
@@ -242,11 +251,12 @@ $:
         - name: rename-release-apk
           image: $ANDROID_BUILD_IMAGE
           script: |
+            . ./.cnb/resolve-build-env.sh rename-release-apk
             VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
             mv app/build/outputs/apk/release/app-release-unsigned.apk \
-               "cnb-android-app-v${VERSION}-release-unsigned-${CNB_COMMIT_SHORT}.apk"
+               "cnb-android-app-v${VERSION}-release-${CNB_OAUTH_MODE}-unsigned-${CNB_COMMIT_SHORT}.apk"
         - name: upload-release-apk
           image: cnbcool/attachments:latest
           settings:
             attachments:
-              - 'cnb-android-app-v*-*-unsigned-*.apk'
+              - 'cnb-android-app-v*-release-*-unsigned-*.apk'

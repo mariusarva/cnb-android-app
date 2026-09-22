@@ -1,6 +1,7 @@
 package top.maimaioo.cnbapp.android.repository
 
 import top.maimaioo.cnbapp.android.BuildConfig
+import top.maimaioo.cnbapp.android.AppIdentity
 import top.maimaioo.cnbapp.android.data.local.UpdateGrantStore
 import top.maimaioo.cnbapp.android.data.model.UpdateCheckRequest
 import top.maimaioo.cnbapp.android.data.model.UpdateCheckResponse
@@ -25,6 +26,7 @@ class UpdateRepository(
     private val api: UpdateApiService,
     private val grantStore: UpdateGrantStore,
     private val currentVersionCode: Int = BuildConfig.VERSION_CODE,
+    private val appId: String = AppIdentity.cnbAppId,
 ) {
 
     fun hasGrant(): Boolean = !grantStore.grantToken.isNullOrBlank()
@@ -43,7 +45,7 @@ class UpdateRepository(
             inviteCode = cleanInviteCode,
         )
         val response = try {
-            api.check(authorization = authorization, request = request)
+            api.check(appId = appId, authorization = authorization, request = request)
         } catch (error: HttpException) {
             if (error.code() == 401 || error.code() == 403) {
                 grantStore.clear()
@@ -72,7 +74,7 @@ class UpdateRepository(
 
     private suspend fun checkWithoutGrant(request: UpdateCheckRequest): UpdateCheckResult {
         val response = try {
-            api.check(authorization = null, request = request)
+            api.check(appId = appId, authorization = null, request = request)
         } catch (error: HttpException) {
             if (error.code() == 401 || error.code() == 403) {
                 throw UpdateAccessRequiredException()

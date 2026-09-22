@@ -1,9 +1,9 @@
 #!/bin/sh
-# 统一解析并导出构建所需的 client_id / update API base url。
+# 统一解析并导出构建所需的 OAuth mode / 可选 public client_id / API base url。
 #
-# 背景：密钥仓库 env.cnbapp.yml 通过 imports 注入的变量是 OAUTH_CLIENT_ID
-# 与 UPDATE_API_BASE_URL；Gradle 侧约定读 CNB_OAUTH_CLIENT_ID 与
-# CNB_UPDATE_API_BASE_URL（CNB_ 是系统内置变量前缀，因此密钥文件里不带前缀）。
+# 背景：共享配置仓库 env.cnbapp.yml 通过 imports 注入的变量可以是
+# ANDROID_APP_ID（多平台共享配置的推荐命名）或 APP_ID、
+# OAUTH_MODE、OAUTH_CLIENT_ID 与 UPDATE_API_BASE_URL；Gradle 侧约定读 CNB_*。
 # 这里做一次显式映射，并保证：
 #   - 解析脚本自己必须真的被 source 到（不要再用 `VAR=$(fn ...)` 子 shell，
 #     子 shell 里 export 不会传回父 shell —— 之前 cd-debug-build 就是这么被坑的）
@@ -29,14 +29,45 @@ _CNB_dump_env_names() {
   env | sed -n 's/=.*//p' | sort >&2
 }
 
-CNB_OAUTH_CLIENT_ID="$(_CNB_resolve_var \
-  OAUTH_CLIENT_ID CNB_OAUTH_CLIENT_ID APP_OAUTH_CLIENT_ID)" || {
-  echo "$CNB_ENV_STAGE: 未找到 client_id" >&2
-  echo "$CNB_ENV_STAGE: 已尝试 OAUTH_CLIENT_ID / CNB_OAUTH_CLIENT_ID / APP_OAUTH_CLIENT_ID" >&2
-  echo "$CNB_ENV_STAGE: 密钥文件未注入时请检查 imports 的引用鉴权/文件路径；当前可见变量名：" >&2
+CNB_APP_ID="$(_CNB_resolve_var \
+  ANDROID_APP_ID APP_ID CNB_APP_ID APP_CNB_APP_ID)" || {
+  echo "$CNB_ENV_STAGE: 未找到 ANDROID_APP_ID/APP_ID" >&2
+  echo "$CNB_ENV_STAGE: 已尝试 ANDROID_APP_ID / APP_ID / CNB_APP_ID / APP_CNB_APP_ID" >&2
+  echo "$CNB_ENV_STAGE: 当前可见变量名：" >&2
   _CNB_dump_env_names
   exit 1
 }
+case "$CNB_APP_ID" in
+  ''|*[!A-Za-z0-9._-]*)
+    echo "$CNB_ENV_STAGE: APP_ID 只能包含字母、数字、点、下划线和连字符" >&2
+    exit 1
+    ;;
+esac
+
+CNB_OAUTH_MODE="$(_CNB_resolve_var \
+  OAUTH_MODE CNB_OAUTH_MODE APP_OAUTH_MODE \
+  OAUTH_AUTH_STYLE CNB_OAUTH_AUTH_STYLE APP_OAUTH_AUTH_STYLE)" || CNB_OAUTH_MODE="broker"
+case "$CNB_OAUTH_MODE" in
+  broker|auth_service|authservice|basic|body)
+    CNB_OAUTH_MODE="broker"
+    CNB_OAUTH_CLIENT_ID=""
+    ;;
+  public|public_client|none)
+    CNB_OAUTH_MODE="public_client"
+    CNB_OAUTH_CLIENT_ID="$(_CNB_resolve_var \
+      OAUTH_CLIENT_ID CNB_OAUTH_CLIENT_ID APP_OAUTH_CLIENT_ID)" || {
+      echo "$CNB_ENV_STAGE: public_client 模式未找到公开 client_id" >&2
+      echo "$CNB_ENV_STAGE: 已尝试 OAUTH_CLIENT_ID / CNB_OAUTH_CLIENT_ID / APP_OAUTH_CLIENT_ID" >&2
+      echo "$CNB_ENV_STAGE: 当前可见变量名：" >&2
+      _CNB_dump_env_names
+      exit 1
+    }
+    ;;
+  *)
+    echo "$CNB_ENV_STAGE: 不支持的 OAUTH_MODE=$CNB_OAUTH_MODE（只能 broker 或 public_client）" >&2
+    exit 1
+    ;;
+esac
 
 CNB_UPDATE_API_BASE_URL="$(_CNB_resolve_var \
   UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
@@ -47,7 +78,42 @@ CNB_UPDATE_API_BASE_URL="$(_CNB_resolve_var \
   exit 1
 }
 
+CNB_AUTH_SERVICE_BASE_URL="$(_CNB_resolve_var \
+  AUTH_SERVICE_BASE_URL BROKER_BASE_URL \
+  CNB_AUTH_SERVICE_BASE_URL CNB_BROKER_BASE_URL \
+  APP_AUTH_SERVICE_BASE_URL APP_BROKER_BASE_URL)" || {
+  if [ "$CNB_OAUTH_MODE" = "broker" ]; then
+    echo "$CNB_ENV_STAGE: Broker 模式未找到 AUTH_SERVICE_BASE_URL" >&2
+    echo "$CNB_ENV_STAGE: 已尝试 AUTH_SERVICE_BASE_URL / BROKER_BASE_URL 及其 CNB_/APP_ 别名" >&2
+    echo "$CNB_ENV_STAGE: 当前可见变量名：" >&2
+    _CNB_dump_env_names
+    exit 1
+  fi
+  CNB_AUTH_SERVICE_BASE_URL="$CNB_UPDATE_API_BASE_URL"
+}
+
+case "$CNB_UPDATE_API_BASE_URL" in
+  https://?*) ;;
+  *)
+    echo "$CNB_ENV_STAGE: UPDATE_API_BASE_URL 必须使用 HTTPS" >&2
+    exit 1
+    ;;
+esac
+CNB_UPDATE_API_BASE_URL="${CNB_UPDATE_API_BASE_URL%/}/"
+
+case "$CNB_AUTH_SERVICE_BASE_URL" in
+  https://?*) ;;
+  *)
+    echo "$CNB_ENV_STAGE: AUTH_SERVICE_BASE_URL 必须使用 HTTPS" >&2
+    exit 1
+    ;;
+esac
+CNB_AUTH_SERVICE_BASE_URL="${CNB_AUTH_SERVICE_BASE_URL%/}/"
+
+export CNB_OAUTH_MODE
 export CNB_OAUTH_CLIENT_ID
+export CNB_APP_ID
 export CNB_UPDATE_API_BASE_URL
+export CNB_AUTH_SERVICE_BASE_URL
 
 unset _candidate _value
