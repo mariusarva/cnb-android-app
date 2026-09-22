@@ -86,7 +86,7 @@ internal class PublicClientOAuthProvider(
                 error.errorCode == "slow_down" -> DeviceTokenResult.SlowDown(error.retryAfterSeconds)
                 error.errorCode == "access_denied" -> DeviceTokenResult.AccessDenied
                 error.errorCode == "expired_token" || error.errorCode == "invalid_grant" -> DeviceTokenResult.Expired
-                else -> DeviceTokenResult.Failed(error.errorCode, response.code)
+                else -> DeviceTokenResult.Failed(error.errorCode ?: "unknown", response.code)
             }
         }
     }

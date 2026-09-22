@@ -213,6 +213,25 @@ class OAuthManagerTest {
     }
 
     @Test
+    fun publicPollUsesUnknownErrorCodeWhenResponseOmitsError() {
+        val manager = OAuthManager(
+            MemoryCredentialStore(),
+            publicConfig,
+            recordingClient { request ->
+                if (request.url.encodedPath.endsWith("device/auth")) {
+                    StubResponse(200, PUBLIC_DEVICE_RESPONSE)
+                } else {
+                    StubResponse(500, "{}")
+                }
+            },
+        )
+
+        val result = manager.pollDeviceToken(manager.requestDeviceAuthorization())
+
+        assertEquals(DeviceTokenResult.Failed("unknown", 500), result)
+    }
+
+    @Test
     fun publicRevokeUsesClientIdWithoutSecret() = runBlocking {
         val store = MemoryCredentialStore().apply { accessToken = "access-value" }
         var captured: Request? = null
