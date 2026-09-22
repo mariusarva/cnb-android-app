@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
-import android.util.Base64
 import java.security.SecureRandom
 
 interface InstallationIdProvider {
@@ -17,13 +16,33 @@ internal object InstallationIdGenerator {
     fun generate(random: SecureRandom = SecureRandom()): String {
         val bytes = ByteArray(24)
         random.nextBytes(bytes)
-        return Base64.encodeToString(
-            bytes,
-            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
-        )
+        return encodeUrlSafe(bytes)
     }
 
     fun isValid(value: String): Boolean = pattern.matches(value)
+
+    // 保持生成逻辑可在 JVM 单元测试运行，不依赖 Android 的 Base64 stub。
+    private fun encodeUrlSafe(bytes: ByteArray): String {
+        val output = StringBuilder((bytes.size * 8 + 5) / 6)
+        var accumulator = 0
+        var bitCount = 0
+        for (byte in bytes) {
+            accumulator = (accumulator shl 8) or (byte.toInt() and 0xff)
+            bitCount += 8
+            while (bitCount >= 6) {
+                bitCount -= 6
+                output.append(BASE64_ALPHABET[(accumulator shr bitCount) and 0x3f])
+            }
+            accumulator = if (bitCount == 0) 0 else accumulator and ((1 shl bitCount) - 1)
+        }
+        if (bitCount > 0) {
+            output.append(BASE64_ALPHABET[(accumulator shl (6 - bitCount)) and 0x3f])
+        }
+        return output.toString()
+    }
+
+    private const val BASE64_ALPHABET =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
 }
 
 /** 每次安装首次使用时生成并加密保存的公开限流维度。 */
