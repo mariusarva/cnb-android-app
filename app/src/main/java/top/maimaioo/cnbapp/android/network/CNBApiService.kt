@@ -24,7 +24,8 @@ interface CNBApiService {
     @GET("user/repos")
     suspend fun getMyRepos(
         @Query("page") page: Int = 1,
-        @Query("page_size") pageSize: Int = 20
+        @Query("page_size") pageSize: Int = 20,
+        @Query("role") role: String = "Guest"
     ): List<Repo>
 
     @GET("user/issues")
@@ -47,106 +48,114 @@ interface CNBApiService {
     suspend fun getUserRepos(
         @Path("username") username: String,
         @Query("page") page: Int = 1,
-        @Query("page_size") pageSize: Int = 20
+        @Query("page_size") pageSize: Int = 20,
+        @Query("role") role: String = "Guest"
     ): List<Repo>
 
     // ============ 组织 ============
     @GET("{group}")
-    suspend fun getGroup(@Path("group") group: String): Group
+    suspend fun getGroup(@Path(value = "group", encoded = true) group: String): Group
 
     @GET("{slug}/-/sub-groups")
-    suspend fun getSubGroups(@Path("slug") slug: String): List<Group>
+    suspend fun getSubGroups(@Path(value = "slug", encoded = true) slug: String): List<Group>
 
     @GET("{slug}/-/repos")
     suspend fun getGroupRepos(
-        @Path("slug") slug: String,
+        @Path(value = "slug", encoded = true) slug: String,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
     ): List<Repo>
 
     @GET("{slug}/-/list-members")
     suspend fun getGroupMembers(
-        @Path("slug") slug: String,
+        @Path(value = "slug", encoded = true) slug: String,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
     ): List<User>
 
     // ============ 仓库 ============
     @GET("{repo}")
-    suspend fun getRepo(@Path("repo") repo: String): Repo
+    suspend fun getRepo(@Path(value = "repo", encoded = true) repo: String): Repo
 
     @GET("{repo}/-/git/branches")
-    suspend fun getBranches(@Path("repo") repo: String): List<Branch>
+    suspend fun getBranches(@Path(value = "repo", encoded = true) repo: String): List<Branch>
 
     @GET("{repo}/-/git/tags")
-    suspend fun getTags(@Path("repo") repo: String): List<top.maimaioo.cnbapp.android.data.model.Tag>
+    suspend fun getTags(@Path(value = "repo", encoded = true) repo: String): List<top.maimaioo.cnbapp.android.data.model.Tag>
 
     @GET("{repo}/-/git/commits")
     suspend fun getCommits(
-        @Path("repo") repo: String,
-        @Query("ref") ref: String? = null,
+        @Path(value = "repo", encoded = true) repo: String,
+        @Query("sha") sha: String? = null,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
     ): List<Commit>
 
     @GET("{repo}/-/git/commits/{sha}")
     suspend fun getCommit(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("sha") sha: String
     ): Commit
 
     @GET("{repo}/-/git/contents")
     suspend fun getContents(
-        @Path("repo") repo: String,
-        @Query("ref") ref: String? = null,
-        @Query("path") path: String? = null
-    ): List<ContentItem>
+        @Path(value = "repo", encoded = true) repo: String,
+        @Query("ref") ref: String? = null
+    ): ContentResponse
 
+    @GET("{repo}/-/git/contents/{filePath}")
+    suspend fun getContentsAtPath(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path(value = "filePath", encoded = true) filePath: String,
+        @Query("ref") ref: String? = null
+    ): ContentResponse
+
+    @Headers("Accept: text/plain")
     @GET("{repo}/-/git/raw/{refWithPath}")
     suspend fun getRawFile(
-        @Path("repo") repo: String,
-        @Path("refWithPath") refWithPath: String
-    ): String
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path(value = "refWithPath", encoded = true) refWithPath: String
+    ): okhttp3.ResponseBody
 
     @GET("{repo}/-/git/compare/{baseHead}")
     suspend fun compare(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("baseHead") baseHead: String
     ): CompareResult
 
     // ============ Issue ============
     @GET("{repo}/-/issues")
     suspend fun getIssues(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Query("state") state: String? = null,
-        @Query("label") label: String? = null,
-        @Query("assignee") assignee: String? = null,
+        @Query("labels") labels: String? = null,
+        @Query("assignees") assignees: String? = null,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
     ): List<Issue>
 
     @GET("{repo}/-/issues/{number}")
     suspend fun getIssue(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("number") number: Int
     ): Issue
 
     @POST("{repo}/-/issues")
     suspend fun createIssue(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Body body: CreateIssueRequest
     ): Issue
 
     @PATCH("{repo}/-/issues/{number}")
     suspend fun updateIssue(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("number") number: Int,
         @Body body: UpdateIssueRequest
     ): Issue
 
     @GET("{repo}/-/issues/{number}/comments")
     suspend fun getIssueComments(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("number") number: Int,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
@@ -154,18 +163,18 @@ interface CNBApiService {
 
     @POST("{repo}/-/issues/{number}/comments")
     suspend fun createIssueComment(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("number") number: Int,
         @Body body: CreateCommentRequest
     ): Note
 
     @GET("{repo}/-/labels")
-    suspend fun getLabels(@Path("repo") repo: String): List<Label>
+    suspend fun getLabels(@Path(value = "repo", encoded = true) repo: String): List<Label>
 
     // ============ Pull Request ============
     @GET("{repo}/-/pulls")
     suspend fun getPulls(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Query("state") state: String? = null,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
@@ -173,25 +182,25 @@ interface CNBApiService {
 
     @GET("{repo}/-/pulls/{number}")
     suspend fun getPull(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("number") number: Int
     ): PullRequest
 
     @GET("{repo}/-/pulls/{number}/commits")
     suspend fun getPullCommits(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("number") number: Int
     ): List<Commit>
 
     @GET("{repo}/-/pulls/{number}/files")
     suspend fun getPullFiles(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("number") number: Int
     ): List<ChangedFile>
 
     @GET("{repo}/-/pulls/{number}/comments")
     suspend fun getPullComments(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("number") number: Int,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
@@ -199,48 +208,57 @@ interface CNBApiService {
 
     @POST("{repo}/-/pulls/{number}/comments")
     suspend fun createPullComment(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("number") number: Int,
         @Body body: CreateCommentRequest
     ): Note
 
     @POST("{repo}/-/pulls/{number}/merge")
     suspend fun mergePull(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("number") number: Int
     ): PullRequest
 
     // ============ 流水线 / 构建 ============
     @POST("{repo}/-/build/start")
     suspend fun startBuild(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Body body: StartBuildRequest
     ): Build
 
     @GET("{repo}/-/build/status/{sn}")
     suspend fun getBuildStatus(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("sn") sn: String
-    ): Build
+    ): BuildStatusResponse
 
     @GET("{repo}/-/build/logs")
     suspend fun getBuildLogs(
-        @Path("repo") repo: String,
-        @Query("pipeline_name") pipelineName: String? = null,
+        @Path(value = "repo", encoded = true) repo: String,
+        @Query("createTime") createTime: String? = null,
+        @Query("endTime") endTime: String? = null,
+        @Query("event") event: String? = null,
         @Query("page") page: Int = 1,
-        @Query("page_size") pageSize: Int = 20
-    ): List<Build>
+        @Query("page_size") pageSize: Int = 30,
+        @Query("sha") sha: String? = null,
+        @Query("sn") sn: String? = null,
+        @Query("sourceRef") sourceRef: String? = null,
+        @Query("status") status: String? = null,
+        @Query("targetRef") targetRef: String? = null,
+        @Query("userId") userId: String? = null,
+        @Query("userName") userName: String? = null,
+    ): BuildLogsResponse
 
     @POST("{repo}/-/build/stop/{sn}")
     suspend fun stopBuild(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Path("sn") sn: String
     ): Build
 
     // ============ 制品库 ============
     @GET("{slug}/-/packages")
     suspend fun getPackages(
-        @Path("slug") slug: String,
+        @Path(value = "slug", encoded = true) slug: String,
         @Query("type") type: String? = null,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
@@ -257,7 +275,7 @@ interface CNBApiService {
     // ============ Release ============
     @GET("{repo}/-/releases")
     suspend fun getReleases(
-        @Path("repo") repo: String,
+        @Path(value = "repo", encoded = true) repo: String,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
     ): List<Release>

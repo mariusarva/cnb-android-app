@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.data.model.Repo
+import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
 
 /**
@@ -45,9 +46,9 @@ fun ReposScreen(navController: NavController, authViewModel: top.maimaioo.cnbapp
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        items(allRepos, key = { it.id }) { repo ->
+        items(allRepos) { repo ->
             RepoCard(repo) {
-                navController.navigate("repo/${repo.path}")
+                navController.navigate(Routes.repoDetail(repo.path))
             }
         }
     }

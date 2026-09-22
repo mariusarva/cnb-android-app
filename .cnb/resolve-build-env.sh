@@ -1,5 +1,6 @@
 #!/bin/sh
 # 统一解析并导出构建所需的 OAuth mode / 可选 public client_id / API base url。
+# Debug CD 还会从受控密钥仓库解码固定签名 keystore，避免每次 APK 签名变化。
 #
 # 背景：共享配置仓库 env.cnbapp.yml 通过 imports 注入的变量可以是
 # ANDROID_APP_ID（多平台共享配置的推荐命名）或 APP_ID、
@@ -109,6 +110,75 @@ case "$CNB_AUTH_SERVICE_BASE_URL" in
     ;;
 esac
 CNB_AUTH_SERVICE_BASE_URL="${CNB_AUTH_SERVICE_BASE_URL%/}/"
+
+_CNB_require_debug_signing() {
+  CNB_SIGNING_KEYSTORE_BASE64="$(_CNB_resolve_var \
+    ANDROID_SIGNING_KEYSTORE_BASE64 CNB_ANDROID_SIGNING_KEYSTORE_BASE64)" || {
+    echo "$CNB_ENV_STAGE: 未找到 Android Debug 签名 keystore（ANDROID_SIGNING_KEYSTORE_BASE64）" >&2
+    exit 1
+  }
+  CNB_SIGNING_STORE_PASSWORD="$(_CNB_resolve_var \
+    ANDROID_SIGNING_STORE_PASSWORD CNB_ANDROID_SIGNING_STORE_PASSWORD)" || {
+    echo "$CNB_ENV_STAGE: 未找到 Android 签名 store password" >&2
+    exit 1
+  }
+  CNB_SIGNING_KEY_ALIAS="$(_CNB_resolve_var \
+    ANDROID_SIGNING_KEY_ALIAS CNB_ANDROID_SIGNING_KEY_ALIAS)" || {
+    echo "$CNB_ENV_STAGE: 未找到 Android 签名 key alias" >&2
+    exit 1
+  }
+  CNB_SIGNING_KEY_PASSWORD="$(_CNB_resolve_var \
+    ANDROID_SIGNING_KEY_PASSWORD CNB_ANDROID_SIGNING_KEY_PASSWORD)" || {
+    echo "$CNB_ENV_STAGE: 未找到 Android 签名 key password" >&2
+    exit 1
+  }
+
+  CNB_SIGNING_TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cnb-android-signing.XXXXXX")" || {
+    echo "$CNB_ENV_STAGE: 无法创建临时签名目录" >&2
+    exit 1
+  }
+  chmod 700 "$CNB_SIGNING_TEMP_DIR"
+  CNB_SIGNING_KEYSTORE_PATH="$CNB_SIGNING_TEMP_DIR/android-signing.jks"
+  _CNB_cleanup_signing_temp() {
+    rm -f -- "$CNB_SIGNING_KEYSTORE_PATH"
+    rmdir -- "$CNB_SIGNING_TEMP_DIR" 2>/dev/null || true
+  }
+  trap _CNB_cleanup_signing_temp EXIT
+  if ! printf '%s' "$CNB_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$CNB_SIGNING_KEYSTORE_PATH"; then
+    echo "$CNB_ENV_STAGE: Android 签名 keystore Base64 解码失败" >&2
+    exit 1
+  fi
+  if [ ! -s "$CNB_SIGNING_KEYSTORE_PATH" ]; then
+    echo "$CNB_ENV_STAGE: Android 签名 keystore 为空" >&2
+    exit 1
+  fi
+
+  export CNB_SIGNING_KEYSTORE_PATH
+  export CNB_SIGNING_STORE_PASSWORD
+  export CNB_SIGNING_KEY_ALIAS
+  export CNB_SIGNING_KEY_PASSWORD
+  export CNB_REQUIRE_STABLE_SIGNING=true
+  unset CNB_SIGNING_KEYSTORE_BASE64
+}
+
+_CNB_export_signing_fingerprint() {
+  CNB_SIGNING_CERT_SHA256="$(_CNB_resolve_var \
+    ANDROID_SIGNING_CERT_SHA256 CNB_ANDROID_SIGNING_CERT_SHA256)" || {
+    echo "$CNB_ENV_STAGE: 未找到 Android 签名证书 SHA-256（ANDROID_SIGNING_CERT_SHA256）" >&2
+    exit 1
+  }
+  export CNB_SIGNING_CERT_SHA256
+  export CNB_VERIFY_STABLE_SIGNING=true
+}
+
+case "$CNB_ENV_STAGE" in
+  cd-debug-build)
+    _CNB_require_debug_signing
+    ;;
+  verify-debug-package)
+    _CNB_export_signing_fingerprint
+    ;;
+esac
 
 export CNB_OAUTH_MODE
 export CNB_OAUTH_CLIENT_ID

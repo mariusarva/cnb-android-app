@@ -18,6 +18,7 @@ import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.data.model.Commit
 import top.maimaioo.cnbapp.android.data.model.Issue
 import top.maimaioo.cnbapp.android.data.model.PullRequest
+import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.RepoDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.RepoDetailViewModelFactory
 
@@ -122,7 +123,7 @@ private fun OverviewTab(repo: top.maimaioo.cnbapp.android.data.model.Repo?, repo
 
         item {
             Button(
-                onClick = { navController.navigate("code/$repoPath") },
+                onClick = { navController.navigate(Routes.codeBrowser(repoPath)) },
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text("浏览代码")
@@ -142,10 +143,10 @@ private fun CommitsTab(commits: List<Commit>) {
         items(commits, key = { it.id }) { commit ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Text(commit.title, fontWeight = FontWeight.Medium)
+                    Text(commit.displayTitle, fontWeight = FontWeight.Medium)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "${commit.short_id} · ${commit.author?.nickname ?: ""}",
+                        text = "${commit.displayShortId} · ${commit.displayAuthor}",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -195,9 +196,11 @@ private fun IssuesTab(issues: List<Issue>, repoPath: String, navController: NavC
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(issues, key = { it.id }) { issue ->
+        items(issues, key = { it.number }) { issue ->
             IssueRow(issue) {
-                navController.navigate("issue/$repoPath/${issue.number}")
+                issue.number.toIntOrNull()?.let { number ->
+                    navController.navigate(Routes.issueDetail(repoPath, number))
+                }
             }
         }
     }
@@ -211,20 +214,22 @@ private fun PullsTab(pulls: List<PullRequest>, repoPath: String, navController: 
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(pulls, key = { it.id }) { pr ->
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { navController.navigate("pr/$repoPath/${pr.number}") }
-            ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(pr.title, fontWeight = FontWeight.Medium)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "#${pr.number} · ${pr.state} · ${pr.source_branch} → ${pr.target_branch}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+        items(pulls, key = { it.number }) { pr ->
+            pr.number.toIntOrNull()?.let { number ->
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { navController.navigate(Routes.pullRequestDetail(repoPath, number)) }
+                ) {
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text(pr.title, fontWeight = FontWeight.Medium)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "#${pr.number} · ${pr.state} · ${pr.source_branch ?: pr.head?.ref.orEmpty()} → ${pr.target_branch ?: pr.base?.ref.orEmpty()}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

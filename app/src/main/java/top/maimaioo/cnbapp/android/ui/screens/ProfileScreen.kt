@@ -1,6 +1,5 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -13,15 +12,14 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
-import coil.compose.AsyncImage
+import top.maimaioo.cnbapp.android.ui.components.CnbAvatar
+import top.maimaioo.cnbapp.android.ui.components.cnbUserAvatarUrl
 
 /**
  * 我的 Tab：个人资料、设置、退出登录。
@@ -40,13 +38,13 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
         Spacer(modifier = Modifier.height(24.dp))
 
         // 头像
-        AsyncImage(
-            model = user?.avatar,
-            contentDescription = null,
-            modifier = Modifier
-                .size(96.dp)
-                .clip(CircleShape),
-            contentScale = ContentScale.Crop
+        CnbAvatar(
+            avatarUrl = cnbUserAvatarUrl(user?.username) ?: user?.avatar,
+            identityPath = user?.username,
+            displayName = user?.nickname ?: user?.username.orEmpty(),
+            modifier = Modifier.size(96.dp),
+            logoSize = "l",
+            useLogoFallback = false,
         )
 
         Spacer(modifier = Modifier.height(16.dp))
@@ -74,12 +72,16 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
         Spacer(modifier = Modifier.height(32.dp))
 
         // 统计
+        val repoCount = user?.repoCount?.takeIf { it > 0 }
+            ?: user?.repositoryCount
+            ?: 0
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
             StatItem("关注", user?.followingCount ?: 0)
             StatItem("粉丝", user?.followerCount ?: 0)
+            StatItem("仓库", repoCount)
         }
 
         Spacer(modifier = Modifier.height(32.dp))

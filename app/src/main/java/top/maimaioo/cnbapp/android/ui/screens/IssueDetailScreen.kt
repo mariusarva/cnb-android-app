@@ -101,9 +101,10 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            if (!i.description.isNullOrBlank()) {
+                            val description = i.description ?: i.body
+                            if (!description.isNullOrBlank()) {
                                 Spacer(modifier = Modifier.height(12.dp))
-                                Text(i.description, fontSize = 14.sp)
+                                Text(description, fontSize = 14.sp)
                             }
                         }
                     }

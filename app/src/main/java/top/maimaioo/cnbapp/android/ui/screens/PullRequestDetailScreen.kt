@@ -100,7 +100,7 @@ private fun PROverview(pr: top.maimaioo.cnbapp.android.data.model.PullRequest?) 
                         Text(p.title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "${p.source_branch} → ${p.target_branch}",
+                            text = "${p.source_branch ?: p.head?.ref.orEmpty()} → ${p.target_branch ?: p.base?.ref.orEmpty()}",
                             color = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.height(8.dp))
@@ -109,9 +109,10 @@ private fun PROverview(pr: top.maimaioo.cnbapp.android.data.model.PullRequest?) 
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (!p.description.isNullOrBlank()) {
+                        val description = p.description ?: p.body
+                        if (!description.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(12.dp))
-                            Text(p.description, fontSize = 14.sp)
+                            Text(description, fontSize = 14.sp)
                         }
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -136,9 +137,9 @@ private fun PRCommits(commits: List<Commit>) {
         items(commits, key = { it.id }) { commit ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
-                    Text(commit.title, fontWeight = FontWeight.Medium)
+                    Text(commit.displayTitle, fontWeight = FontWeight.Medium)
                     Text(
-                        text = commit.short_id,
+                        text = commit.displayShortId,
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

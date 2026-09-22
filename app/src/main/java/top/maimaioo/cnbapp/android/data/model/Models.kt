@@ -18,6 +18,8 @@ data class User(
     val location: String? = null,
     @SerialName("follower_count") val followerCount: Int = 0,
     @SerialName("following_count") val followingCount: Int = 0,
+    @SerialName("repo_count") val repoCount: Int = 0,
+    @SerialName("repository_count") val repositoryCount: Int = 0,
     val created_at: String? = null
 )
 
@@ -64,18 +66,29 @@ data class Repo(
     val last_activity: String? = null
 )
 
+/** 跨仓库 Issue 列表中的仓库摘要。 */
+@Serializable
+data class RepoInfo(
+    val id: String = "",
+    val name: String = "",
+    val path: String = "",
+    val web_url: String? = null,
+)
+
 /** Issue */
 @Serializable
 data class Issue(
     val id: Long = 0,
-    val number: Int = 0,
+    val number: String = "0",
     val title: String = "",
     val description: String? = null,
+    val body: String? = null,
     val state: String? = null,
     val author: User? = null,
     val assignees: List<User> = emptyList(),
     val labels: List<Label> = emptyList(),
-    val comments: Int = 0,
+    @SerialName("comment_count") val comments: Int = 0,
+    val repo: RepoInfo? = null,
     val created_at: String? = null,
     val updated_at: String? = null,
     val closed_at: String? = null,
@@ -106,13 +119,16 @@ data class Note(
 @Serializable
 data class PullRequest(
     val id: Long = 0,
-    val number: Int = 0,
+    val number: String = "0",
     val title: String = "",
     val description: String? = null,
+    val body: String? = null,
     val state: String? = null,
     val author: User? = null,
     val source_branch: String? = null,
     val target_branch: String? = null,
+    val head: PullRef? = null,
+    val base: PullRef? = null,
     val mergeable: Boolean? = null,
     val merged: Boolean = false,
     val merged_by: User? = null,
@@ -120,7 +136,7 @@ data class PullRequest(
     val deletions: Int = 0,
     val changed_files: Int = 0,
     val commits: Int = 0,
-    val comments: Int = 0,
+    @SerialName("comment_count") val comments: Int = 0,
     val created_at: String? = null,
     val updated_at: String? = null
 )
@@ -128,6 +144,7 @@ data class PullRequest(
 /** 提交信息 */
 @Serializable
 data class Commit(
+    @SerialName("sha")
     val id: String = "",
     val short_id: String = "",
     val title: String = "",
@@ -136,7 +153,41 @@ data class Commit(
     val committer: User? = null,
     val authored_date: String? = null,
     val committed_date: String? = null,
-    val parent_ids: List<String> = emptyList()
+    val parent_ids: List<String> = emptyList(),
+    val commit: CommitPayload? = null,
+) {
+    val displayTitle: String
+        get() = title.ifBlank {
+            message?.lineSequence()?.firstOrNull().orEmpty()
+                .ifBlank { commit?.message?.lineSequence()?.firstOrNull().orEmpty() }
+        }
+
+    val displayShortId: String
+        get() = short_id.ifBlank { id.take(8) }
+
+    val displayAuthor: String
+        get() = author?.nickname?.ifBlank { author.username }
+            ?.ifBlank { commit?.author?.name.orEmpty() }
+            ?: commit?.author?.name.orEmpty()
+}
+
+@Serializable
+data class CommitPayload(
+    val message: String? = null,
+    val author: CommitSignature? = null,
+    val committer: CommitSignature? = null,
+)
+
+@Serializable
+data class CommitSignature(
+    val name: String? = null,
+    val email: String? = null,
+    val date: String? = null,
+)
+
+@Serializable
+data class PullRef(
+    val ref: String? = null,
 )
 
 /** 分支 */
@@ -166,21 +217,153 @@ data class ContentItem(
     val download_url: String? = null
 )
 
+@Serializable
+data class ContentResponse(
+    val name: String = "",
+    val path: String = "",
+    val type: String = "",
+    val size: Long = 0,
+    val content: String? = null,
+    val encoding: String? = null,
+    val entries: List<ContentItem> = emptyList(),
+)
+
 /** 流水线构建信息 */
 @Serializable
 data class Build(
     val sn: String = "",
+    /** 构建标题；CNB 构建历史接口字段为 title。 */
+    val title: String? = null,
     val pipeline_name: String = "",
+    @SerialName("pipelineName") val pipeline_name_camel: String? = null,
     val status: String = "",
     val creator: User? = null,
     val created_at: String? = null,
+    @SerialName("createdAt") val created_at_camel: String? = null,
+    @SerialName("createTime") val create_time: String? = null,
     val started_at: String? = null,
+    @SerialName("startedAt") val started_at_camel: String? = null,
     val finished_at: String? = null,
+    @SerialName("finishedAt") val finished_at_camel: String? = null,
     val duration: Long = 0,
-    val trigger_type: String? = null,
+    @SerialName("durationMillis") val duration_millis: Long? = null,
+    @SerialName("event") val trigger_type: String? = null,
+    @SerialName("sourceRef") val source_ref: String? = null,
+    @SerialName("source_ref") val source_ref_snake: String? = null,
+    @SerialName("targetRef") val target_ref: String? = null,
+    @SerialName("target_ref") val target_ref_snake: String? = null,
+    @SerialName("commitTitle") val commit_title: String? = null,
+    @SerialName("commit_title") val commit_title_snake: String? = null,
+    @SerialName("buildLogUrl") val build_log_url: String? = null,
+    @SerialName("build_log_url") val build_log_url_snake: String? = null,
+    @SerialName("slug") val repo_path: String? = null,
+    @SerialName("repo_path") val repo_path_snake: String? = null,
+    @SerialName("groupName") val group_name: String? = null,
+    @SerialName("userName") val user_name: String? = null,
+    @SerialName("nickName") val nickname: String? = null,
+    val pipelines: List<BuildPipeline> = emptyList(),
+    @SerialName("pipelinesStatus") val pipeline_statuses: Map<String, BuildPipelineStatus> = emptyMap(),
     val branch: String? = null,
     val commit: Commit? = null,
     val web_url: String? = null
+) {
+    val displayTitle: String
+        get() = title.orEmpty().ifBlank {
+            displayPipelineName.ifBlank {
+                displayCommitTitle.ifBlank { "构建 $sn" }
+            }
+        }
+
+    val displayPipelineName: String
+        get() = pipeline_name.ifBlank {
+            pipeline_name_camel ?: pipeline_statuses.values.firstOrNull()?.name.orEmpty()
+        }
+
+    val displayBranch: String?
+        get() = source_ref ?: source_ref_snake ?: target_ref ?: target_ref_snake ?: branch
+
+    val displayTime: String?
+        get() = create_time
+            ?: finished_at
+            ?: finished_at_camel
+            ?: started_at
+            ?: started_at_camel
+            ?: created_at
+            ?: created_at_camel
+
+    val displayUrl: String?
+        get() = build_log_url ?: build_log_url_snake ?: web_url
+
+    val displayCommitTitle: String
+        get() = commit_title ?: commit_title_snake ?: commit?.displayTitle.orEmpty()
+
+    val displayRepoPath: String?
+        get() = repo_path ?: repo_path_snake
+
+    val displayDuration: Long
+        get() = duration.takeIf { it > 0 } ?: duration_millis.orZero()
+
+    private fun Long?.orZero(): Long = this ?: 0L
+}
+
+@Serializable
+data class BuildPipeline(
+    val id: String = "",
+    @SerialName("createTime") val create_time: String? = null,
+    val duration: Long = 0,
+    val labels: String? = null,
+    val status: String? = null,
+)
+
+/** 单次构建状态接口返回的流水线状态。 */
+@Serializable
+data class BuildPipelineStatus(
+    val duration: Long = 0,
+    val id: String = "",
+    val labels: List<BuildPipelineLabel> = emptyList(),
+    @SerialName("metricCoreHours") val metric_core_hours: Double = 0.0,
+    @SerialName("metricDuration") val metric_duration: Double = 0.0,
+    val name: String = "",
+    val stages: List<BuildStage> = emptyList(),
+    val status: String = "",
+)
+
+@Serializable
+data class BuildPipelineLabel(
+    val key: String = "",
+    val value: List<String> = emptyList(),
+)
+
+@Serializable
+data class BuildStage(
+    val duration: Long = 0,
+    val id: String = "",
+    val name: String = "",
+    val status: String = "",
+)
+
+/** /build/status/{sn} 返回的状态与流水线进度，不是完整构建历史对象。 */
+@Serializable
+data class BuildStatusResponse(
+    val npc: BuildNpc? = null,
+    @SerialName("pipelinesStatus") val pipelines_status: Map<String, BuildPipelineStatus> = emptyMap(),
+    val status: String = "",
+)
+
+@Serializable
+data class BuildNpc(
+    val match: String? = null,
+    val name: String? = null,
+    val sha: String? = null,
+    val slug: String? = null,
+    val workMode: Boolean? = null,
+)
+
+@Serializable
+data class BuildLogsResponse(
+    val data: List<Build> = emptyList(),
+    val timestamp: Long? = null,
+    val total: Int = 0,
 )
 
 /** 制品库包 */

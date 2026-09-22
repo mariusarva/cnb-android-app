@@ -67,6 +67,8 @@ Temporary Items
 
 # misc
 *.pem
+*.jks
+*.keystore
 
 # debug
 npm-debug.log*

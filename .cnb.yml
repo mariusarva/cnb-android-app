@@ -16,7 +16,8 @@
 #
 # 构建变量：CNB_APP_ID、CNB_OAUTH_MODE、CNB_OAUTH_CLIENT_ID（仅 public_client）、
 # CNB_AUTH_SERVICE_BASE_URL、CNB_UPDATE_API_BASE_URL；Broker 模式必须提供
-# CNB_AUTH_SERVICE_BASE_URL。
+# CNB_AUTH_SERVICE_BASE_URL。非 main Debug CD 还必须从受控密钥仓库注入固定
+# Android 签名配置，避免每次 APK 使用临时 debug keystore 导致无法覆盖安装。
 # 受控配置仓库 env.cnbapp.yml 里可存 ANDROID_APP_ID（推荐）或 APP_ID，及
 # OAUTH_MODE / OAUTH_CLIENT_ID /
 # AUTH_SERVICE_BASE_URL / UPDATE_API_BASE_URL
@@ -180,6 +181,7 @@ $:
         - name: verify-debug-package
           image: $ANDROID_BUILD_IMAGE
           script: |
+            . ./.cnb/resolve-build-env.sh verify-debug-package
             ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh app/build/outputs/apk/debug/app-debug.apk debug
         - name: rename-debug-apk
           image: $ANDROID_BUILD_IMAGE
