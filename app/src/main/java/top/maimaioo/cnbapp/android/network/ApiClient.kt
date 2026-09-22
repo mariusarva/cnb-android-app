@@ -26,8 +26,7 @@ object ApiClient {
 
     private val contentType = "application/json; charset=utf-8".toMediaType()
 
-    fun create(tokenStore: TokenStore): CNBApiService {
-        val oauthManager = OAuthManager(tokenStore)
+    fun create(tokenStore: TokenStore, oauthManager: OAuthManager): CNBApiService {
         val authenticator = Authenticator { _, response ->
             val failedToken = response.request.header("Authorization")
                 ?.removePrefix("Bearer ")

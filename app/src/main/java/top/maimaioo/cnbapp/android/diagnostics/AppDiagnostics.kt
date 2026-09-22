@@ -69,7 +69,7 @@ object AppDiagnostics {
     internal fun sanitize(value: String): String {
         var result = value
         result = result.replace(
-            Regex("(?i)\\b(access_token|refresh_token|client_secret|device_code|code_verifier)\\b\\s*[\\\"']?\\s*([:=])\\s*[\\\"']?[^\\\"'\\s,;&]+"),
+            Regex("(?i)\\b(access_token|refresh_token|client_secret|device_code|poll_token|code_verifier)\\b\\s*[\\\"']?\\s*([:=])\\s*[\\\"']?[^\\\"'\\s,;&]+"),
             "$1$2<redacted>",
         )
         result = result.replace(

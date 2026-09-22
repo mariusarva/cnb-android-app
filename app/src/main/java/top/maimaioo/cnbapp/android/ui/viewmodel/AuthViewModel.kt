@@ -13,14 +13,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import top.maimaioo.cnbapp.android.CNBApplication
+import top.maimaioo.cnbapp.android.auth.DeviceAuthorization
 import top.maimaioo.cnbapp.android.auth.DeviceTokenResult
 import top.maimaioo.cnbapp.android.auth.OAuthConfigurationException
+import top.maimaioo.cnbapp.android.auth.OAuthHttpException
 import top.maimaioo.cnbapp.android.auth.OAuthManager
 import top.maimaioo.cnbapp.android.auth.openDeviceVerificationPage
 import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
+import java.io.IOException
 
 /** CNB 设备授权登录的界面状态。 */
 data class DeviceAuthorizationUiState(
@@ -28,11 +31,11 @@ data class DeviceAuthorizationUiState(
     val verificationUriComplete: String,
 )
 
-/** Authentication state for CNB's native OAuth public client. */
+/** Authentication state for the explicitly selected CNB OAuth provider. */
 class AuthViewModel(app: Application) : AndroidViewModel(app) {
 
     private val cnbApp = app as CNBApplication
-    private val oauthManager = OAuthManager(cnbApp.tokenStore)
+    private val oauthManager: OAuthManager = cnbApp.oauthManager
     private val repository: CNBApiRepository = cnbApp.apiRepository
 
     private val _isLoggedIn = MutableStateFlow(cnbApp.tokenStore.isLoggedIn)
@@ -55,6 +58,8 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     val error: StateFlow<String?> = _error
 
     private var pollingJob: Job? = null
+    private var authorizationJob: Job? = null
+    private var pendingAuthorization: DeviceAuthorization? = null
 
     init {
         if (_isLoggedIn.value) loadCurrentUser()
@@ -65,8 +70,6 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                 _error.value = "登录状态已失效，请重新授权登录。"
             }
         }
-        // 之前授权到一半被杀进程：清掉残留状态，避免界面卡在“等待授权”
-        cnbApp.tokenStore.clearPendingAuthorization()
     }
 
     fun loadCurrentUser() {
@@ -84,14 +87,13 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 发起 CNB 设备授权登录：
-     * 申请设备码 -> 打开浏览器授权页 -> 后台按 interval 轮询令牌。
+     * 发起设备授权登录：申请授权会话 -> 打开浏览器 -> 按服务端 interval 轮询令牌。
      */
     fun loginWithCNB() {
         if (_isAuthorizing.value || _loading.value) return
         _error.value = null
         _isAuthorizing.value = true
-        viewModelScope.launch {
+        authorizationJob = viewModelScope.launch {
             val authorization = try {
                 // requestDeviceAuthorization 使用 OkHttp 同步请求，不能在主线程执行。
                 withContextIo { oauthManager.requestDeviceAuthorization() }
@@ -105,6 +107,14 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                 _error.value = configurationError.message
                     ?: "应用未配置 CNB client_id，请使用注入 client_id 的构建重新安装。"
                 return@launch
+            } catch (httpError: OAuthHttpException) {
+                _isAuthorizing.value = false
+                _error.value = if (httpError.errorCode == "invalid_client" || httpError.statusCode == 401) {
+                    "CNB public client 配置被拒绝，请确认应用已登记为 none。"
+                } else {
+                    "无法发起 OAuth 授权，请检查网络后重试。"
+                }
+                return@launch
             } catch (error: Exception) {
                 AppDiagnostics.record(
                     "oauth-ui",
@@ -116,10 +126,14 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
 
+            if (!_isAuthorizing.value) return@launch
+
             _deviceAuthorization.value = DeviceAuthorizationUiState(
                 userCode = authorization.userCode,
                 verificationUriComplete = authorization.verificationUriComplete,
             )
+            pendingAuthorization = authorization
+            authorizationJob = null
 
             try {
                 openDeviceVerificationPage(getApplication(), authorization.verificationUriComplete)
@@ -128,7 +142,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                 AppDiagnostics.record("oauth-ui", "系统没有可用浏览器，保留手动授权入口", DiagnosticLevel.WARN)
             }
 
-            startPolling(authorization.deviceCode, authorization.intervalSeconds, authorization.expiresInSeconds)
+            startPolling(authorization)
         }
     }
 
@@ -142,26 +156,59 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun startPolling(deviceCode: String, intervalSeconds: Long, expiresInSeconds: Long) {
+    private fun startPolling(authorization: DeviceAuthorization) {
         pollingJob?.cancel()
         pollingJob = viewModelScope.launch {
-            val intervalMillis = intervalSeconds.coerceAtLeast(1L) * 1_000L
+            val intervalMillis = authorization.intervalSeconds.coerceAtLeast(1L) * 1_000L
             var waitMillis = intervalMillis
-            val deadline = System.currentTimeMillis() + expiresInSeconds * 1_000L
+            val deadline = System.currentTimeMillis() + authorization.expiresInSeconds * 1_000L
 
             while (System.currentTimeMillis() < deadline) {
                 delay(waitMillis)
-                when (val result = withContextIo { oauthManager.pollDeviceToken(deviceCode) }) {
+                val result = try {
+                    withContextIo { oauthManager.pollDeviceToken(authorization) }
+                } catch (_: IOException) {
+                    // 短暂断网只延迟下一轮，整体轮询仍受 expires_in 限制。
+                    waitMillis = (waitMillis * 2L).coerceAtMost(MAX_POLL_INTERVAL_MILLIS)
+                    DeviceTokenResult.Pending()
+                } catch (configurationError: OAuthConfigurationException) {
+                    finishWithError(configurationError.message ?: "OAuth 配置不可用，请重新安装正确配置的版本。")
+                    return@launch
+                } catch (httpError: OAuthHttpException) {
+                    finishWithError(
+                        if (httpError.statusCode == 401) {
+                            "OAuth 授权会话已失效，请重新发起登录。"
+                        } else {
+                            "OAuth 授权请求失败，请稍后重试。"
+                        },
+                    )
+                    return@launch
+                } catch (error: Exception) {
+                    AppDiagnostics.record(
+                        "oauth-ui",
+                        "设备授权轮询异常: ${error::class.java.simpleName}",
+                        DiagnosticLevel.ERROR,
+                    )
+                    finishWithError("CNB 授权登录失败，请稍后重试。")
+                    return@launch
+                }
+                when (result) {
                     is DeviceTokenResult.Authorized -> {
                         oauthManager.persistToken(result.token)
+                        pendingAuthorization = null
                         _deviceAuthorization.value = null
                         _isAuthorizing.value = false
                         _isLoggedIn.value = true
                         loadCurrentUser()
                         return@launch
                     }
-                    DeviceTokenResult.Pending -> Unit
-                    DeviceTokenResult.SlowDown -> waitMillis += 5_000L
+                    is DeviceTokenResult.Pending -> {
+                        waitMillis = result.retryAfterSeconds?.coerceAtLeast(1L)?.times(1_000L) ?: waitMillis
+                    }
+                    is DeviceTokenResult.SlowDown -> {
+                        waitMillis = result.retryAfterSeconds?.coerceAtLeast(1L)?.times(1_000L)
+                            ?: (waitMillis + 5_000L)
+                    }
                     DeviceTokenResult.AccessDenied -> {
                         finishWithError("已取消 CNB 授权。")
                         return@launch
@@ -170,8 +217,12 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                         finishWithError("授权码已过期，请重新发起登录。")
                         return@launch
                     }
+                    is DeviceTokenResult.ConfigurationFailed -> {
+                        finishWithError("CNB public client 配置被拒绝，请确认应用已登记为 none。")
+                        return@launch
+                    }
                     is DeviceTokenResult.Failed -> {
-                        finishWithError("CNB 授权登录失败：${result.error}")
+                        finishWithError("CNB 授权登录失败，请稍后重试（HTTP ${result.statusCode}）。")
                         return@launch
                     }
                 }
@@ -181,23 +232,46 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelAuthorization() {
+        val authorization = pendingAuthorization
+        authorizationJob?.cancel()
+        authorizationJob = null
         pollingJob?.cancel()
         pollingJob = null
+        pendingAuthorization = null
         _deviceAuthorization.value = null
         _isAuthorizing.value = false
+        if (authorization != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                oauthManager.cancelDeviceAuthorization(authorization)
+            }
+        }
     }
 
     private fun finishWithError(message: String) {
+        val authorization = pendingAuthorization
         pollingJob = null
+        pendingAuthorization = null
         _deviceAuthorization.value = null
         _isAuthorizing.value = false
         _error.value = message
+        if (authorization != null) {
+            viewModelScope.launch(Dispatchers.IO) {
+                oauthManager.cancelDeviceAuthorization(authorization)
+            }
+        }
     }
 
     fun logout() {
         viewModelScope.launch {
+            val authorization = pendingAuthorization
+            authorizationJob?.cancel()
+            authorizationJob = null
             pollingJob?.cancel()
+            pendingAuthorization = null
             try {
+                if (authorization != null) {
+                    withContextIo { oauthManager.cancelDeviceAuthorization(authorization) }
+                }
                 oauthManager.revoke()
             } finally {
                 _deviceAuthorization.value = null
@@ -213,11 +287,16 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     override fun onCleared() {
+        authorizationJob?.cancel()
         pollingJob?.cancel()
         super.onCleared()
     }
 
     private suspend fun <T> withContextIo(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+
+    private companion object {
+        private const val MAX_POLL_INTERVAL_MILLIS = 60_000L
+    }
 }
 
 class AuthViewModelFactory(

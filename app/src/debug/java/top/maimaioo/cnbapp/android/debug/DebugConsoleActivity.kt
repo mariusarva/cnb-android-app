@@ -135,18 +135,24 @@ private fun ConfigurationCard() {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("运行配置", fontWeight = FontWeight.Bold)
             Text("应用：${BuildConfig.APPLICATION_ID} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", fontSize = 12.sp)
+            Text("OAuth 模式：${BuildConfig.CNB_OAUTH_MODE}", fontSize = 12.sp)
             val clientId = BuildConfig.CNB_OAUTH_CLIENT_ID
-            val configured = clientId.isNotBlank() && clientId != "YOUR_CLIENT_ID"
-            Text(
-                if (configured) {
-                    "client_id：已配置，长度 ${clientId.length}，指纹 ${AppDiagnostics.fingerprint(clientId)}"
-                } else {
-                    "client_id：未配置或仍为占位符"
-                },
-                fontSize = 12.sp,
-            )
-            Text("OAuth 服务：${BuildConfig.CNB_WEB_BASE_URL}", fontSize = 12.sp)
-            Text("诊断日志不包含 token、secret、device_code 或请求体。", fontSize = 12.sp)
+            if (BuildConfig.CNB_OAUTH_MODE.equals("broker", ignoreCase = true)) {
+                Text("CNB client_id：仅由 AuthService 持有，APK 不配置", fontSize = 12.sp)
+            } else {
+                val configured = clientId.isNotBlank()
+                Text(
+                    if (configured) {
+                        "公开 client_id：已配置，长度 ${clientId.length}，指纹 ${AppDiagnostics.fingerprint(clientId)}"
+                    } else {
+                        "公开 client_id：未配置"
+                    },
+                    fontSize = 12.sp,
+                )
+            }
+            Text("CNB OAuth 地址：${BuildConfig.CNB_WEB_BASE_URL}", fontSize = 12.sp)
+            Text("AuthService 地址：${BuildConfig.CNB_AUTH_SERVICE_BASE_URL}", fontSize = 12.sp)
+            Text("诊断日志不包含 token、secret、device_code、poll_token 或请求体。", fontSize = 12.sp)
         }
     }
 }

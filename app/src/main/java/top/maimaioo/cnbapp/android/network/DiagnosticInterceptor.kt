@@ -18,7 +18,10 @@ class DiagnosticInterceptor(
         return try {
             val response = chain.proceed(request)
             val elapsed = (System.nanoTime() - startedAt) / 1_000_000L
-            AppDiagnostics.record(category, "HTTP ${response.code} (${elapsed}ms) $endpoint")
+            val requestId = response.header("X-Request-ID")
+                ?: response.header("X-Trace-ID")
+            val requestIdSuffix = requestId?.takeIf(String::isNotBlank)?.let { " request_id=$it" }.orEmpty()
+            AppDiagnostics.record(category, "HTTP ${response.code} (${elapsed}ms) $endpoint$requestIdSuffix")
             response
         } catch (error: Exception) {
             val elapsed = (System.nanoTime() - startedAt) / 1_000_000L
