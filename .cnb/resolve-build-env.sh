@@ -1,6 +1,6 @@
 #!/bin/sh
 # 统一解析并导出构建所需的 OAuth mode / 可选 public client_id / API base url。
-# Debug CD 还会从受控密钥仓库解码固定签名 keystore，避免每次 APK 签名变化。
+# CI 还会从受控密钥仓库解码 Debug/Release 共用的固定签名 keystore。
 #
 # 背景：共享配置仓库 env.cnbapp.yml 通过 imports 注入的变量可以是
 # ANDROID_APP_ID（多平台共享配置的推荐命名）或 APP_ID、
@@ -111,10 +111,10 @@ case "$CNB_AUTH_SERVICE_BASE_URL" in
 esac
 CNB_AUTH_SERVICE_BASE_URL="${CNB_AUTH_SERVICE_BASE_URL%/}/"
 
-_CNB_require_debug_signing() {
+_CNB_require_stable_signing() {
   CNB_SIGNING_KEYSTORE_BASE64="$(_CNB_resolve_var \
     ANDROID_SIGNING_KEYSTORE_BASE64 CNB_ANDROID_SIGNING_KEYSTORE_BASE64)" || {
-    echo "$CNB_ENV_STAGE: 未找到 Android Debug 签名 keystore（ANDROID_SIGNING_KEYSTORE_BASE64）" >&2
+    echo "$CNB_ENV_STAGE: 未找到 Android 固定签名 keystore（ANDROID_SIGNING_KEYSTORE_BASE64）" >&2
     exit 1
   }
   CNB_SIGNING_STORE_PASSWORD="$(_CNB_resolve_var \
@@ -172,10 +172,10 @@ _CNB_export_signing_fingerprint() {
 }
 
 case "$CNB_ENV_STAGE" in
-  cd-debug-build)
-    _CNB_require_debug_signing
+  cd-debug-build|test-and-release-build)
+    _CNB_require_stable_signing
     ;;
-  verify-debug-package)
+  verify-debug-package|verify-release-package)
     _CNB_export_signing_fingerprint
     ;;
 esac

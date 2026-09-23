@@ -15,15 +15,15 @@ command -v unzip >/dev/null 2>&1 || {
   exit 1
 }
 
-if [ "$variant" = "debug" ] && [ "${CNB_VERIFY_STABLE_SIGNING:-false}" = "true" ]; then
+if [ "${CNB_VERIFY_STABLE_SIGNING:-false}" = "true" ]; then
   command -v apksigner >/dev/null 2>&1 || {
-    echo "apksigner is required to verify the stable Debug signing certificate" >&2
+    echo "apksigner is required to verify the stable ${variant} signing certificate" >&2
     exit 1
   }
   expected_cert="${CNB_SIGNING_CERT_SHA256:-}"
   expected_cert="$(printf '%s' "$expected_cert" | tr -d ':[:space:]' | tr '[:upper:]' '[:lower:]')"
   [ -n "$expected_cert" ] || {
-    echo "CNB_SIGNING_CERT_SHA256 is required for stable Debug signing verification" >&2
+    echo "CNB_SIGNING_CERT_SHA256 is required for stable APK signing verification" >&2
     exit 1
   }
   actual_cert="$(apksigner verify --print-certs "$apk_path" 2>&1 \
@@ -32,14 +32,14 @@ if [ "$variant" = "debug" ] && [ "${CNB_VERIFY_STABLE_SIGNING:-false}" = "true" 
     | tr -d ':[:space:]' \
     | tr '[:upper:]' '[:lower:]')"
   [ -n "$actual_cert" ] || {
-    echo "Debug APK 没有可读取的签名证书" >&2
+    echo "${variant} APK 没有可读取的签名证书" >&2
     exit 1
   }
   [ "$actual_cert" = "$expected_cert" ] || {
-    echo "Debug APK 签名证书不匹配，禁止上传可能无法覆盖安装的 APK" >&2
+    echo "${variant} APK 签名证书不匹配，禁止上传可能无法覆盖安装的 APK" >&2
     exit 1
   }
-  echo "Stable Debug signing verified: ${actual_cert}"
+  echo "Stable ${variant} signing verified: ${actual_cert}"
 fi
 
 package_name="$(aapt dump badging "$apk_path" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"

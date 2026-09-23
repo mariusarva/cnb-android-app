@@ -112,8 +112,8 @@ val cnbAuthServiceBaseUrl = when {
     else -> cnbUpdateApiBaseUrl
 }
 
-// Debug CD 必须使用受控密钥仓库注入的固定签名，保证同包名 APK 可以覆盖安装。
-// 本地开发未配置这些变量时，Debug 继续使用 Android 默认 debug keystore；
+// CI 的 Debug 和 Release 共用受控密钥仓库注入的固定签名，保证同包名 APK 可以覆盖安装。
+// 本地开发未配置这些变量时，Debug 使用 Android 默认 debug keystore，Release 保持未签名；
 // CI 的 resolve-build-env.sh 会通过 CNB_REQUIRE_STABLE_SIGNING 强制要求完整配置。
 val cnbSigningKeystorePath = providers.gradleProperty("CNB_SIGNING_KEYSTORE_PATH")
     .orElse(providers.environmentVariable("CNB_SIGNING_KEYSTORE_PATH"))
@@ -146,7 +146,7 @@ val cnbHasStableSigning = listOf(
 
 if (cnbRequireStableSigning) {
     require(cnbHasStableSigning) {
-        "CI Debug 构建必须注入完整的固定签名配置；请检查 Android signing secret"
+        "CI Debug/Release 构建必须注入完整的固定签名配置；请检查 Android signing secret"
     }
 }
 require(cnbHasStableSigning || listOf(
@@ -206,6 +206,9 @@ android {
             }
         }
         release {
+            if (cnbHasStableSigning) {
+                signingConfig = signingConfigs.getByName("ciStable")
+            }
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
