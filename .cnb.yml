@@ -234,13 +234,16 @@ $:
         - name: test-and-release-build
           image: $ANDROID_BUILD_IMAGE
           script: |
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
             . ./.cnb/resolve-build-env.sh test-and-release-build
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
         - name: verify-release-package
           image: $ANDROID_BUILD_IMAGE
           script: |
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
             . ./.cnb/resolve-build-env.sh verify-release-package
-            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh app/build/outputs/apk/release/app-release.apk release
+            APK_PATH="$(./.cnb/find-apk.sh release)"
+            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$APK_PATH" release
         - name: create-release
           type: git:release
           options:
@@ -254,9 +257,11 @@ $:
         - name: rename-release-apk
           image: $ANDROID_BUILD_IMAGE
           script: |
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
             . ./.cnb/resolve-build-env.sh rename-release-apk
             VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
-            mv app/build/outputs/apk/release/app-release.apk \
+            APK_PATH="$(./.cnb/find-apk.sh release)"
+            mv "$APK_PATH" \
                "cnb-android-app-v${VERSION}-release-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
         - name: upload-release-apk
           image: cnbcool/attachments:latest
