@@ -26,11 +26,7 @@ grep -Eiv \
   "client[_-]?secret[[:space:]\"']*[:=]|access[_-]?token[[:space:]\"']*[:=]|refresh[_-]?token[[:space:]\"']*[:=]|authorization[[:space:]\"']*[:=]|bearer[[:space:]]|password[[:space:]\"']*[:=]|passwd[[:space:]\"']*[:=]|token[[:space:]\"']*[:=]" \
   "$log_file" >"$redacted_log" || true
 
-if [ -s "$redacted_log" ]; then
-  cat "$redacted_log"
-elif [ "$status" -ne 0 ]; then
-  echo '命令失败，但输出被脱敏规则全部过滤；请检查命令本身的退出条件。' >&2
-fi
+cat "$redacted_log"
 
 if [ "$status" -ne 0 ]; then
   peg_url="${PEG_LOG_UPLOAD_URL:-https://peg.maimaioo.top}"
@@ -38,12 +34,12 @@ if [ "$status" -ne 0 ]; then
     if upload_result="$(curl --fail --silent --show-error --location \
       --retry 2 --connect-timeout 5 --max-time 30 \
       -T "$redacted_log" "$peg_url" 2>&1)"; then
-      printf '脱敏失败日志已上传到 Peg: %s\n' "$upload_result" >&2
+      printf 'Build failed; redacted failure log uploaded to %s\n' "$upload_result" >&2
     else
-      printf '警告：Peg 日志上传失败，原始命令退出码仍为 %s: %s\n' "$status" "$upload_result" >&2
+      printf 'Build failed; failure log upload to Peg was unsuccessful: %s\n' "$upload_result" >&2
     fi
   else
-    printf '警告：curl 不可用，无法上传失败日志；原始命令退出码仍为 %s。\n' "$status" >&2
+    echo 'Build failed; curl is unavailable, so the failure log was not uploaded.' >&2
   fi
 fi
 
