@@ -5,7 +5,10 @@ apk_path="${1:?APK path is required}"
 variant="${2:?variant is required}"
 expected_package="top.maimaioo.cnbapp.android"
 
-test -f "$apk_path"
+if [ ! -f "$apk_path" ]; then
+  echo "${variant} APK 不存在: $apk_path" >&2
+  exit 1
+fi
 command -v aapt >/dev/null 2>&1 || {
   echo "aapt is required to inspect APK metadata" >&2
   exit 1
@@ -26,7 +29,12 @@ if [ "${CNB_VERIFY_STABLE_SIGNING:-false}" = "true" ]; then
     echo "CNB_SIGNING_CERT_SHA256 is required for stable APK signing verification" >&2
     exit 1
   }
-  actual_cert="$(apksigner verify --print-certs "$apk_path" 2>&1 \
+  signing_output="$(apksigner verify --print-certs "$apk_path" 2>&1)" || {
+    echo "${variant} APK 的 Android 签名校验失败" >&2
+    printf '%s\n' "$signing_output" >&2
+    exit 1
+  }
+  actual_cert="$(printf '%s\n' "$signing_output" \
     | sed -n 's/.*SHA-256 digest: //p' \
     | head -n 1 \
     | tr -d ':[:space:]' \
@@ -37,13 +45,28 @@ if [ "${CNB_VERIFY_STABLE_SIGNING:-false}" = "true" ]; then
   }
   [ "$actual_cert" = "$expected_cert" ] || {
     echo "${variant} APK 签名证书不匹配，禁止上传可能无法覆盖安装的 APK" >&2
+    echo "期望证书: $expected_cert" >&2
+    echo "实际证书: $actual_cert" >&2
     exit 1
   }
   echo "Stable ${variant} signing verified: ${actual_cert}"
 fi
 
-package_name="$(aapt dump badging "$apk_path" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
-test "$package_name" = "$expected_package"
+badging_output="$(aapt dump badging "$apk_path" 2>&1)" || {
+  echo "无法读取 ${variant} APK 元数据: $apk_path" >&2
+  printf '%s\n' "$badging_output" >&2
+  exit 1
+}
+package_name="$(printf '%s\n' "$badging_output" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
+if [ -z "$package_name" ]; then
+  echo "无法从 ${variant} APK 元数据解析包名: $apk_path" >&2
+  printf '%s\n' "$badging_output" >&2
+  exit 1
+fi
+if [ "$package_name" != "$expected_package" ]; then
+  echo "${variant} APK 包名不匹配，期望 $expected_package，实际 $package_name" >&2
+  exit 1
+fi
 
 generated_build_config() {
   for candidate in \
