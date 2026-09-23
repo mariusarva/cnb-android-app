@@ -18,6 +18,7 @@
 # CNB_AUTH_SERVICE_BASE_URL、CNB_UPDATE_API_BASE_URL；Broker 模式必须提供
 # CNB_AUTH_SERVICE_BASE_URL。非 main Debug CD 和 Tag Release CD 都必须从受控
 # 密钥仓库注入同一套固定 Android 签名配置，保证同包名 APK 可以覆盖安装。
+# tag_push 必须有权限读取这些变量；证书指纹可由 keystore 自动计算。
 # 受控配置仓库 env.cnbapp.yml 里可存 ANDROID_APP_ID（推荐）或 APP_ID，及
 # OAUTH_MODE / OAUTH_CLIENT_ID /
 # AUTH_SERVICE_BASE_URL / UPDATE_API_BASE_URL

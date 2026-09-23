@@ -111,9 +111,9 @@ CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP
 | `ANDROID_SIGNING_STORE_PASSWORD` | keystore 密码，私密 |
 | `ANDROID_SIGNING_KEY_ALIAS` | keystore 中的签名 alias |
 | `ANDROID_SIGNING_KEY_PASSWORD` | 签名 key 密码，私密 |
-| `ANDROID_SIGNING_CERT_SHA256` | 证书 SHA-256 指纹，用于流水线校验 |
+| `ANDROID_SIGNING_CERT_SHA256` | 可选的证书 SHA-256 指纹；流水线会从 keystore 自动计算并校验 |
 
-生成 keystore 后可用 `base64` 编码内容填入 `ANDROID_SIGNING_KEYSTORE_BASE64`，证书指纹使用 `keytool -list -v -keystore <keystore>` 获取。CD 会把 keystore 解码到临时目录，Gradle 的 Debug 和 Release 构建直接使用同一 signingConfig；校验和重命名阶段会阻止未签名或证书不匹配的 APK 进入上传阶段。共用签名支持 Debug → Release 覆盖安装，但 Debug 构建链路接触 Release 私钥会扩大泄露影响，必须严格限制密钥仓库权限。签名密钥一旦启用应长期保留；丢失私钥后，已安装版本无法无损升级。
+生成 keystore 后可用 `base64` 编码内容填入 `ANDROID_SIGNING_KEYSTORE_BASE64`。CD 会把 keystore 解码到临时目录，Gradle 的 Debug 和 Release 构建直接使用同一 signingConfig；校验阶段从 keystore 自动读取证书 SHA-256，并在提供 `ANDROID_SIGNING_CERT_SHA256` 时额外做一致性校验。校验和重命名阶段会阻止未签名或证书不匹配的 APK 进入上传阶段。共用签名支持 Debug → Release 覆盖安装，但 Debug 构建链路接触 Release 私钥会扩大泄露影响，必须严格限制密钥仓库权限。签名密钥一旦启用应长期保留；丢失私钥后，已安装版本无法无损升级。
 
 示例命令（密码只在交互提示中输入，不要写入命令历史或仓库）：
 
@@ -147,6 +147,7 @@ UPDATE_API_BASE_URL: https://auth.maimaioo.top
 # ANDROID_SIGNING_STORE_PASSWORD: <keystore-password>
 # ANDROID_SIGNING_KEY_ALIAS: cnb-android-app
 # ANDROID_SIGNING_KEY_PASSWORD: <key-password>
+# 可选：用于和 keystore 自动计算结果做一致性校验。
 # ANDROID_SIGNING_CERT_SHA256: <certificate-sha256-with-or-without-colons>
 
 # 允许本仓库引用；按你的共享仓库权限规则调整。
@@ -169,6 +170,7 @@ Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLI
      - wuyin.keji/Project/**
    allow_events:
      - push
+     - tag_push
    allow_images:
      - "*"
    ```

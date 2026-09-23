@@ -163,11 +163,38 @@ _CNB_require_stable_signing() {
 }
 
 _CNB_export_signing_fingerprint() {
-  CNB_SIGNING_CERT_SHA256="$(_CNB_resolve_var \
-    ANDROID_SIGNING_CERT_SHA256 CNB_ANDROID_SIGNING_CERT_SHA256)" || {
-    echo "$CNB_ENV_STAGE: 未找到 Android 签名证书 SHA-256（ANDROID_SIGNING_CERT_SHA256）" >&2
+  command -v keytool >/dev/null 2>&1 || {
+    echo "$CNB_ENV_STAGE: keytool 不可用，无法从 Android keystore 读取证书" >&2
     exit 1
   }
+
+  keytool_output="$(printf '%s\n' "$CNB_SIGNING_STORE_PASSWORD" | keytool -list -v \
+    -keystore "$CNB_SIGNING_KEYSTORE_PATH" \
+    -alias "$CNB_SIGNING_KEY_ALIAS" 2>&1)" || {
+    echo "$CNB_ENV_STAGE: 无法从 Android keystore 读取签名证书" >&2
+    exit 1
+  }
+  CNB_SIGNING_CERT_SHA256="$(printf '%s\n' "$keytool_output" \
+    | sed -n -e 's/^[[:space:]]*SHA256:[[:space:]]*//p' \
+      -e 's/^[[:space:]]*SHA-256:[[:space:]]*//p' \
+    | head -n 1 \
+    | tr -d ':[:space:]' \
+    | tr '[:upper:]' '[:lower:]')"
+  unset keytool_output
+  [ -n "$CNB_SIGNING_CERT_SHA256" ] || {
+    echo "$CNB_ENV_STAGE: 无法从 Android keystore 解析签名证书 SHA-256" >&2
+    exit 1
+  }
+
+  configured_cert="$(_CNB_resolve_var \
+    ANDROID_SIGNING_CERT_SHA256 CNB_ANDROID_SIGNING_CERT_SHA256 || true)"
+  configured_cert="$(printf '%s' "$configured_cert" \
+    | tr -d ':[:space:]' \
+    | tr '[:upper:]' '[:lower:]')"
+  if [ -n "$configured_cert" ] && [ "$configured_cert" != "$CNB_SIGNING_CERT_SHA256" ]; then
+    echo "$CNB_ENV_STAGE: Android 签名证书指纹与 keystore 不匹配" >&2
+    exit 1
+  fi
   export CNB_SIGNING_CERT_SHA256
   export CNB_VERIFY_STABLE_SIGNING=true
 }
@@ -177,6 +204,7 @@ case "$CNB_ENV_STAGE" in
     _CNB_require_stable_signing
     ;;
   verify-debug-package|verify-release-package|rename-debug-apk|rename-release-apk)
+    _CNB_require_stable_signing
     _CNB_export_signing_fingerprint
     ;;
 esac
