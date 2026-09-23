@@ -179,6 +179,7 @@ $:
             . ./.cnb/resolve-build-env.sh cd-debug-build
             ./.cnb/assert-stable-signing.sh cd-debug-build
             ./.cnb/run-with-log-upload.sh ./gradlew assembleDebug --no-daemon --stacktrace
+            ./.cnb/run-with-log-upload.sh ./.cnb/sign-apk.sh app/build/outputs/apk/debug/app-debug.apk
         - name: verify-debug-package
           image: $ANDROID_BUILD_IMAGE
           script: |
@@ -192,7 +193,7 @@ $:
             APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
             TARGET_PATH="cnb-android-app-v${VERSION}-debug-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
             mv "$APK_PATH" "$TARGET_PATH"
-            ./.cnb/verify-apk.sh "$TARGET_PATH" debug
+            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$TARGET_PATH" debug
         - name: upload-debug-apk
           image: cnbcool/attachments:latest
           settings:
@@ -241,6 +242,8 @@ $:
             . ./.cnb/resolve-build-env.sh test-and-release-build
             ./.cnb/assert-stable-signing.sh test-and-release-build
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
+            RELEASE_APK_PATH="$(./.cnb/find-apk.sh release)"
+            ./.cnb/run-with-log-upload.sh ./.cnb/sign-apk.sh "$RELEASE_APK_PATH"
         - name: verify-release-package
           image: $ANDROID_BUILD_IMAGE
           script: |
@@ -248,6 +251,16 @@ $:
             . ./.cnb/resolve-build-env.sh verify-release-package
             APK_PATH="$(./.cnb/find-apk.sh release)"
             ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$APK_PATH" release
+        - name: rename-release-apk
+          image: $ANDROID_BUILD_IMAGE
+          script: |
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
+            . ./.cnb/resolve-build-env.sh rename-release-apk
+            VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+            APK_PATH="$(./.cnb/find-apk.sh release)"
+            TARGET_PATH="cnb-android-app-v${VERSION}-release-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
+            mv "$APK_PATH" "$TARGET_PATH"
+            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$TARGET_PATH" release
         - name: create-release
           type: git:release
           options:
@@ -258,16 +271,6 @@ $:
               本软件为第三方开发的非官方客户端，与 CNB 官方无关。
               当前构建产物使用与 Debug 相同的受控固定签名，可用于同包名版本覆盖升级。
             latest: true
-        - name: rename-release-apk
-          image: $ANDROID_BUILD_IMAGE
-          script: |
-            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
-            . ./.cnb/resolve-build-env.sh rename-release-apk
-            VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
-            APK_PATH="$(./.cnb/find-apk.sh release)"
-            TARGET_PATH="cnb-android-app-v${VERSION}-release-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
-            mv "$APK_PATH" "$TARGET_PATH"
-            ./.cnb/verify-apk.sh "$TARGET_PATH" release
         - name: upload-release-apk
           image: cnbcool/attachments:latest
           settings:
