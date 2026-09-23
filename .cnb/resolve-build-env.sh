@@ -158,6 +158,7 @@ _CNB_require_stable_signing() {
   export CNB_SIGNING_KEY_ALIAS
   export CNB_SIGNING_KEY_PASSWORD
   export CNB_REQUIRE_STABLE_SIGNING=true
+  export CNB_VERIFY_STABLE_SIGNING=true
   unset CNB_SIGNING_KEYSTORE_BASE64
 }
 
