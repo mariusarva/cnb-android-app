@@ -177,9 +177,7 @@ $:
           script: |
             # 与 ci-tests 使用同一套解析逻辑，保证打包阶段拿到 OAuth mode
             . ./.cnb/resolve-build-env.sh cd-debug-build
-            ./.cnb/assert-stable-signing.sh cd-debug-build
             ./.cnb/run-with-log-upload.sh ./gradlew assembleDebug --no-daemon --stacktrace
-            ./.cnb/run-with-log-upload.sh ./.cnb/sign-apk.sh app/build/outputs/apk/debug/app-debug.apk
         - name: verify-debug-package
           image: $ANDROID_BUILD_IMAGE
           script: |
@@ -240,10 +238,7 @@ $:
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
             . ./.cnb/resolve-build-env.sh test-and-release-build
-            ./.cnb/assert-stable-signing.sh test-and-release-build
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
-            RELEASE_APK_PATH="$(./.cnb/find-apk.sh release)"
-            ./.cnb/run-with-log-upload.sh ./.cnb/sign-apk.sh "$RELEASE_APK_PATH"
         - name: verify-release-package
           image: $ANDROID_BUILD_IMAGE
           script: |

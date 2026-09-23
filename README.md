@@ -113,7 +113,7 @@ CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP
 | `ANDROID_SIGNING_KEY_PASSWORD` | 签名 key 密码，私密 |
 | `ANDROID_SIGNING_CERT_SHA256` | 证书 SHA-256 指纹，用于流水线校验 |
 
-生成 keystore 后可用 `base64` 编码内容填入 `ANDROID_SIGNING_KEYSTORE_BASE64`，证书指纹使用 `keytool -list -v -keystore <keystore>` 获取。CD 会把 keystore 解码到临时目录，Gradle 为 Debug 和 Release 构建使用同一签名；如果 Gradle 产物未带有效签名，构建阶段会使用同一 keystore 补签，之后构建、校验和重命名阶段都会阻止未签名或证书不匹配的 APK 进入上传阶段。共用签名支持 Debug → Release 覆盖安装，但 Debug 构建链路接触 Release 私钥会扩大泄露影响，必须严格限制密钥仓库权限。签名密钥一旦启用应长期保留；丢失私钥后，已安装版本无法无损升级。
+生成 keystore 后可用 `base64` 编码内容填入 `ANDROID_SIGNING_KEYSTORE_BASE64`，证书指纹使用 `keytool -list -v -keystore <keystore>` 获取。CD 会把 keystore 解码到临时目录，Gradle 的 Debug 和 Release 构建直接使用同一 signingConfig；校验和重命名阶段会阻止未签名或证书不匹配的 APK 进入上传阶段。共用签名支持 Debug → Release 覆盖安装，但 Debug 构建链路接触 Release 私钥会扩大泄露影响，必须严格限制密钥仓库权限。签名密钥一旦启用应长期保留；丢失私钥后，已安装版本无法无损升级。
 
 示例命令（密码只在交互提示中输入，不要写入命令历史或仓库）：
 
