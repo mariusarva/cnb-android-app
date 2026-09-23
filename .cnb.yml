@@ -256,11 +256,6 @@ $:
             TARGET_PATH="cnb-android-app-v${VERSION}-release-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
             mv "$APK_PATH" "$TARGET_PATH"
             ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$TARGET_PATH" release
-        - name: upload-release-apk
-          image: cnbcool/attachments:latest
-          settings:
-            attachments:
-              - 'cnb-android-app-v*-release-*-*.apk'
         - name: create-release
           type: git:release
           options:
@@ -271,3 +266,9 @@ $:
               本软件为第三方开发的非官方客户端，与 CNB 官方无关。
               当前构建产物使用与 Debug 相同的受控固定签名，可用于同包名版本覆盖升级。
             latest: true
+        - name: upload-release-apk
+          image: cnbcool/attachments:latest
+          settings:
+            tag: $CNB_BRANCH
+            attachments:
+              - 'cnb-android-app-v*-release-*-*.apk'
