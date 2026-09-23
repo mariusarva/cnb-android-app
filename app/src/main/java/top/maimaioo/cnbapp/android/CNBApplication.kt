@@ -1,6 +1,9 @@
 package top.maimaioo.cnbapp.android
 
 import android.app.Application
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.decode.SvgDecoder
 import top.maimaioo.cnbapp.android.auth.InstallationIdStore
 import top.maimaioo.cnbapp.android.auth.OAuthManager
 import top.maimaioo.cnbapp.android.data.local.TokenStore
@@ -15,7 +18,13 @@ import top.maimaioo.cnbapp.android.repository.UpdateRepository
  * CNB 应用入口。
  * 负责初始化全局单例（网络层与加密令牌存储）。
  */
-class CNBApplication : Application() {
+class CNBApplication : Application(), ImageLoaderFactory {
+
+    override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .components {
+            add(SvgDecoder.Factory())
+        }
+        .build()
 
     lateinit var tokenStore: TokenStore
         private set

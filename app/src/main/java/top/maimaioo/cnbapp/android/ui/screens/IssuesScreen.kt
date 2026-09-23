@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.data.model.Issue
+import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
 
@@ -66,8 +67,14 @@ fun IssuesScreen(navController: NavController, authViewModel: AuthViewModel) {
                     )
                 }
             }
-            items(issues, key = { it.id }) { issue ->
-                IssueRow(issue)
+            items(issues, key = { it.number }) { issue ->
+                IssueRow(issue) {
+                    val repoPath = issue.repo?.path.orEmpty()
+                    val number = issue.number.toIntOrNull()
+                    if (repoPath.isNotBlank() && number != null) {
+                        navController.navigate(Routes.issueDetail(repoPath, number))
+                    }
+                }
             }
         }
     }

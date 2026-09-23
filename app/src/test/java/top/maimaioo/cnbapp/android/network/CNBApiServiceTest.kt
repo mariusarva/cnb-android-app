@@ -1,0 +1,237 @@
+package top.maimaioo.cnbapp.android.network
+
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okhttp3.MediaType.Companion.toMediaType
+import org.junit.Assert.assertEquals
+import org.junit.Test
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+
+class CNBApiServiceTest {
+
+    @Test
+    fun repositoryPathKeepsNestedUrlSegments() = runBlocking {
+        var requestUrl: String? = null
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                requestUrl = chain.request().url.toString()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("{}".toResponseBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+            }
+            .build()
+        val service = Retrofit.Builder()
+            .baseUrl("https://api.cnb.cool/")
+            .client(client)
+            .addConverterFactory(
+                Json { ignoreUnknownKeys = true }
+                    .asConverterFactory("application/json; charset=utf-8".toMediaType())
+            )
+            .build()
+            .create(CNBApiService::class.java)
+
+        service.getRepo("org/repo")
+
+        assertEquals("https://api.cnb.cool/org/repo", requestUrl)
+    }
+
+    @Test
+    fun contentsPathUsesTheDedicatedFileEndpoint() = runBlocking {
+        var requestUrl: String? = null
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                requestUrl = chain.request().url.toString()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("{\"name\":\"Main.kt\",\"path\":\"src/Main.kt\",\"type\":\"blob\"}"
+                        .toResponseBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+            }
+            .build()
+        val service = Retrofit.Builder()
+            .baseUrl("https://api.cnb.cool/")
+            .client(client)
+            .addConverterFactory(
+                Json { ignoreUnknownKeys = true }
+                    .asConverterFactory("application/json; charset=utf-8".toMediaType())
+            )
+            .build()
+            .create(CNBApiService::class.java)
+
+        service.getContentsAtPath("org/repo", "src/Main.kt", ref = "main")
+
+        assertEquals(
+            "https://api.cnb.cool/org/repo/-/git/contents/src/Main.kt?ref=main",
+            requestUrl,
+        )
+    }
+
+    @Test
+    fun commitsUseTheSwaggerShaQueryName() = runBlocking {
+        var requestUrl: String? = null
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                requestUrl = chain.request().url.toString()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("[]".toResponseBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+            }
+            .build()
+        val service = Retrofit.Builder()
+            .baseUrl("https://api.cnb.cool/")
+            .client(client)
+            .addConverterFactory(
+                Json { ignoreUnknownKeys = true }
+                    .asConverterFactory("application/json; charset=utf-8".toMediaType())
+            )
+            .build()
+            .create(CNBApiService::class.java)
+
+        service.getCommits("org/repo", sha = "main")
+
+        assertEquals(
+            "https://api.cnb.cool/org/repo/-/git/commits?sha=main&page=1&page_size=20",
+            requestUrl,
+        )
+    }
+
+    @Test
+    fun myReposRequestsAllRepositoriesVisibleToTheCurrentIdentity() = runBlocking {
+        var requestUrl: String? = null
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                requestUrl = chain.request().url.toString()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body("[]".toResponseBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+            }
+            .build()
+        val service = Retrofit.Builder()
+            .baseUrl("https://api.cnb.cool/")
+            .client(client)
+            .addConverterFactory(
+                Json { ignoreUnknownKeys = true }
+                    .asConverterFactory("application/json; charset=utf-8".toMediaType())
+            )
+            .build()
+            .create(CNBApiService::class.java)
+
+        service.getMyRepos()
+
+        assertEquals(
+            "https://api.cnb.cool/user/repos?page=1&page_size=20&role=Guest",
+            requestUrl,
+        )
+    }
+
+    @Test
+    fun buildLogsDecodeTheSwaggerDataWrapperAndCamelCaseFields() = runBlocking {
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """
+                        {
+                          "total": 1,
+                          "data": [{
+                            "sn": "cnb-build-1",
+                            "title": "Android Debug",
+                            "status": "success",
+                            "createTime": "2026-09-22T10:00:00Z",
+                            "sourceRef": "main",
+                            "commitTitle": "修复构建页",
+                            "buildLogUrl": "https://cnb.cool/org/repo/-/build/logs/cnb-build-1"
+                          }]
+                        }
+                        """.trimIndent().toResponseBody("application/json; charset=utf-8".toMediaType())
+                    )
+                    .build()
+            }
+            .build()
+        val service = Retrofit.Builder()
+            .baseUrl("https://api.cnb.cool/")
+            .client(client)
+            .addConverterFactory(
+                Json { ignoreUnknownKeys = true }
+                    .asConverterFactory("application/json; charset=utf-8".toMediaType())
+            )
+            .build()
+            .create(CNBApiService::class.java)
+
+        val build = service.getBuildLogs("org/repo").data.single()
+
+        assertEquals("Android Debug", build.displayTitle)
+        assertEquals("main", build.displayBranch)
+        assertEquals("2026-09-22T10:00:00Z", build.displayTime)
+        assertEquals("修复构建页", build.commit_title)
+    }
+
+    @Test
+    fun buildStatusDecodesPipelineStatusResponse() = runBlocking {
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """
+                        {
+                          "status": "running",
+                          "pipelinesStatus": {
+                            "pipeline-1": {
+                              "id": "pipeline-1",
+                              "name": "assemble",
+                              "status": "running",
+                              "duration": 1200,
+                              "stages": [{"id":"stage-1","name":"compile","status":"success","duration":800}]
+                            }
+                          }
+                        }
+                        """.trimIndent().toResponseBody("application/json; charset=utf-8".toMediaType())
+                    )
+                    .build()
+            }
+            .build()
+        val service = Retrofit.Builder()
+            .baseUrl("https://api.cnb.cool/")
+            .client(client)
+            .addConverterFactory(
+                Json { ignoreUnknownKeys = true }
+                    .asConverterFactory("application/json; charset=utf-8".toMediaType())
+            )
+            .build()
+            .create(CNBApiService::class.java)
+
+        val status = service.getBuildStatus("org/repo", "build-1")
+
+        assertEquals("running", status.status)
+        assertEquals("assemble", status.pipelines_status.getValue("pipeline-1").name)
+        assertEquals("compile", status.pipelines_status.getValue("pipeline-1").stages.single().name)
+    }
+}

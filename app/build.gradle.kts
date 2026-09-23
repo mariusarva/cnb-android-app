@@ -112,6 +112,52 @@ val cnbAuthServiceBaseUrl = when {
     else -> cnbUpdateApiBaseUrl
 }
 
+// CI 的 Debug 和 Release 共用受控密钥仓库注入的固定签名，保证同包名 APK 可以覆盖安装。
+// 本地开发未配置这些变量时，Debug 使用 Android 默认 debug keystore，Release 保持未签名；
+// CI 的 resolve-build-env.sh 会通过 CNB_REQUIRE_STABLE_SIGNING 强制要求完整配置。
+val cnbSigningKeystorePath = providers.gradleProperty("CNB_SIGNING_KEYSTORE_PATH")
+    .orElse(providers.environmentVariable("CNB_SIGNING_KEYSTORE_PATH"))
+    .orNull
+    ?.trim()
+    ?.takeIf { it.isNotBlank() }
+val cnbSigningStorePassword = providers.gradleProperty("CNB_SIGNING_STORE_PASSWORD")
+    .orElse(providers.environmentVariable("CNB_SIGNING_STORE_PASSWORD"))
+    .orNull
+    ?.takeIf { it.isNotBlank() }
+val cnbSigningKeyAlias = providers.gradleProperty("CNB_SIGNING_KEY_ALIAS")
+    .orElse(providers.environmentVariable("CNB_SIGNING_KEY_ALIAS"))
+    .orNull
+    ?.takeIf { it.isNotBlank() }
+val cnbSigningKeyPassword = providers.gradleProperty("CNB_SIGNING_KEY_PASSWORD")
+    .orElse(providers.environmentVariable("CNB_SIGNING_KEY_PASSWORD"))
+    .orNull
+    ?.takeIf { it.isNotBlank() }
+val cnbRequireStableSigning = providers.gradleProperty("CNB_REQUIRE_STABLE_SIGNING")
+    .orElse(providers.environmentVariable("CNB_REQUIRE_STABLE_SIGNING"))
+    .orNull
+    ?.equals("true", ignoreCase = true)
+    ?: false
+val cnbHasStableSigning = listOf(
+    cnbSigningKeystorePath,
+    cnbSigningStorePassword,
+    cnbSigningKeyAlias,
+    cnbSigningKeyPassword,
+).all { it != null }
+
+if (cnbRequireStableSigning) {
+    require(cnbHasStableSigning) {
+        "CI Debug/Release 构建必须注入完整的固定签名配置；请检查 Android signing secret"
+    }
+}
+require(cnbHasStableSigning || listOf(
+    cnbSigningKeystorePath,
+    cnbSigningStorePassword,
+    cnbSigningKeyAlias,
+    cnbSigningKeyPassword,
+).all { it == null }) {
+    "CNB_SIGNING_* 必须同时提供 keystore、store password、key alias 和 key password"
+}
+
 fun String.asBuildConfigString(): String =
     "\"${replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")}\""
 android {
@@ -142,8 +188,27 @@ android {
         buildConfigField("String", "CNB_UPDATE_API_BASE_URL", cnbUpdateApiBaseUrl.asBuildConfigString())
     }
 
+    signingConfigs {
+        if (cnbHasStableSigning) {
+            create("ciStable") {
+                storeFile = file(cnbSigningKeystorePath!!)
+                storePassword = cnbSigningStorePassword
+                keyAlias = cnbSigningKeyAlias
+                keyPassword = cnbSigningKeyPassword
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (cnbHasStableSigning) {
+                signingConfig = signingConfigs.getByName("ciStable")
+            }
+        }
         release {
+            if (cnbHasStableSigning) {
+                signingConfig = signingConfigs.getByName("ciStable")
+            }
             isMinifyEnabled = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -203,6 +268,7 @@ dependencies {
 
     // 图片加载
     implementation("io.coil-kt:coil-compose:2.6.0")
+    implementation("io.coil-kt:coil-svg:2.6.0")
 
     // 安全存储令牌
     implementation("androidx.security:security-crypto:1.1.0-alpha06")

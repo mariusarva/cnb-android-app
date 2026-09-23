@@ -50,8 +50,7 @@ class CodeBrowserViewModel(app: Application) : AndroidViewModel(app) {
             _loading.value = true
             _items.value = emptyList()
             try {
-                val refWithPath = if (ref.isNullOrBlank()) path else "$ref/$path"
-                _fileContent.value = repository.getRawFile(repoPath, refWithPath)
+                _fileContent.value = repository.getFileContent(repoPath, ref, path)
             } catch (e: Exception) {
                 _error.value = e.message ?: "加载文件失败"
             } finally {

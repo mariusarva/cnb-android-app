@@ -160,9 +160,9 @@ private val demoRepos = listOf(
 )
 
 private val demoIssues = listOf(
-    Issue(id = 1, number = 18, title = "接入 OAuth Device Flow 双模式", state = "open", comments = 3, author = demoUser),
-    Issue(id = 2, number = 16, title = "完善仓库代码浏览与分支切换", state = "open", comments = 2, author = demoUser),
-    Issue(id = 3, number = 12, title = "优化构建记录状态展示", state = "open", comments = 5, author = demoUser),
+    Issue(id = 1, number = "18", title = "接入 OAuth Device Flow 双模式", state = "open", comments = 3, author = demoUser),
+    Issue(id = 2, number = "16", title = "完善仓库代码浏览与分支切换", state = "open", comments = 2, author = demoUser),
+    Issue(id = 3, number = "12", title = "优化构建记录状态展示", state = "open", comments = 5, author = demoUser),
 )
 
 private val demoBuilds = listOf(

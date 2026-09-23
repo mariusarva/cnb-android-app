@@ -1,10 +1,13 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -18,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.data.model.Build
+import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
 
@@ -49,15 +53,24 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        items(builds, key = { it.sn }) { build ->
-            BuildCard(build)
+        items(builds, key = { buildKey(it) }) { build ->
+            BuildCard(build) {
+                val repoPath = build.displayRepoPath
+                if (!repoPath.isNullOrBlank() && build.sn.isNotBlank()) {
+                    navController.navigate(Routes.buildDetail(repoPath, build.sn))
+                }
+            }
         }
     }
 }
 
 @Composable
-fun BuildCard(build: Build) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+fun BuildCard(build: Build, onClick: () -> Unit = {}) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
         Row(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -66,29 +79,52 @@ fun BuildCard(build: Build) {
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = build.pipeline_name,
+                    text = build.displayTitle,
                     fontWeight = FontWeight.Medium
                 )
                 Text(
-                    text = "${build.sn} · ${build.branch ?: ""}",
+                    text = listOfNotNull(
+                        build.displayRepoPath,
+                        build.sn.takeIf(String::isNotBlank),
+                        build.displayBranch,
+                    ).joinToString(" · "),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                if (build.finished_at != null) {
+                if (build.displayCommitTitle.isNotBlank()) {
                     Text(
-                        text = "完成于 ${build.finished_at}",
+                        text = build.displayCommitTitle,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                build.displayTime?.let { time ->
+                    Text(
+                        text = "开始于 $time",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (build.displayDuration > 0) {
+                    Text(
+                        text = "耗时 ${formatBuildDuration(build.displayDuration)}",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
+            Icon(
+                Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = "查看构建详情",
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
 
 @Composable
 fun BuildStatusDot(status: String?) {
-    val color = when (status) {
+    val color = when (status?.lowercase()) {
         "success", "passed", "ok" -> Color(0xFF00A862)
         "failed", "error" -> Color(0xFFE53935)
         "running", "pending", "in_progress" -> Color(0xFFFB8C00)
@@ -100,3 +136,18 @@ fun BuildStatusDot(status: String?) {
             .background(color, CircleShape)
     )
 }
+
+private fun formatBuildDuration(durationMillis: Long): String {
+    val seconds = durationMillis / 1_000L
+    return if (seconds < 60) {
+        "${seconds}s"
+    } else {
+        "${seconds / 60}m ${seconds % 60}s"
+    }
+}
+
+private fun buildKey(build: Build): String = listOf(
+    build.displayRepoPath,
+    build.sn,
+    build.displayTime,
+).joinToString("/")

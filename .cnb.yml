@@ -10,13 +10,14 @@
 # - Pull Request：仅执行 CI，验证预合并代码，不打包 APK
 # - main push：合并后的主分支仅执行 CI
 # - 非 main 分支 push：执行 CI，并构建、校验、附加最新 Debug APK
-# - Tag push：执行 Release CI/CD，创建 Release 并上传 unsigned APK
+# - Tag push：执行 Release CI/CD，使用与 Debug 相同的固定签名创建 Release 并上传 APK
 # - Android 构建镜像：由 .cnb/Dockerfile 在流水线中自行构建
 # - vscode：使用默认开发环境配置
 #
 # 构建变量：CNB_APP_ID、CNB_OAUTH_MODE、CNB_OAUTH_CLIENT_ID（仅 public_client）、
 # CNB_AUTH_SERVICE_BASE_URL、CNB_UPDATE_API_BASE_URL；Broker 模式必须提供
-# CNB_AUTH_SERVICE_BASE_URL。
+# CNB_AUTH_SERVICE_BASE_URL。非 main Debug CD 和 Tag Release CD 都必须从受控
+# 密钥仓库注入同一套固定 Android 签名配置，保证同包名 APK 可以覆盖安装。
 # 受控配置仓库 env.cnbapp.yml 里可存 ANDROID_APP_ID（推荐）或 APP_ID，及
 # OAUTH_MODE / OAUTH_CLIENT_ID /
 # AUTH_SERVICE_BASE_URL / UPDATE_API_BASE_URL
@@ -180,6 +181,7 @@ $:
         - name: verify-debug-package
           image: $ANDROID_BUILD_IMAGE
           script: |
+            . ./.cnb/resolve-build-env.sh verify-debug-package
             ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh app/build/outputs/apk/debug/app-debug.apk debug
         - name: rename-debug-apk
           image: $ANDROID_BUILD_IMAGE
@@ -237,7 +239,8 @@ $:
         - name: verify-release-package
           image: $ANDROID_BUILD_IMAGE
           script: |
-            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh app/build/outputs/apk/release/app-release-unsigned.apk release
+            . ./.cnb/resolve-build-env.sh verify-release-package
+            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh app/build/outputs/apk/release/app-release.apk release
         - name: create-release
           type: git:release
           options:
@@ -246,17 +249,17 @@ $:
               CNB Android App $CNB_BRANCH
 
               本软件为第三方开发的非官方客户端，与 CNB 官方无关。
-              当前构建产物为 unsigned Release APK，正式分发前需要使用受控签名流程签名。
+              当前构建产物使用与 Debug 相同的受控固定签名，可用于同包名版本覆盖升级。
             latest: true
         - name: rename-release-apk
           image: $ANDROID_BUILD_IMAGE
           script: |
             . ./.cnb/resolve-build-env.sh rename-release-apk
             VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
-            mv app/build/outputs/apk/release/app-release-unsigned.apk \
-               "cnb-android-app-v${VERSION}-release-${CNB_OAUTH_MODE}-unsigned-${CNB_COMMIT_SHORT}.apk"
+            mv app/build/outputs/apk/release/app-release.apk \
+               "cnb-android-app-v${VERSION}-release-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
         - name: upload-release-apk
           image: cnbcool/attachments:latest
           settings:
             attachments:
-              - 'cnb-android-app-v*-release-*-unsigned-*.apk'
+              - 'cnb-android-app-v*-release-*-*.apk'

@@ -1,0 +1,34 @@
+package top.maimaioo.cnbapp.android.ui.navigation
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class RoutesTest {
+
+    @Test
+    fun repoPathIsEncodedAsOneNavigationArgument() {
+        assertEquals("repo/org%2Frepo", Routes.repoDetail("org/repo"))
+    }
+
+    @Test
+    fun issueAndPullRequestRoutesKeepRepositoryPathEncoded() {
+        assertEquals("issue/org%2Frepo/12", Routes.issueDetail("org/repo", 12))
+        assertEquals("pr/org%2Frepo/7", Routes.pullRequestDetail("org/repo", 7))
+    }
+
+    @Test
+    fun codeBrowserRouteKeepsRepositoryPathEncoded() {
+        assertEquals("code/org%2Frepo", Routes.codeBrowser("org/repo"))
+    }
+
+    @Test
+    fun codeBrowserRouteUsesOnlyRepositoryPathSegment() {
+        assertEquals("code/{repoPath}", Routes.CODE_BROWSER)
+    }
+
+    @Test
+    fun groupAndBuildRoutesEncodePathArguments() {
+        assertEquals("group/org%2Fteam", Routes.groupRepos("org/team"))
+        assertEquals("build/org%2Frepo/build%2F1", Routes.buildDetail("org/repo", "build/1"))
+    }
+}

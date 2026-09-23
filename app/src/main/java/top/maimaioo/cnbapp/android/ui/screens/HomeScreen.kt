@@ -1,6 +1,5 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,19 +13,18 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
-import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Group
 import top.maimaioo.cnbapp.android.data.model.Repo
+import top.maimaioo.cnbapp.android.ui.components.CnbAvatar
+import top.maimaioo.cnbapp.android.ui.components.cnbUserAvatarUrl
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
-import coil.compose.AsyncImage
+import top.maimaioo.cnbapp.android.ui.navigation.Routes
 
 /**
  * 首页：展示我的组织与最近仓库。
@@ -54,13 +52,13 @@ fun HomeScreen(navController: NavController, authViewModel: AuthViewModel) {
                     modifier = Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    AsyncImage(
-                        model = user?.avatar,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape),
-                        contentScale = ContentScale.Crop
+                    CnbAvatar(
+                        avatarUrl = cnbUserAvatarUrl(user?.username) ?: user?.avatar,
+                        identityPath = user?.username,
+                        displayName = user?.nickname ?: user?.username.orEmpty(),
+                        modifier = Modifier.size(52.dp),
+                        logoSize = "s",
+                        useLogoFallback = false,
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                     Column {
@@ -83,41 +81,49 @@ fun HomeScreen(navController: NavController, authViewModel: AuthViewModel) {
             Text("我的组织", fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
         items(myGroups, key = { it.id }) { group ->
-            GroupCard(group)
+            GroupCard(group) {
+                val groupPath = group.path.ifBlank { group.name }
+                if (groupPath.isNotBlank()) {
+                    navController.navigate(Routes.groupRepos(groupPath))
+                }
+            }
         }
 
         // 最近仓库
         item {
             Text("我的仓库", fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
-        items(myRepos, key = { it.id }) { repo ->
+        items(myRepos) { repo ->
             RepoCard(repo) {
-                navController.navigate("repo/${repo.path}")
+                navController.navigate(Routes.repoDetail(repo.path))
             }
         }
     }
 }
 
 @Composable
-fun GroupCard(group: Group) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+fun GroupCard(group: Group, onClick: () -> Unit = {}) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
         Row(
             modifier = Modifier.padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AsyncImage(
-                model = group.avatar,
-                contentDescription = null,
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape),
-                contentScale = ContentScale.Crop
+            CnbAvatar(
+                avatarUrl = group.avatar,
+                identityPath = group.path.ifBlank { group.name },
+                displayName = group.name,
+                modifier = Modifier.size(40.dp),
+                logoSize = "s",
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column {
                 Text(group.name, fontWeight = FontWeight.Medium)
                 Text(
-                    text = "${group.subRepoCount} 个仓库 · ${group.memberCount} 位成员",
+                    text = "${group.memberCount} 位成员 · 点击查看可见仓库",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

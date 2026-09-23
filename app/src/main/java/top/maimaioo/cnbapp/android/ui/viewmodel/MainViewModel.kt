@@ -8,7 +8,15 @@ import top.maimaioo.cnbapp.android.data.model.*
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 
 /**
  * 主界面数据 ViewModel：管理仓库、Issue、构建等列表数据。
@@ -53,10 +61,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshAll() {
-        refreshHome()
-        refreshRepos()
-        refreshIssues()
-        refreshBuilds()
+        viewModelScope.launch {
+            _loading.value = true
+            _error.value = null
+            try {
+                coroutineScope {
+                    // 首页、仓库页和构建页共用同一次仓库列表请求，避免启动时重复请求几十页数据。
+                    val repos = async(Dispatchers.IO) { repository.getMyRepos() }
+                    val groups = async(Dispatchers.IO) { repository.getMyGroups() }
+                    val stared = async(Dispatchers.IO) { repository.getMyStaredRepos() }
+                    val openIssues = async(Dispatchers.IO) { repository.getMyIssues(state = "open") }
+                    val closedIssues = async(Dispatchers.IO) { repository.getMyIssues(state = "closed") }
+
+                    val repoList = repos.await()
+                    _myRepos.value = repoList
+                    _allRepos.value = repoList
+                    _myGroups.value = groups.await()
+                    _staredRepos.value = stared.await()
+                    _openIssues.value = openIssues.await()
+                    _closedIssues.value = closedIssues.await()
+                    _builds.value = loadBuilds(repoList)
+                }
+            } catch (e: Exception) {
+                _error.value = e.message ?: "加载主界面数据失败"
+            } finally {
+                _loading.value = false
+            }
+        }
     }
 
     fun refreshHome() {
@@ -98,20 +129,50 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshBuilds() {
         viewModelScope.launch {
             try {
-                val repos = repository.getMyRepos()
-                val allBuilds = mutableListOf<Build>()
-                // 简单起见，只取前几个仓库的构建记录
-                for (repo in repos.take(3)) {
-                    runCatching { allBuilds.addAll(repository.getBuildLogs(repo.path)) }
-                }
-                _builds.value = allBuilds
+                _builds.value = loadBuilds(repository.getMyRepos())
             } catch (e: Exception) {
                 _error.value = e.message ?: "加载构建失败"
             }
         }
     }
 
+    private suspend fun loadBuilds(repos: List<Repo>): List<Build> {
+        val requestSemaphore = Semaphore(4)
+        val allBuilds = coroutineScope {
+            repos.map { repo ->
+                async(Dispatchers.IO) {
+                    requestSemaphore.withPermit {
+                        try {
+                            repository.getBuildLogs(repo.path).map { build ->
+                                if (build.displayRepoPath.isNullOrBlank()) {
+                                    build.copy(repo_path = repo.path, repo_path_snake = null)
+                                } else {
+                                    build
+                                }
+                            }
+                        } catch (error: Exception) {
+                            AppDiagnostics.record(
+                                "builds",
+                                "读取构建记录失败 repo=${repo.path} error=${error::class.java.simpleName}",
+                                DiagnosticLevel.WARN,
+                            )
+                            emptyList()
+                        }
+                    }
+                }
+            }.awaitAll().flatten()
+        }
+        return allBuilds
+            .distinctBy { "${it.displayRepoPath}|${it.sn}|${it.displayTime}" }
+            .sortedWith(compareByDescending<Build> { it.displayTime.orEmpty() }.thenByDescending { it.sn })
+            .take(MAX_BUILD_ITEMS)
+    }
+
     fun clearError() {
         _error.value = null
+    }
+
+    private companion object {
+        const val MAX_BUILD_ITEMS = 100
     }
 }

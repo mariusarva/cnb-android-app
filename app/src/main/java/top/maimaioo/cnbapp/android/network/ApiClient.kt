@@ -53,6 +53,18 @@ object ApiClient {
 
         val okHttpClient = OkHttpClient.Builder()
             .addInterceptor(authInterceptor(tokenStore, oauthManager))
+            .addInterceptor { chain ->
+                val request = chain.request()
+                if (request.header("Accept") == null) {
+                    chain.proceed(
+                        request.newBuilder()
+                            .header("Accept", "application/vnd.cnb.api+json")
+                            .build()
+                    )
+                } else {
+                    chain.proceed(request)
+                }
+            }
             .authenticator(authenticator)
             .addInterceptor(DiagnosticInterceptor("cnb-api"))
             .connectTimeout(30, TimeUnit.SECONDS)

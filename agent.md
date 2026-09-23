@@ -121,5 +121,5 @@
 - 有不兼容的公开行为、数据格式或 OAuth 配置变更时递增 `MAJOR`；新增用户可见能力且保持兼容时递增 `MINOR`；Bug 修复、安全修复、构建配置、文档或测试变更递增 `PATCH`。
 - 无历史 Tag 时，以 `app/build.gradle.kts` 的当前 `versionName` 作为候选基线；本项目当前候选基线为 `1.0.0`。当前工作区包含 OAuth、Android 标识和 CI/CD 等多类改动，不能只按本次最后一项配置变更决定版本，必须在打 Tag 前按完整 diff 重新分类。
 - 创建 Tag 前同步更新 `app/build.gradle.kts`：`versionName` 去掉 Tag 前缀 `v`，`versionCode` 必须比已发布版本单调递增；完成单元测试、Debug/Release 构建和 APK 校验后再创建 Tag。
-- Tag 描述使用 Markdown，列出本次发布的功能、安全、兼容性和已知限制；Release 构建当前为 unsigned APK，不得把 keystore 或密码提交到仓库。
+- Tag 描述使用 Markdown，列出本次发布的功能、安全、兼容性和已知限制；Release 构建使用受控密钥仓库注入的固定签名，不得把 keystore 或密码提交到仓库。
 - 推送 Tag 前确认工作区干净，目标提交已经推送到远端分支，再执行 `git push origin <tag>` 触发 CNB Release 流水线。

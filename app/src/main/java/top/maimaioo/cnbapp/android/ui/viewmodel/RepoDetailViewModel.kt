@@ -10,7 +10,9 @@ import top.maimaioo.cnbapp.android.data.model.*
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
 
 /**
  * 仓库详情 ViewModel：管理仓库详情、分支、Tag、提交、Issue、PR 数据。
@@ -50,18 +52,32 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
         currentRepoPath = repoPath
         viewModelScope.launch {
             _loading.value = true
+            _error.value = null
             try {
-                _repo.value = repository.getRepo(repoPath)
-                _branches.value = repository.getBranches(repoPath)
-                _tags.value = repository.getTags(repoPath)
-                _commits.value = repository.getCommits(repoPath)
-                _issues.value = repository.getIssues(repoPath, state = "open")
-                _pulls.value = repository.getPulls(repoPath)
-            } catch (e: Exception) {
-                _error.value = e.message ?: "加载仓库失败"
+                supervisorScope {
+                    val repo = async { runCatching { repository.getRepo(repoPath) } }
+                    val branches = async { runCatching { repository.getBranches(repoPath) } }
+                    val tags = async { runCatching { repository.getTags(repoPath) } }
+                    val commits = async { runCatching { repository.getCommits(repoPath) } }
+                    val issues = async { runCatching { repository.getIssues(repoPath, state = "open") } }
+                    val pulls = async { runCatching { repository.getPulls(repoPath) } }
+
+                    repo.await().onSuccess { _repo.value = it }.onFailure(::recordFailure)
+                    branches.await().onSuccess { _branches.value = it }.onFailure(::recordFailure)
+                    tags.await().onSuccess { _tags.value = it }.onFailure(::recordFailure)
+                    commits.await().onSuccess { _commits.value = it }.onFailure(::recordFailure)
+                    issues.await().onSuccess { _issues.value = it }.onFailure(::recordFailure)
+                    pulls.await().onSuccess { _pulls.value = it }.onFailure(::recordFailure)
+                }
             } finally {
                 _loading.value = false
             }
+        }
+    }
+
+    private fun recordFailure(error: Throwable) {
+        if (_error.value == null) {
+            _error.value = error.message ?: "加载仓库数据失败"
         }
     }
 

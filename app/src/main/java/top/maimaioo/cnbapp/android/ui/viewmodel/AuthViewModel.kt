@@ -2,6 +2,7 @@ package top.maimaioo.cnbapp.android.ui.viewmodel
 
 import android.app.Application
 import android.content.ActivityNotFoundException
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -77,7 +78,12 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _loading.value = true
             try {
-                _currentUser.value = repository.getCurrentUser()
+                val currentUser = repository.getCurrentUser()
+                _currentUser.value = currentUser
+                AppDiagnostics.record(
+                    "profile",
+                    "用户 ${currentUser.username} avatar=${imageReferenceSummary(currentUser.avatar)}",
+                )
             } catch (_: Exception) {
                 _error.value = "加载用户信息失败，请检查网络或重新登录。"
             } finally {
@@ -296,6 +302,16 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         private const val MAX_POLL_INTERVAL_MILLIS = 60_000L
+    }
+}
+
+/** 诊断头像来源时只保留地址位置，避免把签名参数或其他敏感信息写入日志。 */
+private fun imageReferenceSummary(value: String?): String {
+    val uri = value?.trim()?.takeIf(String::isNotBlank)?.let(Uri::parse) ?: return "none"
+    return if (uri.host != null) {
+        "${uri.scheme ?: "relative"}://${uri.host}${uri.encodedPath.orEmpty()}"
+    } else {
+        uri.encodedPath ?: "relative"
     }
 }
 

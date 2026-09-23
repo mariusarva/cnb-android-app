@@ -8,24 +8,15 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import top.maimaioo.cnbapp.android.ui.screens.CodeBrowserScreen
+import top.maimaioo.cnbapp.android.ui.screens.BuildDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.IssueDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.LoginScreen
 import top.maimaioo.cnbapp.android.ui.screens.MainScreen
 import top.maimaioo.cnbapp.android.ui.screens.PullRequestDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.RepoDetailScreen
+import top.maimaioo.cnbapp.android.ui.screens.GroupReposScreen
 import top.maimaioo.cnbapp.android.ui.screens.UpdateScreen
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
-
-/** 导航路由定义 */
-object Routes {
-    const val LOGIN = "login"
-    const val MAIN = "main"
-    const val REPO_DETAIL = "repo/{repoPath}"
-    const val ISSUE_DETAIL = "issue/{repoPath}/{number}"
-    const val PR_DETAIL = "pr/{repoPath}/{number}"
-    const val CODE_BROWSER = "code/{repoPath}/{ref?}/{path?}"
-    const val UPDATE = "update"
-}
 
 /**
  * 认证根导航：未登录进入登录页，已登录进入主界面。
@@ -69,6 +60,32 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
             RepoDetailScreen(repoPath, navController)
         }
         composable(
+            Routes.GROUP_REPOS,
+            arguments = listOf(
+                androidx.navigation.navArgument("groupPath") {
+                    type = androidx.navigation.NavType.StringType
+                },
+            ),
+        ) { entry ->
+            val groupPath = entry.arguments?.getString("groupPath").orEmpty()
+            GroupReposScreen(groupPath, navController)
+        }
+        composable(
+            Routes.BUILD_DETAIL,
+            arguments = listOf(
+                androidx.navigation.navArgument("repoPath") {
+                    type = androidx.navigation.NavType.StringType
+                },
+                androidx.navigation.navArgument("sn") {
+                    type = androidx.navigation.NavType.StringType
+                },
+            ),
+        ) { entry ->
+            val repoPath = entry.arguments?.getString("repoPath").orEmpty()
+            val sn = entry.arguments?.getString("sn").orEmpty()
+            BuildDetailScreen(repoPath, sn, navController)
+        }
+        composable(
             Routes.ISSUE_DETAIL,
             arguments = listOf(
                 androidx.navigation.navArgument("repoPath") { type = androidx.navigation.NavType.StringType },
@@ -93,21 +110,11 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
         composable(
             Routes.CODE_BROWSER,
             arguments = listOf(
-                androidx.navigation.navArgument("repoPath") { type = androidx.navigation.NavType.StringType },
-                androidx.navigation.navArgument("ref") {
-                    type = androidx.navigation.NavType.StringType
-                    defaultValue = ""
-                },
-                androidx.navigation.navArgument("path") {
-                    type = androidx.navigation.NavType.StringType
-                    defaultValue = ""
-                }
+                androidx.navigation.navArgument("repoPath") { type = androidx.navigation.NavType.StringType }
             )
         ) { entry ->
             val repoPath = entry.arguments?.getString("repoPath").orEmpty()
-            val ref = entry.arguments?.getString("ref").orEmpty()
-            val path = entry.arguments?.getString("path").orEmpty()
-            CodeBrowserScreen(repoPath, ref, path, navController)
+            CodeBrowserScreen(repoPath, ref = "", path = "", navController)
         }
     }
 }
