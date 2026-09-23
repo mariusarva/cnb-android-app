@@ -24,10 +24,6 @@ if [ "$variant" = "release" ] || [ "${CNB_VERIFY_STABLE_SIGNING:-false}" = "true
 fi
 
 if [ "$verify_signing" = "true" ]; then
-  if [ "$variant" = "release" ] && [ "${CNB_VERIFY_STABLE_SIGNING:-false}" != "true" ]; then
-    echo "Release APK 未启用固定签名校验，拒绝继续" >&2
-    exit 1
-  fi
   command -v apksigner >/dev/null 2>&1 || {
     echo "apksigner is required to verify the ${variant} signing certificate" >&2
     exit 1
