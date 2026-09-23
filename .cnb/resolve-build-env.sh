@@ -175,7 +175,7 @@ case "$CNB_ENV_STAGE" in
   cd-debug-build|test-and-release-build)
     _CNB_require_stable_signing
     ;;
-  verify-debug-package|verify-release-package)
+  verify-debug-package|verify-release-package|rename-debug-apk|rename-release-apk)
     _CNB_export_signing_fingerprint
     ;;
 esac

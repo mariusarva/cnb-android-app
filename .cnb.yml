@@ -177,6 +177,7 @@ $:
           script: |
             # 与 ci-tests 使用同一套解析逻辑，保证打包阶段拿到 OAuth mode
             . ./.cnb/resolve-build-env.sh cd-debug-build
+            ./.cnb/assert-stable-signing.sh cd-debug-build
             ./.cnb/run-with-log-upload.sh ./gradlew assembleDebug --no-daemon --stacktrace
         - name: verify-debug-package
           image: $ANDROID_BUILD_IMAGE
@@ -188,8 +189,10 @@ $:
           script: |
             . ./.cnb/resolve-build-env.sh rename-debug-apk
             VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
-            mv app/build/outputs/apk/debug/app-debug.apk \
-               "cnb-android-app-v${VERSION}-debug-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
+            APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+            TARGET_PATH="cnb-android-app-v${VERSION}-debug-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
+            mv "$APK_PATH" "$TARGET_PATH"
+            ./.cnb/verify-apk.sh "$TARGET_PATH" debug
         - name: upload-debug-apk
           image: cnbcool/attachments:latest
           settings:
@@ -236,6 +239,7 @@ $:
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
             . ./.cnb/resolve-build-env.sh test-and-release-build
+            ./.cnb/assert-stable-signing.sh test-and-release-build
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
         - name: verify-release-package
           image: $ANDROID_BUILD_IMAGE
@@ -261,8 +265,9 @@ $:
             . ./.cnb/resolve-build-env.sh rename-release-apk
             VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
             APK_PATH="$(./.cnb/find-apk.sh release)"
-            mv "$APK_PATH" \
-               "cnb-android-app-v${VERSION}-release-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
+            TARGET_PATH="cnb-android-app-v${VERSION}-release-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
+            mv "$APK_PATH" "$TARGET_PATH"
+            ./.cnb/verify-apk.sh "$TARGET_PATH" release
         - name: upload-release-apk
           image: cnbcool/attachments:latest
           settings:
