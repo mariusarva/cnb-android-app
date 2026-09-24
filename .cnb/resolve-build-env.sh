@@ -248,17 +248,29 @@ _CNB_export_signing_fingerprint() {
     exit 1
   }
 
-  keytool_output="$(printf '%s\n' "$CNB_SIGNING_STORE_PASSWORD" | keytool -list -v \
+  # 用 -storepass 显式传参，不要用「printf 密码 | keytool」：keytool 不读 stdin，
+  # 密码被丢弃后其交互提示 "Enter keystore password:" 会与错误信息一起进 2>&1，
+  # 抢在 sed 匹配 SHA256 之前，导致真实原因（store password 错 / alias 不存在）不可见。
+  keytool_output="$(keytool -list -v \
     -keystore "$CNB_SIGNING_KEYSTORE_PATH" \
+    -storepass "$CNB_SIGNING_STORE_PASSWORD" \
     -alias "$CNB_SIGNING_KEY_ALIAS" 2>&1)" || {
-    echo "$CNB_ENV_STAGE: 无法从 Android keystore 读取签名证书" >&2
+    echo "$CNB_ENV_STAGE: 无法从 Android keystore 读取签名证书（store password / key alias 不匹配？）" >&2
+    # 只回显 keytool 的诊断行（首行 keytool error: 与各 Exception 首行），
+    # 便于区分「store password 错」和「alias 不存在」；不回显堆栈，也不回显任何密码。
+    printf '%s\n' "$keytool_output" \
+      | grep -E '^(keytool error:|[A-Za-z0-9_.]+(Exception|Error):)' \
+      | head -n 3 >&2
+    unset keytool_output
     exit 1
   }
+  # 指纹行的大小写随 JDK 不同（JDK8 是 SHA-256，新版是 SHA256），统一用 I 前缀
+  # 做不区分大小写匹配，避免 JDK 差异导致解析为空。
   CNB_SIGNING_CERT_SHA256="$(printf '%s\n' "$keytool_output" \
-    | sed -n -e 's/^[[:space:]]*SHA256:[[:space:]]*//p' \
-      -e 's/^[[:space:]]*SHA-256:[[:space:]]*//p' \
+    | sed -n -e 's/^[[:space:]]*SHA-256:[[:space:]]*//Ip' \
+      -e 's/^[[:space:]]*SHA256:[[:space:]]*//Ip' \
     | head -n 1 \
-    | tr -d ':[:space:]' \
+    | tr -d ':[[:space:]]' \
     | tr '[:upper:]' '[:lower:]')"
   unset keytool_output
   [ -n "$CNB_SIGNING_CERT_SHA256" ] || {
