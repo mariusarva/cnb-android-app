@@ -233,6 +233,15 @@ _CNB_require_stable_signing() {
     exit 1
   fi
 
+  # 私钥可解锁性必须在这里真验一次。
+  # keytool -list 只用 store password 打开容器（库完整性/MAC），**不触碰私钥**，
+  # 所以它能通过并不能证明 key password 可用；Gradle 失败时给的是
+  # UnrecoverableKeyException/BadPaddingException，正好落在 -list 的盲区里。
+  # 这里用 -importkeystore 转换（必须解锁私钥）做探测，成功即说明口令能解锁私钥。
+  if ! _CNB_probe_private_key; then
+    exit 1
+  fi
+
   export CNB_SIGNING_KEYSTORE_PATH
   export CNB_SIGNING_STORE_PASSWORD
   export CNB_SIGNING_KEY_ALIAS
@@ -240,6 +249,45 @@ _CNB_require_stable_signing() {
   export CNB_REQUIRE_STABLE_SIGNING=true
   export CNB_VERIFY_STABLE_SIGNING=true
   unset CNB_SIGNING_KEYSTORE_BASE64
+}
+
+# 探测「口令能否真正解锁 keystore 里的私钥」。
+# 这是 Gradle 签名阶段真正依赖的能力，也是 keytool -list 唯一测不到的环节：
+#   - PKCS12 是单一口令格式，store / key 口令必须相同，JDK 会忽略传入的 -keypass，
+#     口令只是被 MAC 校验挡在最外层，所以「报口令错」基本等于 store password 错；
+#   - JKS/BCFKS 等允许 store / key 口令不同，此时 key password 才可能单独出错，
+#     报错形如 UnrecoverableKeyException: Cannot recover key。
+# 探测方式：把该条目转成 PKCS12（转换过程必须解锁私钥）。目标文件写到临时目录，
+# 且立即删除，不留在工作区；失败只回显诊断首行，不回显任何口令。
+_CNB_probe_private_key() {
+  _probe_out="$CNB_SIGNING_TEMP_DIR/private-key-probe.p12"
+  _probe_log="$(keytool -importkeystore \
+    -srckeystore "$CNB_SIGNING_KEYSTORE_PATH" \
+    -srcstorepass "$CNB_SIGNING_STORE_PASSWORD" \
+    -srckeypass "$CNB_SIGNING_KEY_PASSWORD" \
+    -srcalias "$CNB_SIGNING_KEY_ALIAS" \
+    -destkeystore "$_probe_out" \
+    -deststoretype PKCS12 \
+    -deststorepass cnb-probe-placeholder \
+    -destkeypass cnb-probe-placeholder 2>&1)"
+  _probe_rc=$?
+  rm -f -- "$_probe_out"
+  [ "$_probe_rc" -eq 0 ] && {
+    unset _probe_out _probe_log _probe_rc
+    return 0
+  }
+  echo "$CNB_ENV_STAGE: Android 签名私钥无法解锁（key password 与 keystore 不匹配？）" >&2
+  printf '%s\n' "$_probe_log" \
+    | grep -E '^(keytool error:|[A-Za-z0-9_.]+(Exception|Error):)' \
+    | head -n 3 >&2
+  # keytool 在 PKCS12 上会明确提示 key password 被忽略，这解释了口令语义，
+  # 避免把「单一口令格式」误判成「多了一个独立 key password 要配」。
+  printf '%s\n' "$_probe_log" \
+    | grep -i -m1 'not supported for PKCS12' >&2
+  echo "$CNB_ENV_STAGE: 排查建议：PKCS12 只有单一口令（store password 即 key password）；" >&2
+  echo "$CNB_ENV_STAGE: 若为 JKS/BCFKS，请确认 ANDROID_SIGNING_KEY_PASSWORD 与该 alias 的 key password 一致" >&2
+  unset _probe_out _probe_log _probe_rc
+  return 1
 }
 
 _CNB_export_signing_fingerprint() {
