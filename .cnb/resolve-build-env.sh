@@ -48,6 +48,37 @@ _CNB_dump_env_names() {
   env | sed -n 's/=.*//p' | sort >&2
 }
 
+# 把 imports 注入的 base64 归一化成 GNU/BSD base64 都能解码的形式：
+#   - 去掉换行、回车、制表符与前后空白（YAML 多行块、CRLF 都会带这些）
+#   - 去掉被 YAML 当作字面量的首尾引号
+#   - 兼容 URL-safe 字母表（- _ 映射回 + /）
+#   - 补齐缺失的 '=' padding
+_CNB_normalize_base64() {
+  _nb64="$(printf '%s' "$1" \
+    | tr -d '\r\n\t ' \
+    | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'\$//" \
+    | tr '_\-' '/+')"
+  # 补 padding：归一化后长度必须能被 4 整除，否则 base64 会报 invalid input
+  case $((${#_nb64} % 4)) in
+    2) _nb64="${_nb64}==" ;;
+    3) _nb64="${_nb64}=" ;;
+  esac
+  printf '%s' "$_nb64"
+  unset _nb64
+}
+
+# 诊断用：只输出值的"形状"（长度、首尾字符、非法字符），绝不输出 secret 本身。
+_CNB_describe_secret_shape() {
+  _desc_value="$(printf '%s' "$1" | tr -d '\r\n\t ')"
+  _desc_len="$(printf '%s' "$_desc_value" | wc -c | tr -d ' ')"
+  _desc_head="$(printf '%s' "$_desc_value" | cut -c1-8)"
+  _desc_tail="$(printf '%s' "$_desc_value" | rev | cut -c1-4 | rev)"
+  _desc_bad="$(printf '%s' "$_desc_value" | sed -e 's/[A-Za-z0-9+/=]//g' | cut -c1-16)"
+  printf '长度=%s 首部=[%s…] 尾部=[…%s]' "$_desc_len" "$_desc_head" "$_desc_tail"
+  [ -n "$_desc_bad" ] && printf ' 非base64字符=[%s]' "$_desc_bad"
+  unset _desc_value _desc_len _desc_head _desc_tail _desc_bad
+}
+
 CNB_APP_ID="$(_CNB_resolve_var \
   ANDROID_APP_ID APP_ID CNB_APP_ID APP_CNB_APP_ID)" || {
   echo "$CNB_ENV_STAGE: 未找到 ANDROID_APP_ID/APP_ID" >&2
@@ -162,12 +193,18 @@ _CNB_require_stable_signing() {
     rmdir -- "$CNB_SIGNING_TEMP_DIR" 2>/dev/null || true
   }
   trap _CNB_cleanup_signing_temp EXIT
-  if ! printf '%s' "$CNB_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$CNB_SIGNING_KEYSTORE_PATH"; then
+  # 归一化后再解码：imports 注入的值可能带换行/引号/URL-safe 字母表，
+  # 直接 base64 --decode 会报 "invalid input"，而真实原因是格式而非内容损坏。
+  CNB_SIGNING_KEYSTORE_BASE64="$(_CNB_normalize_base64 "$CNB_SIGNING_KEYSTORE_BASE64")"
+  if ! printf '%s' "$CNB_SIGNING_KEYSTORE_BASE64" | base64 --decode > "$CNB_SIGNING_KEYSTORE_PATH" 2>/dev/null; then
     echo "$CNB_ENV_STAGE: Android 签名 keystore Base64 解码失败" >&2
+    echo "$CNB_ENV_STAGE: ANDROID_SIGNING_KEYSTORE_BASE64 取值异常（$(_CNB_describe_secret_shape "$CNB_SIGNING_KEYSTORE_BASE64")）" >&2
+    echo "$CNB_ENV_STAGE: 期望是 keystore 文件的 base64，例如：base64 < xx.jks 后去掉换行" >&2
+    echo "$CNB_ENV_STAGE: 若值形如 <base64-keystore>，说明密钥仓库里仍是占位符，必须替换为真实 keystore" >&2
     exit 1
   fi
   if [ ! -s "$CNB_SIGNING_KEYSTORE_PATH" ]; then
-    echo "$CNB_ENV_STAGE: Android 签名 keystore 为空" >&2
+    echo "$CNB_ENV_STAGE: Android 签名 keystore 为空（ANDROID_SIGNING_KEYSTORE_BASE64 解析后无内容）" >&2
     exit 1
   fi
 
