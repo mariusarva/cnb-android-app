@@ -48,16 +48,28 @@ _CNB_dump_env_names() {
   env | sed -n 's/=.*//p' | sort >&2
 }
 
-# 把 imports 注入的 base64 归一化成 GNU/BSD base64 都能解码的形式：
-#   - 去掉换行、回车、制表符与前后空白（YAML 多行块、CRLF 都会带这些）
-#   - 去掉被 YAML 当作字面量的首尾引号
-#   - 兼容 URL-safe 字母表（- _ 映射回 + /）
-#   - 补齐缺失的 '=' padding
+# 把 imports 注入的 base64 归一化成 GNU/BSD base64 都能解码的形式。
+# 兼容真实世界里 secret 常见的几种走样：
+#   - 换行 / 回车 / 制表符 / 首尾空白（YAML 多行块、CRLF 都会带这些）
+#   - 被 YAML 当作字面量保留的首尾引号
+#   - URL-safe 字母表（- _ 映射回 + /）
+#   - 百分号编码；base64 不可能含 %，出现 %XX 说明值被 URL/form 编码过，
+#     这里做一次反向解码（%2B → +、%2F → /、%3D → = 等）
+#   - 缺失的 '=' padding
+# 注意：只做"格式层"归一化，不改动内容；非法字符（如占位符 < >）不会被吞掉，
+# 会在下面解码失败时被如实报出来。
 _CNB_normalize_base64() {
   _nb64="$(printf '%s' "$1" \
     | tr -d '\r\n\t ' \
     | sed -e 's/^"//' -e 's/"$//' -e "s/^'//" -e "s/'\$//" \
     | tr '_\-' '/+')"
+  # 百分号编码还原：只处理 %XX 三元组，避免误伤；不成对的 % 会保留并触发解码失败。
+  if printf '%s' "$_nb64" | grep -q '%[0-9A-Fa-f][0-9A-Fa-f]'; then
+    _nb64="$(printf '%s' "$_nb64" \
+      | sed -e 's/%2[Bb]/+/g' -e 's/%2[Ff]/\//g' -e 's/%3[Dd]/=/g' \
+            -e 's/%0[AaDd]//g' \
+            -e 's/%25/%/g')"
+  fi
   # 补 padding：归一化后长度必须能被 4 整除，否则 base64 会报 invalid input
   case $((${#_nb64} % 4)) in
     2) _nb64="${_nb64}==" ;;
@@ -67,16 +79,26 @@ _CNB_normalize_base64() {
   unset _nb64
 }
 
-# 诊断用：只输出值的"形状"（长度、首尾字符、非法字符），绝不输出 secret 本身。
+# 诊断用：只输出值的"形状"（长度、首尾字符、非法字符统计），绝不输出 secret 本身。
+# 输出足以定位问题：长度 mod 4 非 0/2/3 说明截断或混入非法字符；
+# 非法字符按出现次数统计（如 "%:1"、"<:1> :1"），据此判断是百分号编码还是占位符。
 _CNB_describe_secret_shape() {
-  _desc_value="$(printf '%s' "$1" | tr -d '\r\n\t ')"
+  _desc_value="$(_CNB_normalize_base64 "$1")"
   _desc_len="$(printf '%s' "$_desc_value" | wc -c | tr -d ' ')"
+  _desc_mod=$(( _desc_len % 4 ))
   _desc_head="$(printf '%s' "$_desc_value" | cut -c1-8)"
   _desc_tail="$(printf '%s' "$_desc_value" | rev | cut -c1-4 | rev)"
-  _desc_bad="$(printf '%s' "$_desc_value" | sed -e 's/[A-Za-z0-9+/=]//g' | cut -c1-16)"
-  printf '长度=%s 首部=[%s…] 尾部=[…%s]' "$_desc_len" "$_desc_head" "$_desc_tail"
-  [ -n "$_desc_bad" ] && printf ' 非base64字符=[%s]' "$_desc_bad"
-  unset _desc_value _desc_len _desc_head _desc_tail _desc_bad
+  _desc_bad="$(printf '%s\n' "$_desc_value" \
+    | sed -e 's/[A-Za-z0-9+/=]//g' \
+    | grep -v '^$' \
+    | fold -w1 \
+    | sort \
+    | uniq -c \
+    | awk '{printf "%s:%s ", $2, $1}' \
+    | cut -c1-48)"
+  printf '长度=%s 长度mod4=%s 首部=[%s…] 尾部=[…%s]' "$_desc_len" "$_desc_mod" "$_desc_head" "$_desc_tail"
+  [ -n "$_desc_bad" ] && printf ' 非base64字符统计=[%s]' "$_desc_bad"
+  unset _desc_value _desc_len _desc_mod _desc_head _desc_tail _desc_bad
 }
 
 CNB_APP_ID="$(_CNB_resolve_var \
