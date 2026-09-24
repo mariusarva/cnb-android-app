@@ -177,6 +177,7 @@ Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLI
    `allow_images` 是必须的：`upload-debug-apk` 用的是第三方插件镜像 `cnbcool/attachments`，`imports` 的文件只要被插件任务引用就会被计入引用鉴权；插件任务下 `imports` 变量不传递给插件本体，但 `settings` 里的变量替换会用到。
 3. **变量名是否被日志打印出来** —— 脚本失败时会列出该 stage 实际可见的变量名（仅名字，不含值），据此修正 `env.cnbapp.yml` 即可。
 4. **keystore 的 base64 是否有效** —— `ANDROID_SIGNING_KEYSTORE_BASE64` 必须是 keystore 文件的真实 base64。脚本会先归一化（去换行/空白/首尾引号、兼容 URL-safe、补 padding）再解码；仍失败时只打印取值形状（长度、首尾字符、非 base64 字符），不泄漏内容。若日志出现 `非base64字符=[<>]` 或值形如 `<base64-keystore>`，说明密钥仓库里还是占位符，必须替换为真实 keystore；缺少该变量则报 `未找到 Android 固定签名 keystore`。
+5. **keystore 与密码是否匹配** —— base64 能解码后，若 Gradle 在 `:app:packageDebug`/`packageRelease` 报 `KeytoolException: Failed to read key ... keystore password was incorrect`，说明 `ANDROID_SIGNING_STORE_PASSWORD` / `ANDROID_SIGNING_KEY_PASSWORD` 与这个 keystore（或其 alias `ANDROID_SIGNING_KEY_ALIAS`）不匹配，或 keystore 文件本身被改过。这一层是密钥内容问题，需在受控密钥仓库修正，流水线脚本无法代修。
 
 1. Android 标识为 `top.maimaioo.cnbapp.android`，**不声明任何 OAuth 回调 Deep Link**：设备授权由应用轮询取回结果，浏览器不回调应用。
 2. Broker 流程：
