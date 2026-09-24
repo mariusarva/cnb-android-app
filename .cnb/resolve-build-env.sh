@@ -11,9 +11,22 @@
 #   - 解析失败立即退出，并打印当前 stage 真实可见的变量名（只打印名字，不外泄值），
 #     便于照此修正密钥仓库里的变量命名。
 #
-# 用法：. ./.cnb/resolve-build-env.sh <stage 名，用于报错定位>
+# ⚠️ 调用方式必须用 `set -- <stage>` + `. ./.cnb/resolve-build-env.sh "$@"`：
+#   Debian/Ubuntu 的 /bin/sh 是 dash，dash 的 `.` 内建命令**不支持位置参数**，
+#   `. ./script <stage>` 里的 `<stage>` 会被静默丢弃，脚本内 `$1` 为空。
+#   这会让 CNB_ENV_STAGE 退化成 "pipeline"，跳过下面所有签名注入分支，
+#   最终在 verify 阶段报 "CNB_SIGNING_CERT_SHA256 is required ..."。
+#   （Tag Release 失败回归：verify-release-package 只跑 0.5s 即退出。）
+#   这里不再提供默认值兜底，缺少 stage 名直接报错，避免再次静默降级。
+#
+# 用法：set -- <stage 名，用于报错定位>; . ./.cnb/resolve-build-env.sh "$@"
 
-CNB_ENV_STAGE="${1:-pipeline}"
+CNB_ENV_STAGE="${1:-}"
+if [ -z "$CNB_ENV_STAGE" ]; then
+  echo "resolve-build-env.sh: 缺少 stage 参数（调用方须先 set -- <stage> 再 source \"\$@\"）" >&2
+  echo "resolve-build-env.sh: 注意 dash 的 . 不支持位置参数，. ./script <stage> 会丢失 <stage>" >&2
+  exit 1
+fi
 
 _CNB_resolve_var() {
   for _candidate in "$@"; do

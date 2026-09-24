@@ -101,7 +101,7 @@ CNB_APP_ID=cnb-android-app CNB_OAUTH_MODE=public_client CNB_OAUTH_CLIENT_ID=公�
 
 public client 模式的 `client_id` 是公开标识，不是 secret；它可以进入 APK，但 Android 永远不发送或猜测任何 CNB secret。Broker 模式的 `CNB_OAUTH_CLIENT_ID` 会被强制置空，Android 不配置、不发送 CNB client_id。任何 CNB secret、Redis 凭据、签名私钥和上传凭据都不能进入 APK、源码、Gradle 配置文件或日志；CI 的 Debug CD 和 Tag Release CD 所需签名私钥只能通过受控 secret 变量临时注入。
 
-CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP_ID`、`OAUTH_MODE`、`OAUTH_CLIENT_ID`、`AUTH_SERVICE_BASE_URL` 和 `UPDATE_API_BASE_URL`。当前 Android App ID 值仍为 `cnb-android-app`，由流水线注入为 `CNB_APP_ID`，不会在 Android 源码中硬编码。多平台共享配置时可并存 `IOS_APP_ID`、`MACOS_APP_ID` 等字段，Android 只读取 `ANDROID_APP_ID`；区分平台的是配置变量名，不改变 Android App ID 的实际值。Broker 模式必须单独提供 `AUTH_SERVICE_BASE_URL`，它是授权 Broker 地址，不会再默认复用更新服务地址；`BROKER_BASE_URL` 也作为兼容别名支持。public client 模式不需要 Broker 地址。`OAUTH_MODE` 是唯一模式开关，允许值为 `broker` 或 `public_client`；`OAUTH_CLIENT_ID` 只在 `public_client` 模式读取。各打包 stage 必须先 `source ./.cnb/resolve-build-env.sh`。最终 APK 由 `.cnb/verify-apk.sh` 检查：Broker 不含 client_id，public client 含公开 client_id，且 App ID 已注入。
+CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP_ID`、`OAUTH_MODE`、`OAUTH_CLIENT_ID`、`AUTH_SERVICE_BASE_URL` 和 `UPDATE_API_BASE_URL`。当前 Android App ID 值仍为 `cnb-android-app`，由流水线注入为 `CNB_APP_ID`，不会在 Android 源码中硬编码。多平台共享配置时可并存 `IOS_APP_ID`、`MACOS_APP_ID` 等字段，Android 只读取 `ANDROID_APP_ID`；区分平台的是配置变量名，不改变 Android App ID 的实际值。Broker 模式必须单独提供 `AUTH_SERVICE_BASE_URL`，它是授权 Broker 地址，不会再默认复用更新服务地址；`BROKER_BASE_URL` 也作为兼容别名支持。public client 模式不需要 Broker 地址。`OAUTH_MODE` 是唯一模式开关，允许值为 `broker` 或 `public_client`；`OAUTH_CLIENT_ID` 只在 `public_client` 模式读取。各打包 stage 必须先按 `set -- <stage 名>` + `. ./.cnb/resolve-build-env.sh "$@"` 的方式 source 它。**不能用 `. ./.cnb/resolve-build-env.sh <stage>`**：Debian 的 `/bin/sh` 是 dash，dash 的 `.` 内建命令不支持位置参数，`<stage>` 会被静默丢弃，导致签名注入分支整体跳过、流水线在 verify 阶段报 `CNB_SIGNING_CERT_SHA256 is required`。`resolve-build-env.sh` 现在对缺失 stage 参数直接报错，不再静默降级。最终 APK 由 `.cnb/verify-apk.sh` 检查：Broker 不含 client_id，public client 含公开 client_id，且 App ID 已注入。
 
 非 `main` 分支的 Debug CD 和 Tag Release CD 为了支持同包名覆盖安装，必须使用同一套固定签名。以下 5 个变量应放在受控密钥仓库中，由 CNB `imports` 注入；不要把真实值写入 Android 仓库：
 
@@ -163,7 +163,7 @@ Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLI
 
 若 CI 日志出现模式或配置错误，按顺序排查：
 
-1. **打包 stage 是否 source 了 `.cnb/resolve-build-env.sh`** —— 解析函数若写成 `VAR=$(fn ...)`，命令替换的子 shell 会让 `export` 失效，打包阶段静默拿不到值；
+1. **打包 stage 是否按正确方式 source 了 `.cnb/resolve-build-env.sh`** —— 两个已知坑：① 解析函数若写成 `VAR=$(fn ...)`，命令替换的子 shell 会让 `export` 失效，打包阶段静默拿不到值；② `. ./resolve-build-env.sh <stage>` 在 dash 下会丢掉 `<stage>`（`.  ./script <args>` 不是 POSIX 行为），使 `CNB_ENV_STAGE` 退化为 `pipeline` 并跳过全部签名注入，表现为 verify 阶段秒退并报 `CNB_SIGNING_CERT_SHA256 is required`。正确写法是 `set -- <stage>` 后 `. ./.cnb/resolve-build-env.sh "$@"`；
 2. **密钥文件是否授权给本仓库引用** —— `env.cnbapp.yml` 没有声明 `allow_slugs` 时，只有密钥仓库的管理员/负责人触发的流水线才有权引用，其他成员触发会静默拿不到变量。建议在密钥文件里显式声明：
    ```yaml
    allow_slugs:

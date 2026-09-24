@@ -23,8 +23,13 @@
 # OAUTH_MODE / OAUTH_CLIENT_ID /
 # AUTH_SERVICE_BASE_URL / UPDATE_API_BASE_URL
 # （CNB_ 是系统内置变量前缀，所以密钥文件里不带前缀），由 imports 注入到每个
-# pipeline 的 stage 环境；跑 Gradle 前统一 source ./.cnb/resolve-build-env.sh
-# 把两者映射成 Gradle 约定的 CNB_* 名字。不要把真实值写入此文件。
+# pipeline 的 stage 环境；跑 Gradle 前统一按
+#   set -- <stage 名>
+#   . ./.cnb/resolve-build-env.sh "$@"
+# 的方式 source 它，把两者映射成 Gradle 约定的 CNB_* 名字。不要把真实值写入此文件。
+# 必须用 `set -- <stage>` 传参：Debian 的 /bin/sh 是 dash，dash 的 `.` 内建命令
+# 不支持位置参数，`. ./resolve-build-env.sh <stage>` 会静默丢掉 <stage>，
+# 导致签名注入分支被整体跳过（verify 阶段报 CNB_SIGNING_CERT_SHA256 is required）。
 # Android 仓库引用的配置文件不得包含 CNB client_secret、TOTP 或 Broker 固定 token；
 # AuthService 的服务端凭据必须使用独立的服务端环境配置。
 #
@@ -81,7 +86,9 @@ main:
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            . ./.cnb/resolve-build-env.sh ci-tests
+            # dash 的 . 不支持位置参数，必须 set -- <stage> 后再 source "$@"
+            set -- ci-tests
+            . ./.cnb/resolve-build-env.sh "$@"
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
   push:
@@ -122,7 +129,9 @@ main:
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            . ./.cnb/resolve-build-env.sh ci-tests
+            # dash 的 . 不支持位置参数，必须 set -- <stage> 后再 source "$@"
+            set -- ci-tests
+            . ./.cnb/resolve-build-env.sh "$@"
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
 $:
@@ -171,23 +180,31 @@ $:
         - name: ci-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            . ./.cnb/resolve-build-env.sh ci-tests
+            # dash 的 . 不支持位置参数，必须 set -- <stage> 后再 source "$@"
+            set -- ci-tests
+            . ./.cnb/resolve-build-env.sh "$@"
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
         - name: cd-debug-build
           image: $ANDROID_BUILD_IMAGE
           script: |
             # 与 ci-tests 使用同一套解析逻辑，保证打包阶段拿到 OAuth mode
-            . ./.cnb/resolve-build-env.sh cd-debug-build
+            # dash 的 . 不支持位置参数，必须 set -- <stage> 后再 source "$@"
+            set -- cd-debug-build
+            . ./.cnb/resolve-build-env.sh "$@"
             ./.cnb/run-with-log-upload.sh ./gradlew assembleDebug --no-daemon --stacktrace
         - name: verify-debug-package
           image: $ANDROID_BUILD_IMAGE
           script: |
-            . ./.cnb/resolve-build-env.sh verify-debug-package
+            # dash 的 . 不支持位置参数，必须 set -- <stage> 后再 source "$@"
+            set -- verify-debug-package
+            . ./.cnb/resolve-build-env.sh "$@"
             ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh app/build/outputs/apk/debug/app-debug.apk debug
         - name: rename-debug-apk
           image: $ANDROID_BUILD_IMAGE
           script: |
-            . ./.cnb/resolve-build-env.sh rename-debug-apk
+            # dash 的 . 不支持位置参数，必须 set -- <stage> 后再 source "$@"
+            set -- rename-debug-apk
+            . ./.cnb/resolve-build-env.sh "$@"
             VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
             APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
             TARGET_PATH="cnb-android-app-v${VERSION}-debug-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
@@ -238,20 +255,26 @@ $:
           image: $ANDROID_BUILD_IMAGE
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
-            . ./.cnb/resolve-build-env.sh test-and-release-build
+            # dash 的 . 不支持位置参数，必须 set -- <stage> 后再 source "$@"
+            set -- test-and-release-build
+            . ./.cnb/resolve-build-env.sh "$@"
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
         - name: verify-release-package
           image: $ANDROID_BUILD_IMAGE
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
-            . ./.cnb/resolve-build-env.sh verify-release-package
+            # dash 的 . 不支持位置参数，必须 set -- <stage> 后再 source "$@"
+            set -- verify-release-package
+            . ./.cnb/resolve-build-env.sh "$@"
             APK_PATH="$(./.cnb/find-apk.sh release)"
             ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$APK_PATH" release
         - name: rename-release-apk
           image: $ANDROID_BUILD_IMAGE
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
-            . ./.cnb/resolve-build-env.sh rename-release-apk
+            # dash 的 . 不支持位置参数，必须 set -- <stage> 后再 source "$@"
+            set -- rename-release-apk
+            . ./.cnb/resolve-build-env.sh "$@"
             VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
             APK_PATH="$(./.cnb/find-apk.sh release)"
             TARGET_PATH="cnb-android-app-v${VERSION}-release-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
@@ -271,7 +294,9 @@ $:
           image: $ANDROID_BUILD_IMAGE
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
-            . ./.cnb/resolve-build-env.sh rebuild-release-apk-for-upload
+            # dash 的 . 不支持位置参数，必须 set -- <stage> 后再 source "$@"
+            set -- rebuild-release-apk-for-upload
+            . ./.cnb/resolve-build-env.sh "$@"
             ./.cnb/run-with-log-upload.sh ./gradlew assembleRelease --no-daemon --stacktrace
             APK_PATH="$(./.cnb/find-apk.sh release)"
             ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$APK_PATH" release
