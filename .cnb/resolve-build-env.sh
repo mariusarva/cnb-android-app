@@ -70,6 +70,9 @@ _CNB_normalize_base64() {
             -e 's/%0[AaDd]//g' \
             -e 's/%25/%/g')"
   fi
+  # 去掉结尾的孤立 %：从 zsh 终端复制 `base64` 输出时，末尾无换行会被显示成 %，
+  # 粘进 secret 后会以 % 结尾。base64 从不含 %，故结尾的 % 一定是复制噪声。
+  _nb64="$(printf '%s' "$_nb64" | sed -e 's/%\{1,\}$//')"
   # 补 padding：归一化后长度必须能被 4 整除，否则 base64 会报 invalid input
   case $((${#_nb64} % 4)) in
     2) _nb64="${_nb64}==" ;;
