@@ -204,10 +204,13 @@ _CNB_describe_password_shape() {
   _pw_nonascii="$(printf '%s' "$_pw" | LC_ALL=C grep -c '[^ -~]' || true)"
   # 首尾字符字节值（不泄露内容）：直接指出"末字节=10(\n)"这类事实
   _pw_first_b="$(printf '%s' "$_pw" | head -c 1 | od -An -tu1 | tr -d ' \n')"
-  printf '长度=%s 首部空白=%s 尾部空白=%s 末字节=%s 含非ASCII字符行数=%s' \
+  # SHA-256 指纹（不泄露内容）：单向哈希不可逆，用于与本地值逐字比对。
+  # 本地生成同指纹：printf %s '你的密码' | sha256sum
+  _pw_sha="$(printf '%s' "$_pw" | sha256sum | cut -d' ' -f1)"
+  printf '长度=%s 首部空白=%s 尾部空白=%s 末字节=%s 含非ASCII字符行数=%s SHA256=%s' \
     "$_pw_len" "${_pw_head_ws:-否}" "${_pw_tail_ws:-否}" \
-    "${_pw_last:+$_pw_last}" "${_pw_nonascii:-0}"
-  unset _pw _pw_len _pw_head_ws _pw_tail_ws _pw_last _pw_first_b _pw_nonascii
+    "${_pw_last:+$_pw_last}" "${_pw_nonascii:-0}" "${_pw_sha:-不可用}"
+  unset _pw _pw_len _pw_head_ws _pw_tail_ws _pw_last _pw_first_b _pw_nonascii _pw_sha
 }
 
 # 归一化口令类 secret：只剥首尾不可见空白与被 YAML 保留的字面引号，
@@ -328,6 +331,8 @@ _CNB_probe_private_key() {
   echo "$CNB_ENV_STAGE: CI 解码出的 keystore：字节数=$_ks_size SHA-256=$_ks_sha" >&2
   echo "$CNB_ENV_STAGE: 用它与你本地 keystore 对账：shasum -a 256 <你的 jks 文件>（macOS：shasum -a 256，Windows：certutil -hashfile <文件> SHA256）" >&2
   echo "$CNB_ENV_STAGE: ANDROID_SIGNING_STORE_PASSWORD 形状：$(_CNB_describe_password_shape "$CNB_SIGNING_STORE_PASSWORD")（不输出内容）" >&2
+  echo "$CNB_ENV_STAGE: ANDROID_SIGNING_KEY_PASSWORD 形状：$(_CNB_describe_password_shape "$CNB_SIGNING_KEY_PASSWORD")（不输出内容）" >&2
+  echo "$CNB_ENV_STAGE: ANDROID_SIGNING_KEY_ALIAS 形状：$(_CNB_describe_password_shape "$CNB_SIGNING_KEY_ALIAS")（不输出内容）" >&2
   echo "$CNB_ENV_STAGE: 若尾部空白=是 或 含非ASCII字符行数>0，说明密钥值里混入了换行/空格/引号等复制噪声" >&2
   printf '%s\n' "$_probe_log" \
     | grep -E '^(keytool error:|[A-Za-z0-9_.]+(Exception|Error):)' \
