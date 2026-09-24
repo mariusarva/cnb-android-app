@@ -113,7 +113,18 @@ CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP
 | `ANDROID_SIGNING_KEY_PASSWORD` | 签名 key 密码，私密 |
 | `ANDROID_SIGNING_CERT_SHA256` | 可选的证书 SHA-256 指纹；流水线会从 keystore 自动计算并校验 |
 
-生成 keystore 后可用 `base64` 编码内容填入 `ANDROID_SIGNING_KEYSTORE_BASE64`。CD 会把 keystore 解码到临时目录，Gradle 的 Debug 和 Release 构建直接使用同一 signingConfig；校验阶段从 keystore 自动读取证书 SHA-256，并在提供 `ANDROID_SIGNING_CERT_SHA256` 时额外做一致性校验。校验和重命名阶段会阻止未签名或证书不匹配的 APK 进入上传阶段。共用签名支持 Debug → Release 覆盖安装，但 Debug 构建链路接触 Release 私钥会扩大泄露影响，必须严格限制密钥仓库权限。签名密钥一旦启用应长期保留；丢失私钥后，已安装版本无法无损升级。
+生成 keystore 后可用 `base64` 编码内容填入 `ANDROID_SIGNING_KEYSTORE_BASE64`。CD 会把 keystore 解码到临时目录，Gradle 的 Debug 和 Release 构建直接使用同一 signingConfig；校验阶段从 keystore 自动读取证书 SHA-256，并在提供 `ANDROID_SIGNING_CERT_SHA256` 时额外做一致性校验。
+
+打包 stage 在注入签名前会**实际探测一次私钥能否解锁**（把该 alias 转成 PKCS12，转换过程必须解锁私钥），这是 Gradle 签名阶段真正依赖的能力，也是 `keytool -list` 测不到的环节：`-list` 只用 store password 打开容器、不触碰私钥，所以它能通过并不代表 `ANDROID_SIGNING_KEY_PASSWORD` 可用。口令语义取决于 keystore 格式，配置前务必分清：
+
+| 格式 | store / key 口令 | `ANDROID_SIGNING_KEY_PASSWORD` |
+|------|------------------|-------------------------------|
+| PKCS12（`-storetype PKCS12`，当前示例） | 必须相同 | JDK 会忽略它，只认 store password；两者填同值只是保持一致 |
+| JKS / BCFKS | 可以不同 | 必须与该 alias 的 key password 一致 |
+
+PKCS12 是单一口令格式：两个变量填了不同值时，JDK 会忽略 key password 而不是报错，所以「口令不匹配」实际就等价于 store password 填错；Gradle 给出的 `keystore password was incorrect` 属于这一类。`UnrecoverableKeyException: Cannot recover key` 才对应「key password 单独错」，只可能出现在 JKS / BCFKS 这类允许 store / key 口令不同的格式上。
+
+校验和重命名阶段会阻止未签名或证书不匹配的 APK 进入上传阶段。共用签名支持 Debug → Release 覆盖安装，但 Debug 构建链路接触 Release 私钥会扩大泄露影响，必须严格限制密钥仓库权限。签名密钥一旦启用应长期保留；丢失私钥后，已安装版本无法无损升级。
 
 示例命令（密码只在交互提示中输入，不要写入命令历史或仓库）：
 
@@ -177,8 +188,8 @@ Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLI
    `allow_images` 是必须的：`upload-debug-apk` 用的是第三方插件镜像 `cnbcool/attachments`，`imports` 的文件只要被插件任务引用就会被计入引用鉴权；插件任务下 `imports` 变量不传递给插件本体，但 `settings` 里的变量替换会用到。
 3. **变量名是否被日志打印出来** —— 脚本失败时会列出该 stage 实际可见的变量名（仅名字，不含值），据此修正 `env.cnbapp.yml` 即可。
 4. **keystore 的 base64 是否有效** —— `ANDROID_SIGNING_KEYSTORE_BASE64` 必须是 keystore 文件的真实 base64。脚本会先归一化（去换行/空白/首尾引号、兼容 URL-safe、补 padding）再解码；仍失败时只打印取值形状（长度、首尾字符、非 base64 字符），不泄漏内容。若日志出现 `非base64字符=[<>]` 或值形如 `<base64-keystore>`，说明密钥仓库里还是占位符，必须替换为真实 keystore；缺少该变量则报 `未找到 Android 固定签名 keystore`。
-5. **keystore 与密码是否匹配** —— base64 能解码后，若 Gradle 在 `:app:packageDebug`/`packageRelease` 报 `KeytoolException: Failed to read key ... keystore password was incorrect`，说明 `ANDROID_SIGNING_STORE_PASSWORD` / `ANDROID_SIGNING_KEY_PASSWORD` 与这个 keystore（或其 alias `ANDROID_SIGNING_KEY_ALIAS`）不匹配，或 keystore 文件本身被改过。这一层是密钥内容问题，需在受控密钥仓库修正，流水线脚本无法代修。
-   校验与重命名阶段会先做一次同样的检查：脚本用 `keytool -list -v -storepass <store password> -alias <alias>` 读取证书，失败时日志会直接给出 `keystore password was incorrect`（密码错）或 `Alias <x> does not exist`（alias 错），据此区分。注意：`keytool` 不读 stdin，校验必须用 `-storepass` 传参；用管道喂密码会让交互提示 `Enter keystore password:` 顶到输出前面，把真实的错误原因冲掉。
+5. **keystore 与密码是否匹配** —— base64 能解码后，若 Gradle 在 `:app:packageDebug`/`packageRelease` 报 `KeytoolException: Failed to read key ... keystore password was incorrect`，先看 keystore 格式：PKCS12 下这个报错就是 `ANDROID_SIGNING_STORE_PASSWORD` 不对（key password 会被忽略，不存在「单独的 key password 配错」）；JKS / BCFKS 下才需要分别核对 store password 与 key password。也需排除 keystore 文件本身被改过。这一层是密钥内容问题，需在受控密钥仓库修正，流水线脚本无法代修。
+   打包 stage 注入前会先探测私钥可解锁性（`-importkeystore` 转 PKCS12，必须解锁私钥）。失败时日志会直接给出 keytool 诊断首行：`keystore password was incorrect`（store password 错）、`UnrecoverableKeyException: Cannot recover key`（JKS 的 key password 错）或 `Alias <x> does not exist`（alias 错），据此区分。校验与重命名阶段另用 `keytool -list -v -storepass <store password> -alias <alias>` 读证书。注意：`keytool` 不读 stdin，校验必须用 `-storepass` 传参；用管道喂密码会让交互提示 `Enter keystore password:` 顶到输出前面，把真实的错误原因冲掉。
 
 1. Android 标识为 `top.maimaioo.cnbapp.android`，**不声明任何 OAuth 回调 Deep Link**：设备授权由应用轮询取回结果，浏览器不回调应用。
 2. Broker 流程：
