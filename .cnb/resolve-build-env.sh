@@ -195,12 +195,28 @@ _CNB_describe_password_shape() {
   case "$_pw" in
     ' '*) _pw_head_ws="是" ;;
   esac
+  # 尾部空白必须覆盖空格(32)/\r(13)/\t(9)/\n(10)：
+  # YAML 的 | 块标量与网页表单粘贴最常见的污染就是值尾一个 \n。
   _pw_last="$(printf '%s' "$_pw" | tail -c 1 | od -An -tu1 | tr -d ' \n')"
-  [ "$_pw_last" = "32" ] || [ "$_pw_last" = "13" ] || [ "$_pw_last" = "9" ] && _pw_tail_ws="是"
+  case "$_pw_last" in
+    9|10|13|32) _pw_tail_ws="是" ;;
+  esac
   _pw_nonascii="$(printf '%s' "$_pw" | LC_ALL=C grep -c '[^ -~]' || true)"
-  printf '长度=%s 首部空白=%s 尾部空白=%s 含非ASCII字符行数=%s' \
-    "$_pw_len" "${_pw_head_ws:-否}" "${_pw_tail_ws:-否}" "${_pw_nonascii:-0}"
-  unset _pw _pw_len _pw_head_ws _pw_tail_ws _pw_last _pw_nonascii
+  # 首尾字符字节值（不泄露内容）：直接指出"末字节=10(\n)"这类事实
+  _pw_first_b="$(printf '%s' "$_pw" | head -c 1 | od -An -tu1 | tr -d ' \n')"
+  printf '长度=%s 首部空白=%s 尾部空白=%s 末字节=%s 含非ASCII字符行数=%s' \
+    "$_pw_len" "${_pw_head_ws:-否}" "${_pw_tail_ws:-否}" \
+    "${_pw_last:+$_pw_last}" "${_pw_nonascii:-0}"
+  unset _pw _pw_len _pw_head_ws _pw_tail_ws _pw_last _pw_first_b _pw_nonascii
+}
+
+# 归一化口令类 secret：只剥首尾不可见空白与被 YAML 保留的字面引号，
+# 不动中间任何字符。密钥仓库里 `KEY: |` 块标量会给值尾带一个 \n，
+# 环境变量注入不经过 shell 命令替换，不会被剥掉，keytool 会把它当密码的一部分。
+_CNB_normalize_password() {
+  # 只剥首尾的空格/\t/\r/\n（含连续多个），不动中间任何字符。
+  # sed 的 [[:space:]] 在 dash 下同样可用；YAML | 块标量注入的尾 \n 是头号污染源。
+  printf '%s' "$1" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'
 }
 
 _CNB_require_stable_signing() {
@@ -224,6 +240,16 @@ _CNB_require_stable_signing() {
     echo "$CNB_ENV_STAGE: 未找到 Android 签名 key password" >&2
     exit 1
   }
+
+  # 口令归一化：剥掉密钥仓库注入值首尾的空白（YAML | 块标量的尾 \n 是惯犯）。
+  # 注意必须先归一化再判空：密码本身不会以空白开头/结尾，剥掉只会更接近真值。
+  CNB_SIGNING_STORE_PASSWORD="$(_CNB_normalize_password "$CNB_SIGNING_STORE_PASSWORD")"
+  CNB_SIGNING_KEY_PASSWORD="$(_CNB_normalize_password "$CNB_SIGNING_KEY_PASSWORD")"
+  CNB_SIGNING_KEY_ALIAS="$(_CNB_normalize_password "$CNB_SIGNING_KEY_ALIAS")"
+  if [ -z "$CNB_SIGNING_STORE_PASSWORD" ]; then
+    echo "$CNB_ENV_STAGE: ANDROID_SIGNING_STORE_PASSWORD 归一化后为空（原值只含空白？）" >&2
+    exit 1
+  fi
 
   CNB_SIGNING_TEMP_DIR="$(mktemp -d "${TMPDIR:-/tmp}/cnb-android-signing.XXXXXX")" || {
     echo "$CNB_ENV_STAGE: 无法创建临时签名目录" >&2
