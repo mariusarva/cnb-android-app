@@ -185,6 +185,24 @@ case "$CNB_AUTH_SERVICE_BASE_URL" in
 esac
 CNB_AUTH_SERVICE_BASE_URL="${CNB_AUTH_SERVICE_BASE_URL%/}/"
 
+# 诊断用：描述口令类 secret 的"形状"（长度、首尾空白、非 ASCII 计数），不输出内容。
+# 口令错报最常见的原因不是"记错密码"，而是值里混入了不可见字符：
+# YAML 多行块末尾换行、终端复制带进的空格/引号/尾随 \r（CRLF）等。
+_CNB_describe_password_shape() {
+  _pw="$1"
+  _pw_len="$(printf '%s' "$_pw" | wc -c | tr -d ' ')"
+  _pw_head_ws=""; _pw_tail_ws=""
+  case "$_pw" in
+    ' '*) _pw_head_ws="是" ;;
+  esac
+  _pw_last="$(printf '%s' "$_pw" | tail -c 1 | od -An -tu1 | tr -d ' \n')"
+  [ "$_pw_last" = "32" ] || [ "$_pw_last" = "13" ] || [ "$_pw_last" = "9" ] && _pw_tail_ws="是"
+  _pw_nonascii="$(printf '%s' "$_pw" | LC_ALL=C grep -c '[^ -~]' || true)"
+  printf '长度=%s 首部空白=%s 尾部空白=%s 含非ASCII字符行数=%s' \
+    "$_pw_len" "${_pw_head_ws:-否}" "${_pw_tail_ws:-否}" "${_pw_nonascii:-0}"
+  unset _pw _pw_len _pw_head_ws _pw_tail_ws _pw_last _pw_nonascii
+}
+
 _CNB_require_stable_signing() {
   CNB_SIGNING_KEYSTORE_BASE64="$(_CNB_resolve_var \
     ANDROID_SIGNING_KEYSTORE_BASE64 CNB_ANDROID_SIGNING_KEYSTORE_BASE64)" || {
@@ -277,6 +295,14 @@ _CNB_probe_private_key() {
     return 0
   }
   echo "$CNB_ENV_STAGE: Android 签名私钥无法解锁（key password 与 keystore 不匹配？）" >&2
+  # 对账信息（不泄密）：文件哈希可与本地 keystore 直接比对；口令形状暴露"看不见的字符"。
+  # 本地对账：shasum -a 256 cnb-stable-signing.jks / keytool -list -v -keystore ... -storepass ...
+  _ks_size="$(wc -c < "$CNB_SIGNING_KEYSTORE_PATH" | tr -d ' ')"
+  _ks_sha="$(sha256sum "$CNB_SIGNING_KEYSTORE_PATH" | cut -d' ' -f1)"
+  echo "$CNB_ENV_STAGE: CI 解码出的 keystore：字节数=$_ks_size SHA-256=$_ks_sha" >&2
+  echo "$CNB_ENV_STAGE: 用它与你本地 keystore 对账：shasum -a 256 <你的 jks 文件>（macOS：shasum -a 256，Windows：certutil -hashfile <文件> SHA256）" >&2
+  echo "$CNB_ENV_STAGE: ANDROID_SIGNING_STORE_PASSWORD 形状：$(_CNB_describe_password_shape "$CNB_SIGNING_STORE_PASSWORD")（不输出内容）" >&2
+  echo "$CNB_ENV_STAGE: 若尾部空白=是 或 含非ASCII字符行数>0，说明密钥值里混入了换行/空格/引号等复制噪声" >&2
   printf '%s\n' "$_probe_log" \
     | grep -E '^(keytool error:|[A-Za-z0-9_.]+(Exception|Error):)' \
     | head -n 3 >&2
@@ -286,7 +312,7 @@ _CNB_probe_private_key() {
     | grep -i -m1 'not supported for PKCS12' >&2
   echo "$CNB_ENV_STAGE: 排查建议：PKCS12 只有单一口令（store password 即 key password）；" >&2
   echo "$CNB_ENV_STAGE: 若为 JKS/BCFKS，请确认 ANDROID_SIGNING_KEY_PASSWORD 与该 alias 的 key password 一致" >&2
-  unset _probe_out _probe_log _probe_rc
+  unset _probe_out _probe_log _probe_rc _ks_size _ks_sha
   return 1
 }
 
