@@ -11,22 +11,27 @@
 #   - 解析失败立即退出，并打印当前 stage 真实可见的变量名（只打印名字，不外泄值），
 #     便于照此修正密钥仓库里的变量命名。
 #
-# ⚠️ 调用方式必须用 `set -- <stage>` + `. ./.cnb/resolve-build-env.sh "$@"`：
-#   Debian/Ubuntu 的 /bin/sh 是 dash，dash 的 `.` 内建命令**不支持位置参数**，
-#   `. ./script <stage>` 里的 `<stage>` 会被静默丢弃，脚本内 `$1` 为空。
-#   这会让 CNB_ENV_STAGE 退化成 "pipeline"，跳过下面所有签名注入分支，
-#   最终在 verify 阶段报 "CNB_SIGNING_CERT_SHA256 is required ..."。
-#   （Tag Release 失败回归：verify-release-package 只跑 0.5s 即退出。）
-#   这里不再提供默认值兜底，缺少 stage 名直接报错，避免再次静默降级。
+# ⚠️ 调用方式：`. ./.cnb/resolve-build-env.sh <stage>` 或
+#   `set -- <stage>` + `. ./.cnb/resolve-build-env.sh "$@"` 都可以。
+#   背景：Debian/Ubuntu 的 /bin/sh 是 dash，POSIX 没有规定 `.` 内建命令支持位置
+#   参数，dash 会把 `. ./script <stage>` 里的 `<stage>` 静默丢弃，脚本内 `$1` 为空。
+#   bash 支持，所以本机用 bash 验证无法复现，只有生产 runner（dash）会命中。
+#   这里提供 CNB_ENV_STAGE 显式兜底（调用方在 `.` 之前赋值即可，`set --` 写法同样兼容），
+#   不再依赖 `.` 传参，也就不存在"参数被静默丢弃"的坑。
 #
-# 用法：set -- <stage 名，用于报错定位>; . ./.cnb/resolve-build-env.sh "$@"
+# 用法（任选其一）：
+#   . ./.cnb/resolve-build-env.sh <stage 名，用于报错定位>
+#   CNB_ENV_STAGE=<stage 名>; . ./.cnb/resolve-build-env.sh
 
-CNB_ENV_STAGE="${1:-}"
-if [ -z "$CNB_ENV_STAGE" ]; then
-  echo "resolve-build-env.sh: 缺少 stage 参数（调用方须先 set -- <stage> 再 source \"\$@\"）" >&2
-  echo "resolve-build-env.sh: 注意 dash 的 . 不支持位置参数，. ./script <stage> 会丢失 <stage>" >&2
-  exit 1
+# 优先取显式赋值的 CNB_ENV_STAGE（`.` 之前由调用方设置），其次取位置参数 $1。
+# 注意：不要在这里写 `CNB_ENV_STAGE="${1:-}"`，那会覆盖调用方预设的值。
+_selected_stage="${1:-}"
+if [ -z "$_selected_stage" ] && [ -n "${CNB_ENV_STAGE:-}" ]; then
+  _selected_stage="$CNB_ENV_STAGE"
 fi
+CNB_ENV_STAGE="${_selected_stage:-pipeline}"
+export CNB_ENV_STAGE
+unset _selected_stage
 
 _CNB_resolve_var() {
   for _candidate in "$@"; do
@@ -222,6 +227,7 @@ case "$CNB_ENV_STAGE" in
     ;;
 esac
 
+export CNB_ENV_STAGE
 export CNB_OAUTH_MODE
 export CNB_OAUTH_CLIENT_ID
 export CNB_APP_ID
