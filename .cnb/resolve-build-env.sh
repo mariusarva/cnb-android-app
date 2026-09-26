@@ -397,10 +397,10 @@ _CNB_export_signing_fingerprint() {
 }
 
 case "$CNB_ENV_STAGE" in
-  cd-debug-build|test-and-release-build|rebuild-release-apk-for-upload)
+  cd-debug-build|test-and-release-build)
     _CNB_require_stable_signing
     ;;
-  verify-debug-package|verify-release-package|rename-debug-apk|rename-release-apk)
+  verify-debug-package|verify-release-package|rename-debug-apk|rename-release-apk|rebuild-release-apk-for-upload)
     _CNB_require_stable_signing
     _CNB_export_signing_fingerprint
     ;;
