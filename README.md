@@ -101,7 +101,7 @@ CNB_APP_ID=cnb-android-app CNB_OAUTH_MODE=public_client CNB_OAUTH_CLIENT_ID=公�
 
 public client 模式的 `client_id` 是公开标识，不是 secret；它可以进入 APK，但 Android 永远不发送或猜测任何 CNB secret。Broker 模式的 `CNB_OAUTH_CLIENT_ID` 会被强制置空，Android 不配置、不发送 CNB client_id。任何 CNB secret、Redis 凭据、签名私钥和上传凭据都不能进入 APK、源码、Gradle 配置文件或日志；CI 的 Debug CD 和 Tag Release CD 所需签名私钥只能通过受控 secret 变量临时注入。
 
-CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP_ID`、`OAUTH_MODE`、`OAUTH_CLIENT_ID`、`AUTH_SERVICE_BASE_URL` 和 `UPDATE_API_BASE_URL`。当前 Android App ID 值仍为 `cnb-android-app`，由流水线注入为 `CNB_APP_ID`，不会在 Android 源码中硬编码。多平台共享配置时可并存 `IOS_APP_ID`、`MACOS_APP_ID` 等字段，Android 只读取 `ANDROID_APP_ID`；区分平台的是配置变量名，不改变 Android App ID 的实际值。Broker 模式必须单独提供 `AUTH_SERVICE_BASE_URL`，它是授权 Broker 地址，不会再默认复用更新服务地址；`BROKER_BASE_URL` 也作为兼容别名支持。public client 模式不需要 Broker 地址。`OAUTH_MODE` 是唯一模式开关，允许值为 `broker` 或 `public_client`；`OAUTH_CLIENT_ID` 只在 `public_client` 模式读取。各打包 stage 必须先 `source ./.cnb/resolve-build-env.sh`。最终 APK 由 `.cnb/verify-apk.sh` 检查：Broker 不含 client_id，public client 含公开 client_id，且 App ID 已注入。
+CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP_ID`、`OAUTH_MODE`、`OAUTH_CLIENT_ID`、`AUTH_SERVICE_BASE_URL` 和 `UPDATE_API_BASE_URL`。当前 Android App ID 值仍为 `cnb-android-app`，由流水线注入为 `CNB_APP_ID`，不会在 Android 源码中硬编码。多平台共享配置时可并存 `IOS_APP_ID`、`MACOS_APP_ID` 等字段，Android 只读取 `ANDROID_APP_ID`；区分平台的是配置变量名，不改变 Android App ID 的实际值。Broker 模式必须单独提供 `AUTH_SERVICE_BASE_URL`，它是授权 Broker 地址，不会再默认复用更新服务地址；`BROKER_BASE_URL` 也作为兼容别名支持。public client 模式不需要 Broker 地址。`OAUTH_MODE` 是唯一模式开关，允许值为 `broker` 或 `public_client`；`OAUTH_CLIENT_ID` 只在 `public_client` 模式读取。各打包 stage 必须先按 `CNB_ENV_STAGE=<stage 名>` + `. ./.cnb/resolve-build-env.sh` 的方式 source 它。**不要在 `.` 后面直接写 `<stage>`**：Debian 的 `/bin/sh` 是 dash，POSIX 不保证 `.` 内建命令支持位置参数，dash 会把 `. ./.cnb/resolve-build-env.sh <stage>` 里的 `<stage>` 静默丢掉（bash 支持，所以本机用 bash 复现不出来），导致签名注入分支整体跳过、流水线在 verify 阶段报 `CNB_SIGNING_CERT_SHA256 is required`。赋值传参不依赖 `.` 的位置参数语义，在 dash 与 bash 下行为一致。最终 APK 由 `.cnb/verify-apk.sh` 检查：Broker 不含 client_id，public client 含公开 client_id，且 App ID 已注入。
 
 非 `main` 分支的 Debug CD 和 Tag Release CD 为了支持同包名覆盖安装，必须使用同一套固定签名。以下 5 个变量应放在受控密钥仓库中，由 CNB `imports` 注入；不要把真实值写入 Android 仓库：
 
@@ -113,7 +113,18 @@ CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP
 | `ANDROID_SIGNING_KEY_PASSWORD` | 签名 key 密码，私密 |
 | `ANDROID_SIGNING_CERT_SHA256` | 可选的证书 SHA-256 指纹；流水线会从 keystore 自动计算并校验 |
 
-生成 keystore 后可用 `base64` 编码内容填入 `ANDROID_SIGNING_KEYSTORE_BASE64`。CD 会把 keystore 解码到临时目录，Gradle 的 Debug 和 Release 构建直接使用同一 signingConfig；校验阶段从 keystore 自动读取证书 SHA-256，并在提供 `ANDROID_SIGNING_CERT_SHA256` 时额外做一致性校验。校验和重命名阶段会阻止未签名或证书不匹配的 APK 进入上传阶段。共用签名支持 Debug → Release 覆盖安装，但 Debug 构建链路接触 Release 私钥会扩大泄露影响，必须严格限制密钥仓库权限。签名密钥一旦启用应长期保留；丢失私钥后，已安装版本无法无损升级。
+生成 keystore 后可用 `base64` 编码内容填入 `ANDROID_SIGNING_KEYSTORE_BASE64`。CD 会把 keystore 解码到临时目录，Gradle 的 Debug 和 Release 构建直接使用同一 signingConfig；校验阶段从 keystore 自动读取证书 SHA-256，并在提供 `ANDROID_SIGNING_CERT_SHA256` 时额外做一致性校验。
+
+打包 stage 在注入签名前会**实际探测一次私钥能否解锁**（把该 alias 转成 PKCS12，转换过程必须解锁私钥），这是 Gradle 签名阶段真正依赖的能力，也是 `keytool -list` 测不到的环节：`-list` 只用 store password 打开容器、不触碰私钥，所以它能通过并不代表 `ANDROID_SIGNING_KEY_PASSWORD` 可用。口令语义取决于 keystore 格式，配置前务必分清：
+
+| 格式 | store / key 口令 | `ANDROID_SIGNING_KEY_PASSWORD` |
+|------|------------------|-------------------------------|
+| PKCS12（`-storetype PKCS12`，当前示例） | 必须相同 | JDK 会忽略它，只认 store password；两者填同值只是保持一致 |
+| JKS / BCFKS | 可以不同 | 必须与该 alias 的 key password 一致 |
+
+PKCS12 是单一口令格式：两个变量填了不同值时，JDK 会忽略 key password 而不是报错，所以「口令不匹配」实际就等价于 store password 填错；Gradle 给出的 `keystore password was incorrect` 属于这一类。`UnrecoverableKeyException: Cannot recover key` 才对应「key password 单独错」，只可能出现在 JKS / BCFKS 这类允许 store / key 口令不同的格式上。
+
+校验和重命名阶段会阻止未签名或证书不匹配的 APK 进入上传阶段。共用签名支持 Debug → Release 覆盖安装，但 Debug 构建链路接触 Release 私钥会扩大泄露影响，必须严格限制密钥仓库权限。签名密钥一旦启用应长期保留；丢失私钥后，已安装版本无法无损升级。
 
 示例命令（密码只在交互提示中输入，不要写入命令历史或仓库）：
 
@@ -163,7 +174,7 @@ Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLI
 
 若 CI 日志出现模式或配置错误，按顺序排查：
 
-1. **打包 stage 是否 source 了 `.cnb/resolve-build-env.sh`** —— 解析函数若写成 `VAR=$(fn ...)`，命令替换的子 shell 会让 `export` 失效，打包阶段静默拿不到值；
+1. **打包 stage 是否按正确方式 source 了 `.cnb/resolve-build-env.sh`** —— 两个已知坑：① 解析函数若写成 `VAR=$(fn ...)`，命令替换的子 shell 会让 `export` 失效，打包阶段静默拿不到值；② `. ./resolve-build-env.sh <stage>` 在 dash 下会丢掉 `<stage>`（`.` 带位置参数不是 POSIX 行为），使 `CNB_ENV_STAGE` 退化为 `pipeline` 并跳过全部签名注入，表现为 verify 阶段秒退并报 `CNB_SIGNING_CERT_SHA256 is required`。正确写法是 `.` 之前先赋值 `CNB_ENV_STAGE=<stage>`；
 2. **密钥文件是否授权给本仓库引用** —— `env.cnbapp.yml` 没有声明 `allow_slugs` 时，只有密钥仓库的管理员/负责人触发的流水线才有权引用，其他成员触发会静默拿不到变量。建议在密钥文件里显式声明：
    ```yaml
    allow_slugs:
@@ -176,6 +187,9 @@ Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLI
    ```
    `allow_images` 是必须的：`upload-debug-apk` 用的是第三方插件镜像 `cnbcool/attachments`，`imports` 的文件只要被插件任务引用就会被计入引用鉴权；插件任务下 `imports` 变量不传递给插件本体，但 `settings` 里的变量替换会用到。
 3. **变量名是否被日志打印出来** —— 脚本失败时会列出该 stage 实际可见的变量名（仅名字，不含值），据此修正 `env.cnbapp.yml` 即可。
+4. **keystore 的 base64 是否有效** —— `ANDROID_SIGNING_KEYSTORE_BASE64` 必须是 keystore 文件的真实 base64。脚本会先归一化（去换行/空白/首尾引号、兼容 URL-safe、补 padding）再解码；仍失败时只打印取值形状（长度、首尾字符、非 base64 字符），不泄漏内容。若日志出现 `非base64字符=[<>]` 或值形如 `<base64-keystore>`，说明密钥仓库里还是占位符，必须替换为真实 keystore；缺少该变量则报 `未找到 Android 固定签名 keystore`。
+5. **keystore 与密码是否匹配** —— base64 能解码后，若 Gradle 在 `:app:packageDebug`/`packageRelease` 报 `KeytoolException: Failed to read key ... keystore password was incorrect`，先看 keystore 格式：PKCS12 下这个报错就是 `ANDROID_SIGNING_STORE_PASSWORD` 不对（key password 会被忽略，不存在「单独的 key password 配错」）；JKS / BCFKS 下才需要分别核对 store password 与 key password。也需排除 keystore 文件本身被改过。这一层是密钥内容问题，需在受控密钥仓库修正，流水线脚本无法代修。
+   打包 stage 注入前会先探测私钥可解锁性（`-importkeystore` 转 PKCS12，必须解锁私钥）。失败时日志会直接给出 keytool 诊断首行：`keystore password was incorrect`（store password 错）、`UnrecoverableKeyException: Cannot recover key`（JKS 的 key password 错）或 `Alias <x> does not exist`（alias 错），据此区分。同时日志会打印**不泄密的对账信息**：CI 解码出的 keystore 字节数与 SHA-256（用 `shasum -a 256 <你的 jks>` 本地对账，不一致即密钥仓库里的 keystore 与你本地这份不是同一份文件）、store password 的形状（长度、首尾空白、末字节、非 ASCII 计数，不输出内容；「尾部空白=是」或「末字节=10/13」即复制噪声，如尾随空格、`\n`、`\r`）。**密码与 alias 在注入前会自动剥掉首尾空白**（含 `\n`/`\r`/空格/制表符）——密钥仓库 YAML 里写成 `KEY: |` 块标量时值尾会带一个换行，环境变量注入不会经过 shell 命令替换、换行不会被剥掉，keytool 会把它当作密码的一部分；归一化后这类污染不再导致 `keystore password was incorrect`。校验与重命名阶段另用 `keytool -list -v -storepass <store password> -alias <alias>` 读证书。注意：`keytool` 不读 stdin，校验必须用 `-storepass` 传参；用管道喂密码会让交互提示 `Enter keystore password:` 顶到输出前面，把真实的错误原因冲掉。
 
 1. Android 标识为 `top.maimaioo.cnbapp.android`，**不声明任何 OAuth 回调 Deep Link**：设备授权由应用轮询取回结果，浏览器不回调应用。
 2. Broker 流程：
