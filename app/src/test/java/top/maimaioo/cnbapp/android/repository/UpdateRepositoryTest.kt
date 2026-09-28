@@ -68,7 +68,13 @@ class UpdateRepositoryTest {
         val api = FakeUpdateApi(
             updateResponses = mutableListOf(
                 errorResponse(403, """{"error":"installation_required"}"""),
-                Response.success(validUpdateResponse(available = false, release = null)),
+                Response.success(
+                    validUpdateResponse(
+                        channel = "release",
+                        available = false,
+                        release = null,
+                    ),
+                ),
             ),
         )
 
