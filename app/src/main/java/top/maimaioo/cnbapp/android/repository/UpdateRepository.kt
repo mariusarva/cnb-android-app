@@ -11,7 +11,6 @@ import retrofit2.Response
 import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.auth.InstallationIdProvider
 import top.maimaioo.cnbapp.android.data.model.InstallationRegistrationRequest
-import top.maimaioo.cnbapp.android.data.model.InstallationRegistrationResponse
 import top.maimaioo.cnbapp.android.data.model.UpdateCheckResponse
 import top.maimaioo.cnbapp.android.data.model.UpdateInfo
 import top.maimaioo.cnbapp.android.network.UpdateApiService
@@ -69,14 +68,14 @@ class UpdateRepository(
             val normalizedChannel = channel.trim().lowercase(Locale.ROOT)
             if (normalizedChannel !in ALLOWED_CHANNELS) throw InvalidUpdateManifestException()
             val cleanInvitation = invitationCode?.trim()?.takeIf(String::isNotEmpty)
-            var registration = register(cleanInvitation)
-            if (normalizedChannel !in registration.eligibleChannels) {
-                throw ChannelNotAllowedException(registration.eligibleChannels)
+            var eligibleChannels = register(cleanInvitation)
+            if (normalizedChannel !in eligibleChannels) {
+                throw ChannelNotAllowedException(eligibleChannels)
             }
 
             var response = checkApi(normalizedChannel)
             if (!response.isSuccessful && response.errorCode() == "installation_required") {
-                registration = register(cleanInvitation)
+                eligibleChannels = register(cleanInvitation)
                 response = checkApi(normalizedChannel)
             }
             ensureSuccessful(response)
@@ -87,17 +86,17 @@ class UpdateRepository(
             if (!body.update.available || release == null || release.versionCode <= currentVersionCode) {
                 return@withContext UpdateCheckResult.UpToDate(
                     normalizedChannel,
-                    registration.eligibleChannels,
+                    eligibleChannels,
                 )
             }
 
             UpdateCheckResult.Available(
                 release.toUpdateInfo(normalizedChannel, body.packageName, body.update.required),
-                registration.eligibleChannels,
+                eligibleChannels,
             )
         }
 
-    private suspend fun register(invitationCode: String?): InstallationRegistrationResponse {
+    private suspend fun register(invitationCode: String?): Set<String> {
         val installationId = installationIdProvider.getOrCreate()
         val response = api.registerInstallation(
             appId = appId,
@@ -116,11 +115,11 @@ class UpdateRepository(
         if (body.appId != appId || body.installationStatus != "active") {
             throw IOException("Update service registration response is invalid")
         }
-        return body.copy(
-            eligibleChannels = body.eligibleChannels
-                .filter { it.channel in ALLOWED_CHANNELS }
-                .distinctBy { it.channel },
-        )
+        return body.eligibleChannels
+            .asSequence()
+            .map { it.channel.trim().lowercase(Locale.ROOT) }
+            .filter { it in ALLOWED_CHANNELS }
+            .toSet()
     }
 
     private suspend fun checkApi(channel: String): Response<UpdateCheckResponse> = api.check(

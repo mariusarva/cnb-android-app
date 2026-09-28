@@ -35,6 +35,7 @@ class UpdateRepositoryTest {
         assertEquals("0.1.15-alpha.1", update.versionName)
         assertEquals("修复登录状态恢复。", update.releaseNotes)
         assertEquals(setOf("a".repeat(64)), update.certificateSha256)
+        assertEquals(setOf("release", "alpha"), result.eligibleChannels)
         assertEquals(AppIdentity.cnbAppId, api.registerAppId)
         assertEquals("installation-id-123456", api.registerInstallationId)
         assertEquals("invite-code", api.registrationRequests.single().invitationCode)
