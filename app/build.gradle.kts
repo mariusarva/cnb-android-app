@@ -169,9 +169,7 @@ val cnbVersionName = providers.gradleProperty("CNB_VERSION_NAME")
 val cnbSemVer = Regex(
     """^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$""",
 ).matchEntire(cnbVersionName)
-require(cnbSemVer != null) {
-    "CNB_VERSION_NAME 必须是标准 SemVer，例如 0.1.15-alpha.1 或 0.1.15"
-}
+    ?: throw GradleException("CNB_VERSION_NAME 必须是标准 SemVer，例如 0.1.15-alpha.1 或 0.1.15")
 require(cnbSemVer.groupValues[4]
     .takeIf(String::isNotEmpty)
     ?.split('.')
