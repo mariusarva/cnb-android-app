@@ -80,7 +80,7 @@ class UpdateRepositoryTest {
     }
 
     @Test(expected = InvalidUpdateManifestException::class)
-    fun nonAllowlistedOrHttpArtifactUrlIsRejected() = runBlocking {
+    fun nonAllowlistedOrHttpArtifactUrlIsRejected() = runBlocking<Unit> {
         val api = FakeUpdateApi(
             updateResponses = mutableListOf(
                 Response.success(
@@ -99,7 +99,7 @@ class UpdateRepositoryTest {
     }
 
     @Test(expected = InvalidInvitationException::class)
-    fun invalidInvitationReturnsGenericDomainError() = runBlocking {
+    fun invalidInvitationReturnsGenericDomainError() = runBlocking<Unit> {
         val api = FakeUpdateApi(
             registrationResponse = errorResponse(403, """{"error":"invalid_invitation"}"""),
             updateResponses = mutableListOf(Response.success(validUpdateResponse())),
