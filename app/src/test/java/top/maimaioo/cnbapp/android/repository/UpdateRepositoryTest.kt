@@ -121,6 +121,26 @@ class UpdateRepositoryTest {
         repository(api).check("release")
     }
 
+    @Test(expected = InvalidUpdateManifestException::class)
+    fun nonAllowlistedHttpsArtifactUrlIsRejected() = runBlocking<Unit> {
+        val api = FakeUpdateApi(
+            updateResponses = mutableListOf(
+                Response.success(
+                    validUpdateResponse(
+                        artifact = ArtifactPayload(
+                            url = "https://untrusted.example.test/app.apk",
+                            sizeBytes = 1024,
+                            sha256 = "a".repeat(64),
+                            contentType = "application/vnd.android.package-archive",
+                        ),
+                    ),
+                ),
+            ),
+        )
+
+        repository(api).check("alpha")
+    }
+
     @Test(expected = InvalidInvitationException::class)
     fun invalidInvitationReturnsGenericDomainError() = runBlocking<Unit> {
         val api = FakeUpdateApi(

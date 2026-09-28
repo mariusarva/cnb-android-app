@@ -1,8 +1,8 @@
 # Android CI/CD. Non-main branch pushes publish Alpha when Android app/build files change; vX.Y.Z tags publish Release.
 # Release attachments are permanent because the attachments plugin defaults ttl=0.
-# The shared CNB env file must provide app/OAuth/signing config, UPDATE_DOWNLOAD_HOSTS,
-# and AUTHSERVICE_RELEASE_PUBLISH_TOKEN for trusted CD events. CNB_ALPHA_VERSION_BASE
-# can override the repository default for the next planned release line.
+# The shared CNB env file must provide app/OAuth/signing config and
+# AUTHSERVICE_RELEASE_PUBLISH_TOKEN for trusted CD events. UPDATE_DOWNLOAD_HOSTS
+# can override the cnb.cool default. The current Alpha release line is 0.1.14.
 # Auth-Service allocates a globally monotonic versionCode before each signed build.
 
 main:
@@ -148,7 +148,7 @@ $:
           image: $ANDROID_BUILD_IMAGE
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
-            : "${CNB_ALPHA_VERSION_BASE:=0.1.14}"
+            CNB_ALPHA_VERSION_BASE=0.1.14
             export CNB_ALPHA_VERSION_BASE
             CNB_ENV_STAGE=cd-alpha-build
             . ./.cnb/resolve-build-env.sh
@@ -184,8 +184,8 @@ $:
         - name: create-alpha-release
           type: git:release
           options:
-            tag: v$CNB_ALPHA_VERSION_BASE-alpha
-            title: CNB Android App $CNB_ALPHA_VERSION_BASE Alpha
+            tag: v0.1.14-alpha
+            title: CNB Android App 0.1.14 Alpha
             descriptionFromFile: .cnb/release-description.md
             overlying: true
             preRelease: true
@@ -193,7 +193,7 @@ $:
         - name: upload-alpha-apk
           image: cnbcool/attachments:latest
           settings:
-            tag: v$CNB_ALPHA_VERSION_BASE-alpha
+            tag: v0.1.14-alpha
             attachments:
               - 'cnb-android-app-v*-alpha-*.apk'
         - name: publish-alpha-metadata
