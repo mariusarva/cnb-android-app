@@ -125,6 +125,7 @@ class UpdateRepositoryTest {
         installationIdProvider = FixedInstallationId(),
         currentVersionCode = 14,
         currentVersionName = "0.1.13",
+        abi = "arm64-v8a",
         allowedDownloadHosts = setOf("downloads.example.test"),
     )
 
