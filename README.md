@@ -101,7 +101,7 @@ CNB_APP_ID=cnb-android-app CNB_OAUTH_MODE=public_client CNB_OAUTH_CLIENT_ID=公�
 
 public client 模式的 `client_id` 是公开标识，不是 secret；它可以进入 APK，但 Android 永远不发送或猜测任何 CNB secret。Broker 模式的 `CNB_OAUTH_CLIENT_ID` 会被强制置空，Android 不配置、不发送 CNB client_id。任何 CNB secret、Redis 凭据、签名私钥和上传凭据都不能进入 APK、源码、Gradle 配置文件或日志；CI 的 Alpha CD 和 Tag Release CD 所需签名私钥只能通过受控 secret 变量临时注入。
 
-CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP_ID`、`OAUTH_MODE`、`OAUTH_CLIENT_ID`、`AUTH_SERVICE_BASE_URL` 和 `UPDATE_API_BASE_URL`。当前 Android App ID 值仍为 `cnb-android-app`，由流水线注入为 `CNB_APP_ID`，不会在 Android 源码中硬编码。多平台共享配置时可并存 `IOS_APP_ID`、`MACOS_APP_ID` 等字段，Android 只读取 `ANDROID_APP_ID`；区分平台的是配置变量名，不改变 Android App ID 的实际值。Broker 模式必须单独提供 `AUTH_SERVICE_BASE_URL`，它是授权 Broker 地址，不会再默认复用更新服务地址；`BROKER_BASE_URL` 也作为兼容别名支持。public client 模式不需要 Broker 地址。`OAUTH_MODE` 是唯一模式开关，允许值为 `broker` 或 `public_client`；`OAUTH_CLIENT_ID` 只在 `public_client` 模式读取。CD 还需要配置 `UPDATE_DOWNLOAD_HOSTS`（APK 下载允许的精确 HTTPS 主机名）、`CNB_ALPHA_VERSION_BASE`（下一个 Alpha 的 `X.Y.Z` 基线）和私密变量 `AUTHSERVICE_RELEASE_PUBLISH_TOKEN`（Auth-Service 版本号分配及 Release 元数据写入凭据）。`CNB_TOKEN` 和 `CNB_REPO_SLUG` 用于 CNB Release 查询。各打包 stage 必须先按 `CNB_ENV_STAGE=<stage 名>` + `. ./.cnb/resolve-build-env.sh` 的方式 source 它。**不要在 `.` 后面直接写 `<stage>`**：Debian 的 `/bin/sh` 是 dash，POSIX 不保证 `.` 内建命令支持位置参数，dash 会把 `. ./.cnb/resolve-build-env.sh <stage>` 里的 `<stage>` 静默丢掉（bash 支持，所以本机用 bash 复现不出来），导致签名注入分支整体跳过、流水线在 verify 阶段报 `CNB_SIGNING_CERT_SHA256 is required`。赋值传参不依赖 `.` 的位置参数语义，在 dash 与 bash 下行为一致。最终 APK 由 `.cnb/verify-apk.sh` 检查：Broker 不含 client_id，public client 含公开 client_id，且 App ID 已注入。
+CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP_ID`、`OAUTH_MODE`、`OAUTH_CLIENT_ID`、`AUTH_SERVICE_BASE_URL` 和 `UPDATE_API_BASE_URL`。当前 Android App ID 值仍为 `cnb-android-app`，由流水线注入为 `CNB_APP_ID`，不会在 Android 源码中硬编码。多平台共享配置时可并存 `IOS_APP_ID`、`MACOS_APP_ID` 等字段，Android 只读取 `ANDROID_APP_ID`；区分平台的是配置变量名，不改变 Android App ID 的实际值。Broker 模式必须单独提供 `AUTH_SERVICE_BASE_URL`，它是授权 Broker 地址，不会再默认复用更新服务地址；`BROKER_BASE_URL` 也作为兼容别名支持。public client 模式不需要 Broker 地址。`OAUTH_MODE` 是唯一模式开关，允许值为 `broker` 或 `public_client`；`OAUTH_CLIENT_ID` 只在 `public_client` 模式读取。CD 还需要配置 `UPDATE_DOWNLOAD_HOSTS`（APK 下载允许的精确 HTTPS 主机名）和私密变量 `AUTHSERVICE_RELEASE_PUBLISH_TOKEN`（Auth-Service 版本号分配及 Release 元数据写入凭据）。`CNB_ALPHA_VERSION_BASE` 可选，用于覆盖 `.cnb.yml` 中下一个 Alpha 基线的仓库默认值 `0.1.14`。`CNB_TOKEN` 和 `CNB_REPO_SLUG` 用于 CNB Release 查询。各打包 stage 必须先按 `CNB_ENV_STAGE=<stage 名>` + `. ./.cnb/resolve-build-env.sh` 的方式 source 它。**不要在 `.` 后面直接写 `<stage>`**：Debian 的 `/bin/sh` 是 dash，POSIX 不保证 `.` 内建命令支持位置参数，dash 会把 `. ./.cnb/resolve-build-env.sh <stage>` 里的 `<stage>` 静默丢掉（bash 支持，所以本机用 bash 复现不出来），导致签名注入分支整体跳过、流水线在 verify 阶段报 `CNB_SIGNING_CERT_SHA256 is required`。赋值传参不依赖 `.` 的位置参数语义，在 dash 与 bash 下行为一致。最终 APK 由 `.cnb/verify-apk.sh` 检查：Broker 不含 client_id，public client 含公开 client_id，且 App ID 已注入。
 
 Alpha CD 和 Tag Release CD 为了支持同包名覆盖安装，必须使用同一套固定签名。以下 5 个变量应放在受控密钥仓库中，由 CNB `imports` 注入；不要把真实值写入 Android 仓库：
 
@@ -163,7 +163,8 @@ UPDATE_API_BASE_URL: https://auth.maimaioo.top
 
 # 更新发布参数
 # UPDATE_DOWNLOAD_HOSTS: <替换为 CNB browser_download_url 使用的 HTTPS 主机名>
-CNB_ALPHA_VERSION_BASE: 0.1.14
+# 可选：覆盖仓库流水线默认的下一个 Alpha 基线 0.1.14。
+# CNB_ALPHA_VERSION_BASE: 0.1.14
 # AUTHSERVICE_RELEASE_PUBLISH_TOKEN: <Auth-Service 发布凭据，存为 secret>
 
 # 允许本仓库引用；按你的共享仓库权限规则调整。
@@ -265,7 +266,7 @@ X-Installation-ID: <本机安装实例 ID>
 
 检查响应包含当前通道、安装资格、是否有更新、是否必须更新、更新版本和更新说明，以及 APK 的下载地址、大小、MIME 类型、SHA-256 和签名证书指纹。Auth-Service 是更新策略和版本元数据服务，不接收或保存 CNB 用户的 OAuth access token。
 
-流水线版本规则：除 `main` 外的分支 push 在 Android App 或构建配置文件变更时发布 Alpha，`vX.Y.Z` tag 发布正式版本。Alpha 基线通过 `CNB_ALPHA_VERSION_BASE` 设置，例如 `0.1.14`。构建前流水线将 release line、通道、Git commit SHA 和幂等键提交给 Auth-Service；服务端返回并负责生成 `versionName` 与全局单调的 `versionCode`。Alpha 版本名为 `0.1.14-alpha.<序号>`，正式版为 `0.1.14`。同一 commit 重试会复用原 allocation。CNB 新分支首次 push 无法计算文件差异，可能忽略 `ifModify` 筛选并执行 Alpha 流水线。
+流水线版本规则：除 `main` 外的分支 push 在 Android App 或构建配置文件变更时发布 Alpha，`vX.Y.Z` tag 发布正式版本。Alpha 基线默认为 `.cnb.yml` 中的 `0.1.14`，可通过共享配置中的 `CNB_ALPHA_VERSION_BASE` 覆盖。构建前流水线将 release line、通道、Git commit SHA 和幂等键提交给 Auth-Service；服务端返回并负责生成 `versionName` 与全局单调的 `versionCode`。Alpha 版本名为 `0.1.14-alpha.<序号>`，正式版为 `0.1.14`。同一 commit 重试会复用原 allocation。CNB 新分支首次 push 无法计算文件差异，可能忽略 `ifModify` 筛选并执行 Alpha 流水线。
 
 App 流水线当前约定的内部接口为：
 
