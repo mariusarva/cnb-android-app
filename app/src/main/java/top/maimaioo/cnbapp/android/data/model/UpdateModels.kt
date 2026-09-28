@@ -9,7 +9,7 @@ data class InstallationRegistrationRequest(
     @SerialName("package_name") val packageName: String,
     @SerialName("version_code") val versionCode: Long,
     @SerialName("version_name") val versionName: String,
-    val platform: String = "android",
+    val platform: String,
     val abi: String? = null,
     @SerialName("invitation_code") val invitationCode: String? = null,
 )

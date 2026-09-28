@@ -1,5 +1,8 @@
 package top.maimaioo.cnbapp.android.repository
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -20,6 +23,20 @@ import top.maimaioo.cnbapp.android.data.model.UpdatePayload
 import top.maimaioo.cnbapp.android.network.UpdateApiService
 
 class UpdateRepositoryTest {
+
+    @Test
+    fun installationRegistrationPayloadIncludesRequiredPlatform() {
+        val request = InstallationRegistrationRequest(
+            packageName = "top.maimaioo.cnbapp.android",
+            versionCode = 140003,
+            versionName = "0.1.14-alpha.3",
+            platform = "android",
+        )
+
+        val payload = Json.encodeToJsonElement(InstallationRegistrationRequest.serializer(), request)
+
+        assertEquals("android", payload.jsonObject["platform"]?.jsonPrimitive?.content)
+    }
 
     @Test
     fun registersInstallationAndChecksNestedAlphaRelease() = runBlocking {

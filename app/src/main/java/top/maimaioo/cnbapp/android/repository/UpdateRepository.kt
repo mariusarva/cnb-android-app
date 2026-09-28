@@ -121,6 +121,7 @@ class UpdateRepository(
                 packageName = packageName,
                 versionCode = currentVersionCode,
                 versionName = currentVersionName,
+                platform = PLATFORM,
                 abi = abi.takeIf(String::isNotBlank),
                 invitationCode = invitationCode,
             ),
