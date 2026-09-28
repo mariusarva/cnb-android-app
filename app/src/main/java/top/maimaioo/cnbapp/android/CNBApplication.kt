@@ -12,12 +12,18 @@ import top.maimaioo.cnbapp.android.network.ApiClient
 import top.maimaioo.cnbapp.android.network.UpdateApiClient
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import top.maimaioo.cnbapp.android.repository.UpdateRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * CNB 应用入口。
  * 负责初始化全局单例（网络层与加密令牌存储）。
  */
 class CNBApplication : Application(), ImageLoaderFactory {
+
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .components {
@@ -58,6 +64,9 @@ class CNBApplication : Application(), ImageLoaderFactory {
             api = UpdateApiClient.create(),
             installationIdProvider = installationIdStore,
         )
+        if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
+            applicationScope.launch { updateRepository.verifyAlphaEligibility() }
+        }
     }
 
     companion object {

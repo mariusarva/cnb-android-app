@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.UpdateInfo
+import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
 import top.maimaioo.cnbapp.android.repository.ChannelNotAllowedException
 import top.maimaioo.cnbapp.android.repository.InvalidInvitationException
 import top.maimaioo.cnbapp.android.repository.InvalidUpdateManifestException
@@ -20,6 +21,7 @@ import top.maimaioo.cnbapp.android.update.InstallResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -36,6 +38,7 @@ data class UpdateUiState(
     val downloadProgress: Int = 0,
     val selectedChannel: String = "release",
     val eligibleChannels: Set<String> = emptySet(),
+    val alphaEligibility: AlphaEligibilityState = AlphaEligibilityState.NotRequired,
     val update: UpdateInfo? = null,
     val downloaded: Boolean = false,
     val upToDate: Boolean = false,
@@ -54,7 +57,46 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
     private var retryCountdownJob: Job? = null
 
     init {
-        checkForUpdates()
+        if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
+            viewModelScope.launch {
+                var initialCheckStarted = false
+                repository.alphaEligibility.collect { eligibility ->
+                    val eligibleChannels = when (eligibility) {
+                        AlphaEligibilityState.Eligible -> setOf("release", "alpha")
+                        AlphaEligibilityState.Ineligible,
+                        AlphaEligibilityState.Unavailable,
+                        is AlphaEligibilityState.RateLimited -> setOf("release")
+                        else -> _state.value.eligibleChannels
+                    }
+                    _state.update {
+                        it.copy(
+                            alphaEligibility = eligibility,
+                            eligibleChannels = eligibleChannels,
+                        )
+                    }
+
+                    if (initialCheckStarted) return@collect
+                    when (eligibility) {
+                        AlphaEligibilityState.Eligible -> {
+                            initialCheckStarted = true
+                            checkForUpdates("alpha")
+                        }
+                        AlphaEligibilityState.Ineligible -> {
+                            initialCheckStarted = true
+                            checkForUpdates("release")
+                        }
+                        AlphaEligibilityState.Unavailable -> initialCheckStarted = true
+                        is AlphaEligibilityState.RateLimited -> {
+                            initialCheckStarted = true
+                            startRetryCountdown(eligibility.retryAfterSeconds)
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+        } else {
+            checkForUpdates("release")
+        }
     }
 
     fun selectChannel(channel: String) {
@@ -147,6 +189,23 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
                 throw error
             } catch (_: Exception) {
                 _state.update { it.copy(isChecking = false, error = "检查更新失败") }
+            }
+        }
+    }
+
+    fun retryAlphaEligibility() {
+        if (BuildConfig.CNB_UPDATE_CHANNEL != "alpha" ||
+            _state.value.isChecking || _state.value.isDownloading ||
+            _state.value.retryAfterSeconds > 0L
+        ) return
+
+        viewModelScope.launch {
+            repository.verifyAlphaEligibility(force = true)
+            when (val eligibility = repository.alphaEligibility.value) {
+                AlphaEligibilityState.Eligible -> checkForUpdates("alpha")
+                AlphaEligibilityState.Ineligible -> checkForUpdates("release")
+                is AlphaEligibilityState.RateLimited -> startRetryCountdown(eligibility.retryAfterSeconds)
+                else -> Unit
             }
         }
     }

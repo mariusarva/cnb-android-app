@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -43,6 +44,8 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import top.maimaioo.cnbapp.android.BuildConfig
+import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
 import top.maimaioo.cnbapp.android.ui.viewmodel.UpdateViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -55,6 +58,8 @@ fun UpdateScreen(
     var inviteCode by remember { mutableStateOf("") }
     val context = androidx.compose.ui.platform.LocalContext.current
     val isRequiredUpdate = state.update?.required == true
+    val isCheckingAlphaEligibility = state.alphaEligibility == AlphaEligibilityState.NotChecked ||
+        state.alphaEligibility == AlphaEligibilityState.Checking
 
     BackHandler(enabled = isRequiredUpdate) {}
 
@@ -73,7 +78,8 @@ fun UpdateScreen(
                 actions = {
                     IconButton(
                         onClick = { updateViewModel.checkForUpdates() },
-                        enabled = !state.isChecking && !state.isDownloading && state.retryAfterSeconds == 0L,
+                        enabled = !state.isChecking && !state.isDownloading &&
+                            !isCheckingAlphaEligibility && state.retryAfterSeconds == 0L,
                     ) {
                         Icon(Icons.Filled.Refresh, contentDescription = "检查更新")
                     }
@@ -99,17 +105,88 @@ fun UpdateScreen(
                 FilterChip(
                     selected = state.selectedChannel == "release",
                     onClick = { updateViewModel.selectChannel("release") },
-                    enabled = !state.isChecking && !state.isDownloading && !isRequiredUpdate,
+                    enabled = !state.isChecking && !state.isDownloading &&
+                        !isCheckingAlphaEligibility && !isRequiredUpdate,
                     label = { Text("Release") },
                 )
                 FilterChip(
                     selected = state.selectedChannel == "alpha",
                     onClick = { updateViewModel.selectChannel("alpha") },
-                    enabled = !state.isChecking && !state.isDownloading && !isRequiredUpdate,
+                    enabled = !state.isChecking && !state.isDownloading &&
+                        !isCheckingAlphaEligibility && !isRequiredUpdate,
                     label = { Text("Alpha") },
                     leadingIcon = if ("alpha" in state.eligibleChannels) null else {
                         { Icon(Icons.Filled.Key, contentDescription = null) }
                     },
+                )
+            }
+
+            when (state.alphaEligibility) {
+                AlphaEligibilityState.NotChecked,
+                AlphaEligibilityState.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.padding(end = 12.dp).height(24.dp),
+                    )
+                    Text("正在验证 Alpha 资格")
+                }
+                AlphaEligibilityState.Eligible -> Text("此安装实例已通过 Alpha 资格验证。")
+                AlphaEligibilityState.Ineligible -> Column {
+                    Text(
+                        if (state.selectedChannel == "release") {
+                            "此安装实例没有 Alpha 资格，当前使用 Release 更新通道。可登记邀请码申请 Alpha 资格。"
+                        } else {
+                            "此安装实例没有 Alpha 资格。登记有效邀请码后可检查 Alpha 更新。"
+                        },
+                    )
+                    TextButton(
+                        onClick = { updateViewModel.retryAlphaEligibility() },
+                        enabled = !state.isChecking && state.retryAfterSeconds == 0L,
+                    ) {
+                        Text("重新验证 Alpha 资格")
+                    }
+                }
+                AlphaEligibilityState.Unavailable -> Column {
+                    Text(
+                        if (state.selectedChannel == "release") {
+                            "暂时无法验证 Alpha 资格；当前按 Release 更新通道运行。网络恢复后可以重试。"
+                        } else {
+                            "暂时无法验证 Alpha 资格，不代表没有资格。网络恢复后可以重试或登记邀请码。"
+                        },
+                    )
+                    TextButton(
+                        onClick = { updateViewModel.retryAlphaEligibility() },
+                        enabled = !state.isChecking && state.retryAfterSeconds == 0L,
+                    ) {
+                        Text("重试资格验证")
+                    }
+                }
+                is AlphaEligibilityState.RateLimited -> Column {
+                    val fallback = if (state.selectedChannel == "release") {
+                        "当前按 Release 更新通道运行。"
+                    } else {
+                        "不代表没有 Alpha 资格。"
+                    }
+                    val message = if (state.retryAfterSeconds > 0L) {
+                        "Alpha 资格验证请求过于频繁，请在 ${state.retryAfterSeconds} 秒后重试。$fallback"
+                    } else {
+                        "Alpha 资格验证请求过于频繁。$fallback"
+                    }
+                    Text(message)
+                    TextButton(
+                        onClick = { updateViewModel.retryAlphaEligibility() },
+                        enabled = !state.isChecking && state.retryAfterSeconds == 0L,
+                    ) {
+                        Text("重试资格验证")
+                    }
+                }
+                else -> Unit
+            }
+
+            if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha" && state.selectedChannel == "release") {
+                Text(
+                    "当前安装包仍是 Alpha 版本。切换到 Release 更新通道不会自动降级 APK；若正式版 versionCode 较低，需先卸载再安装。",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
                 )
             }
 
@@ -220,7 +297,11 @@ fun UpdateScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.CheckCircle, contentDescription = null)
                     Text(
-                        "已是 ${state.selectedChannel.uppercase()} 最新版本",
+                        if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha" && state.selectedChannel == "release") {
+                            "没有可直接覆盖安装的 Release 更新"
+                        } else {
+                            "已是 ${state.selectedChannel.uppercase()} 最新版本"
+                        },
                         modifier = Modifier.padding(start = 8.dp),
                     )
                 }

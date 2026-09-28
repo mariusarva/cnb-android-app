@@ -2,7 +2,13 @@ package top.maimaioo.cnbapp.android.repository
 
 import top.maimaioo.cnbapp.android.AppIdentity
 import android.os.Build
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -32,6 +38,16 @@ sealed interface UpdateCheckResult {
         val update: UpdateInfo,
         override val eligibleChannels: Set<String>,
     ) : UpdateCheckResult
+}
+
+sealed interface AlphaEligibilityState {
+    object NotRequired : AlphaEligibilityState
+    object NotChecked : AlphaEligibilityState
+    object Checking : AlphaEligibilityState
+    object Eligible : AlphaEligibilityState
+    object Ineligible : AlphaEligibilityState
+    object Unavailable : AlphaEligibilityState
+    data class RateLimited(val retryAfterSeconds: Long) : AlphaEligibilityState
 }
 
 class InvalidInvitationException : IOException("Invitation is not valid")
@@ -71,6 +87,44 @@ class UpdateRepository(
         .toSet(),
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val alphaEligibilityMutex = Mutex()
+    private val _alphaEligibility = MutableStateFlow<AlphaEligibilityState>(
+        if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
+            AlphaEligibilityState.NotChecked
+        } else {
+            AlphaEligibilityState.NotRequired
+        },
+    )
+    val alphaEligibility: StateFlow<AlphaEligibilityState> = _alphaEligibility.asStateFlow()
+
+    suspend fun verifyAlphaEligibility(force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (BuildConfig.CNB_UPDATE_CHANNEL != "alpha") return@withContext
+        if (!force && _alphaEligibility.value !in setOf(
+                AlphaEligibilityState.NotChecked,
+                AlphaEligibilityState.Checking,
+            )
+        ) return@withContext
+
+        alphaEligibilityMutex.withLock {
+            if (!force && _alphaEligibility.value !in setOf(
+                    AlphaEligibilityState.NotChecked,
+                    AlphaEligibilityState.Checking,
+            )
+            ) return@withLock
+
+            _alphaEligibility.value = AlphaEligibilityState.Checking
+            try {
+                updateAlphaEligibility(register(invitationCode = null))
+            } catch (error: RateLimitedException) {
+                _alphaEligibility.value = AlphaEligibilityState.RateLimited(error.retryAfterSeconds)
+            } catch (error: CancellationException) {
+                _alphaEligibility.value = AlphaEligibilityState.Unavailable
+                throw error
+            } catch (_: Exception) {
+                _alphaEligibility.value = AlphaEligibilityState.Unavailable
+            }
+        }
+    }
 
     suspend fun check(channel: String, invitationCode: String? = null): UpdateCheckResult =
         withContext(Dispatchers.IO) {
@@ -78,6 +132,7 @@ class UpdateRepository(
             if (normalizedChannel !in ALLOWED_CHANNELS) throw InvalidUpdateManifestException()
             val cleanInvitation = invitationCode?.trim()?.takeIf(String::isNotEmpty)
             var eligibleChannels = register(cleanInvitation)
+            updateAlphaEligibility(eligibleChannels)
             if (normalizedChannel !in eligibleChannels) {
                 throw ChannelNotAllowedException(eligibleChannels)
             }
@@ -110,6 +165,15 @@ class UpdateRepository(
                 eligibleChannels,
             )
         }
+
+    private fun updateAlphaEligibility(eligibleChannels: Set<String>) {
+        if (BuildConfig.CNB_UPDATE_CHANNEL != "alpha") return
+        _alphaEligibility.value = if ("alpha" in eligibleChannels) {
+            AlphaEligibilityState.Eligible
+        } else {
+            AlphaEligibilityState.Ineligible
+        }
+    }
 
     private suspend fun register(invitationCode: String?): Set<String> {
         val installationId = installationIdProvider.getOrCreate()

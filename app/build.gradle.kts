@@ -170,6 +170,11 @@ val cnbSemVer = Regex(
     """^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$""",
 ).matchEntire(cnbVersionName)
     ?: throw GradleException("CNB_VERSION_NAME 必须是标准 SemVer，例如 0.1.15-alpha.1 或 0.1.15")
+val cnbUpdateChannel = if (cnbSemVer.groupValues[4].split('.').firstOrNull() == "alpha") {
+    "alpha"
+} else {
+    "release"
+}
 require(cnbSemVer.groupValues[4]
     .takeIf(String::isNotEmpty)
     ?.split('.')
@@ -224,6 +229,7 @@ android {
 
         buildConfigField("String", "CNB_OAUTH_MODE", cnbOAuthMode.asBuildConfigString())
         buildConfigField("String", "CNB_APP_ID", configuredCnbAppId.asBuildConfigString())
+        buildConfigField("String", "CNB_UPDATE_CHANNEL", cnbUpdateChannel.asBuildConfigString())
         // 仅 public_client 构建会写入公开 client_id；Broker 构建为空。
         buildConfigField("String", "CNB_OAUTH_CLIENT_ID", cnbOAuthClientId.asBuildConfigString())
         // 微信开放平台 AppId
