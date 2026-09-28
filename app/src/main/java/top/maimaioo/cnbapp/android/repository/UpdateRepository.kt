@@ -109,7 +109,16 @@ class UpdateRepository(
 
             _alphaEligibility.value = AlphaEligibilityState.Checking
             try {
-                updateAlphaEligibility(register(invitationCode = alphaInvitationProvider?.getAlphaInvitation()))
+                // 先读取安装实例已有资格。已绑定 Alpha 时不再重复提交邀请码，避免过期窗口影响已登记设备。
+                val registeredChannels = register(invitationCode = null)
+                val eligibleChannels = if ("alpha" in registeredChannels) {
+                    registeredChannels
+                } else {
+                    alphaInvitationProvider?.getAlphaInvitation()
+                        ?.let { register(invitationCode = it) }
+                        ?: registeredChannels
+                }
+                updateAlphaEligibility(eligibleChannels)
             } catch (_: InvalidInvitationException) {
                 alphaInvitationProvider?.clearAlphaInvitation()
                 _alphaEligibility.value = AlphaEligibilityState.Ineligible
@@ -132,7 +141,12 @@ class UpdateRepository(
             ?: throw InvalidInvitationException()
         alphaEligibilityMutex.withLock {
             try {
-                val eligibleChannels = register(cleanInvitation)
+                val registeredChannels = register(invitationCode = null)
+                val eligibleChannels = if ("alpha" in registeredChannels) {
+                    registeredChannels
+                } else {
+                    register(cleanInvitation)
+                }
                 if ("alpha" !in eligibleChannels) {
                     throw ChannelNotAllowedException(eligibleChannels)
                 }
@@ -163,8 +177,13 @@ class UpdateRepository(
             val normalizedChannel = channel.trim().lowercase(Locale.ROOT)
             if (normalizedChannel !in ALLOWED_CHANNELS) throw InvalidUpdateManifestException()
             val cleanInvitation = invitationCode?.trim()?.takeIf(String::isNotEmpty)
-            var eligibleChannels = register(cleanInvitation)
-            if (cleanInvitation != null && "alpha" in eligibleChannels) {
+            var eligibleChannels = register(invitationCode = null)
+            var invitationSubmitted = false
+            if (normalizedChannel !in eligibleChannels && cleanInvitation != null) {
+                eligibleChannels = register(cleanInvitation)
+                invitationSubmitted = true
+            }
+            if (invitationSubmitted && cleanInvitation != null && "alpha" in eligibleChannels) {
                 alphaInvitationProvider?.saveAlphaInvitation(cleanInvitation)
             }
             updateAlphaEligibility(eligibleChannels)

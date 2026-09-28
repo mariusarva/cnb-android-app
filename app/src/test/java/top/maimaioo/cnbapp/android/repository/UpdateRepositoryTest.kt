@@ -42,6 +42,13 @@ class UpdateRepositoryTest {
     @Test
     fun registersInstallationAndChecksNestedAlphaRelease() = runBlocking {
         val api = FakeUpdateApi(
+            registrationResponses = mutableListOf(
+                registrationResponse(ChannelEligibility("release", "public")),
+                registrationResponse(
+                    ChannelEligibility("release", "public"),
+                    ChannelEligibility("alpha", "invitation"),
+                ),
+            ),
             updateResponses = mutableListOf(Response.success(validUpdateResponse())),
         )
 
@@ -56,7 +63,9 @@ class UpdateRepositoryTest {
         assertEquals(setOf("release", "alpha"), result.eligibleChannels)
         assertEquals(AppIdentity.cnbAppId, api.registerAppId)
         assertEquals("installation-id-123456", api.registerInstallationId)
-        assertEquals("invite-code", api.registrationRequests.single().invitationCode)
+        assertEquals(2, api.registrationRequests.size)
+        assertEquals(null, api.registrationRequests[0].invitationCode)
+        assertEquals("invite-code", api.registrationRequests[1].invitationCode)
         assertEquals("alpha", api.checkChannel)
         assertEquals("installation-id-123456", api.checkInstallationId)
     }
@@ -195,7 +204,10 @@ class UpdateRepositoryTest {
     @Test(expected = InvalidInvitationException::class)
     fun invalidInvitationReturnsGenericDomainError() = runBlocking<Unit> {
         val api = FakeUpdateApi(
-            registrationResponse = errorResponse(403, """{"error":"invalid_invitation"}"""),
+            registrationResponses = mutableListOf(
+                registrationResponse(ChannelEligibility("release", "public")),
+                errorResponse(403, """{"error":"invalid_invitation"}"""),
+            ),
             updateResponses = mutableListOf(Response.success(validUpdateResponse())),
         )
         repository(api).check("alpha", "not-valid")
@@ -204,31 +216,90 @@ class UpdateRepositoryTest {
     @Test
     fun updateRequestsCarryNoInvitationOrAuthorizationValue() = runBlocking {
         val api = FakeUpdateApi(
+            registrationResponses = mutableListOf(
+                registrationResponse(ChannelEligibility("release", "public")),
+                registrationResponse(
+                    ChannelEligibility("release", "public"),
+                    ChannelEligibility("alpha", "invitation"),
+                ),
+            ),
             updateResponses = mutableListOf(Response.success(validUpdateResponse())),
         )
 
         repository(api).check("alpha", "single-use-invitation")
 
-        assertEquals("single-use-invitation", api.registrationRequests.single().invitationCode)
+        assertEquals("single-use-invitation", api.registrationRequests[1].invitationCode)
         assertEquals("alpha", api.checkChannel)
         assertFalse(api.checkHeaders.contains("Authorization"))
     }
 
     @Test
     fun alphaEligibilityVerificationUsesSavedInvitation() = runBlocking {
-        val api = FakeUpdateApi(updateResponses = mutableListOf())
+        val api = FakeUpdateApi(
+            registrationResponses = mutableListOf(
+                registrationResponse(
+                    ChannelEligibility("release", "public"),
+                ),
+                registrationResponse(
+                    ChannelEligibility("release", "public"),
+                    ChannelEligibility("alpha", "invitation"),
+                ),
+            ),
+            updateResponses = mutableListOf(),
+        )
         val invitation = FakeAlphaInvitationProvider("saved-invitation")
         val updateRepository = repository(api, invitation, updateChannel = "alpha")
 
         updateRepository.verifyAlphaEligibility()
 
-        assertEquals("saved-invitation", api.registrationRequests.single().invitationCode)
+        assertEquals(2, api.registrationRequests.size)
+        assertEquals(null, api.registrationRequests[0].invitationCode)
+        assertEquals("saved-invitation", api.registrationRequests[1].invitationCode)
         assertEquals(AlphaEligibilityState.Eligible, updateRepository.alphaEligibility.value)
     }
 
     @Test
+    fun alphaEligibilityVerificationDoesNotResubmitInvitationWhenAlreadyEligible() = runBlocking {
+        val api = FakeUpdateApi(
+            registrationResponse = registrationResponse(
+                ChannelEligibility("release", "public"),
+                ChannelEligibility("alpha", "invitation"),
+            ),
+            updateResponses = mutableListOf(),
+        )
+        val invitation = FakeAlphaInvitationProvider("expired-window-invitation")
+        val updateRepository = repository(api, invitation, updateChannel = "alpha")
+
+        updateRepository.verifyAlphaEligibility()
+
+        assertEquals(1, api.registrationRequests.size)
+        assertEquals(null, api.registrationRequests.single().invitationCode)
+        assertEquals(AlphaEligibilityState.Eligible, updateRepository.alphaEligibility.value)
+    }
+
+    private fun registrationResponse(
+        vararg eligibleChannels: ChannelEligibility,
+    ): Response<InstallationRegistrationResponse> = Response.success(
+        InstallationRegistrationResponse(
+            status = "registered",
+            appId = AppIdentity.cnbAppId,
+            installationStatus = "active",
+            eligibleChannels = eligibleChannels.toList(),
+        ),
+    )
+
+    @Test
     fun registeringAlphaInvitationPersistsItAfterEligibilityIsConfirmed() = runBlocking {
-        val api = FakeUpdateApi(updateResponses = mutableListOf())
+        val api = FakeUpdateApi(
+            registrationResponses = mutableListOf(
+                registrationResponse(ChannelEligibility("release", "public")),
+                registrationResponse(
+                    ChannelEligibility("release", "public"),
+                    ChannelEligibility("alpha", "invitation"),
+                ),
+            ),
+            updateResponses = mutableListOf(),
+        )
         val invitation = FakeAlphaInvitationProvider()
         val updateRepository = repository(api, invitation, updateChannel = "alpha")
 
@@ -287,6 +358,7 @@ class UpdateRepositoryTest {
                     ),
                 ),
             ),
+        private val registrationResponses: MutableList<Response<InstallationRegistrationResponse>>? = null,
         private val updateResponses: MutableList<Response<UpdateCheckResponse>>,
     ) : UpdateApiService {
         val registrationRequests = mutableListOf<InstallationRegistrationRequest>()
@@ -306,7 +378,7 @@ class UpdateRepositoryTest {
             registerAppId = appHeader
             registerInstallationId = installationId
             registrationRequests += request
-            return registrationResponse
+            return registrationResponses?.takeIf { it.isNotEmpty() }?.removeAt(0) ?: registrationResponse
         }
 
         override suspend fun check(
