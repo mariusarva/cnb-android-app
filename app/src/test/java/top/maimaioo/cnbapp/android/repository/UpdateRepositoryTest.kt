@@ -63,6 +63,23 @@ class UpdateRepositoryTest {
         assertEquals(null, api.registrationRequests.single().invitationCode)
     }
 
+    @Test(expected = ChannelNotAllowedException::class)
+    fun rejectsAlphaChannelWhenInstallationIsNotEligible() = runBlocking<Unit> {
+        val api = FakeUpdateApi(
+            registrationResponse = Response.success(
+                InstallationRegistrationResponse(
+                    status = "registered",
+                    appId = AppIdentity.cnbAppId,
+                    installationStatus = "active",
+                    eligibleChannels = listOf(ChannelEligibility("release", "public")),
+                ),
+            ),
+            updateResponses = mutableListOf(),
+        )
+
+        repository(api).check("alpha")
+    }
+
     @Test
     fun installationRequiredCausesOneReregistrationAndRetry() = runBlocking {
         val api = FakeUpdateApi(
