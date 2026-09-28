@@ -46,6 +46,15 @@ class RateLimitedException(
 
 class InvalidUpdateManifestException : IOException("Invalid update manifest")
 
+class UpdateResourceNotFoundException(
+    val channel: String,
+) : IOException("No update resource is available for channel $channel")
+
+class UpdateServiceHttpException(
+    val statusCode: Int,
+    val errorCode: String?,
+) : IOException("Update service request failed ($statusCode${errorCode?.let { " $it" }.orEmpty()})")
+
 class UpdateRepository(
     private val api: UpdateApiService,
     private val installationIdProvider: InstallationIdProvider,
@@ -78,7 +87,7 @@ class UpdateRepository(
                 eligibleChannels = register(cleanInvitation)
                 response = checkApi(normalizedChannel)
             }
-            ensureSuccessful(response)
+            ensureSuccessful(response, missingReleaseChannel = normalizedChannel)
             val body = response.body() ?: throw InvalidUpdateManifestException()
             validateEnvelope(body, normalizedChannel)
 
@@ -185,6 +194,7 @@ class UpdateRepository(
     private fun <T> ensureSuccessful(
         response: Response<T>,
         invitationRequest: Boolean = false,
+        missingReleaseChannel: String? = null,
     ) {
         if (response.isSuccessful) return
         val errorCode = response.errorCode()
@@ -192,7 +202,9 @@ class UpdateRepository(
             response.code() == 429 -> throw RateLimitedException(response.retryAfterSeconds())
             invitationRequest && errorCode == "invalid_invitation" -> throw InvalidInvitationException()
             errorCode == "channel_not_allowed" -> throw ChannelNotAllowedException(emptySet())
-            else -> throw IOException("Update service request failed (${response.code()})")
+            missingReleaseChannel != null && response.code() == 404 && errorCode == "not_found" ->
+                throw UpdateResourceNotFoundException(missingReleaseChannel)
+            else -> throw UpdateServiceHttpException(response.code(), errorCode)
         }
     }
 

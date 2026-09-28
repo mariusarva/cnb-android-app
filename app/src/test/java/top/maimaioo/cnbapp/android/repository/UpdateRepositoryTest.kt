@@ -102,6 +102,39 @@ class UpdateRepositoryTest {
         assertEquals(2, api.updateCheckCount)
     }
 
+    @Test
+    fun missingChannelResourceIsDistinguishedFromNetworkFailure() = runBlocking {
+        val api = FakeUpdateApi(
+            updateResponses = mutableListOf(errorResponse(404, """{"error":"not_found"}""")),
+        )
+
+        val error = try {
+            repository(api).check("alpha")
+            throw AssertionError("Expected a missing-resource error")
+        } catch (error: UpdateResourceNotFoundException) {
+            error
+        }
+
+        assertEquals("alpha", error.channel)
+    }
+
+    @Test
+    fun otherHttpErrorsPreserveStatusAndServiceErrorCode() = runBlocking {
+        val api = FakeUpdateApi(
+            updateResponses = mutableListOf(errorResponse(503, """{"error":"service_unavailable"}""")),
+        )
+
+        val error = try {
+            repository(api).check("alpha")
+            throw AssertionError("Expected an HTTP service error")
+        } catch (error: UpdateServiceHttpException) {
+            error
+        }
+
+        assertEquals(503, error.statusCode)
+        assertEquals("service_unavailable", error.errorCode)
+    }
+
     @Test(expected = InvalidUpdateManifestException::class)
     fun nonAllowlistedOrHttpArtifactUrlIsRejected() = runBlocking<Unit> {
         val api = FakeUpdateApi(

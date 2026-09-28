@@ -12,6 +12,8 @@ import top.maimaioo.cnbapp.android.repository.InvalidInvitationException
 import top.maimaioo.cnbapp.android.repository.InvalidUpdateManifestException
 import top.maimaioo.cnbapp.android.repository.RateLimitedException
 import top.maimaioo.cnbapp.android.repository.UpdateCheckResult
+import top.maimaioo.cnbapp.android.repository.UpdateResourceNotFoundException
+import top.maimaioo.cnbapp.android.repository.UpdateServiceHttpException
 import top.maimaioo.cnbapp.android.update.ApkDownloader
 import top.maimaioo.cnbapp.android.update.ApkInstaller
 import top.maimaioo.cnbapp.android.update.InstallResult
@@ -128,6 +130,15 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(isChecking = false, error = "邀请码无效或当前不可用，请重新输入") }
             } catch (error: RateLimitedException) {
                 startRetryCountdown(error.retryAfterSeconds)
+            } catch (error: UpdateResourceNotFoundException) {
+                _state.update {
+                    it.copy(isChecking = false, error = "更新服务中找不到 ${error.channel.uppercase()} 通道的发布记录")
+                }
+            } catch (error: UpdateServiceHttpException) {
+                val code = error.errorCode?.let { " $it" }.orEmpty()
+                _state.update {
+                    it.copy(isChecking = false, error = "更新服务请求失败（HTTP ${error.statusCode}$code）")
+                }
             } catch (_: InvalidUpdateManifestException) {
                 _state.update { it.copy(isChecking = false, error = "更新服务返回了无效的 APK 信息") }
             } catch (_: IOException) {
