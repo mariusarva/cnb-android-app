@@ -187,16 +187,17 @@ class UpdateRepositoryTest {
     private fun validUpdateResponse(
         channel: String = "alpha",
         available: Boolean = true,
+        artifact: ArtifactPayload = ArtifactPayload(
+            url = "https://downloads.example.test/app.apk",
+            sizeBytes = 1024,
+            sha256 = "a".repeat(64),
+            contentType = "application/vnd.android.package-archive",
+        ),
         release: ReleasePayload? = ReleasePayload(
             releaseId = "rel-1",
             versionCode = 15,
             versionName = "0.1.15-alpha.1",
-            artifact = ArtifactPayload(
-                url = "https://downloads.example.test/app.apk",
-                sizeBytes = 1024,
-                sha256 = "a".repeat(64),
-                contentType = "application/vnd.android.package-archive",
-            ),
+            artifact = artifact,
             notes = "修复登录状态恢复。",
             certificateSha256 = listOf("a".repeat(64)),
         ),
