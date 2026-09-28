@@ -265,7 +265,7 @@ X-Installation-ID: <本机安装实例 ID>
 
 检查响应包含当前通道、安装资格、是否有更新、是否必须更新、更新版本和更新说明，以及 APK 的下载地址、大小、MIME 类型、SHA-256 和签名证书指纹。Auth-Service 是更新策略和版本元数据服务，不接收或保存 CNB 用户的 OAuth access token。
 
-流水线版本规则：除 `main` 外的分支 push 在 Android App 或构建配置文件变更时发布 Alpha，`vX.Y.Z` tag 发布正式版本。当前 Alpha 基线 `0.1.14` 由 `.cnb.yml` 同时用于 Auth-Service 版本分配和 CNB Release 标签。构建前流水线将 release line、通道、Git commit SHA 和幂等键提交给 Auth-Service；服务端返回并负责生成 `versionName` 与全局单调的 `versionCode`。Alpha 版本名为 `0.1.14-alpha.<序号>`，正式版为 `0.1.14`。同一 commit 重试会复用原 allocation。CNB 新分支首次 push 无法计算文件差异，可能忽略 `ifModify` 筛选并执行 Alpha 流水线。
+流水线版本规则：除 `main` 外的分支 push 在 Android App 或构建配置文件变更时发布 Alpha；只有指向 `main` 历史中提交的稳定 `vX.Y.Z` tag 才发布正式版本。CNB 的 `tag_push` 规则按 tag 名匹配，不携带创建 tag 时所在分支的信息，因此流水线会在构建前验证 tag 格式和提交是否可从 `main` 到达。当前 Alpha 基线 `0.1.14` 由 `.cnb.yml` 同时用于 Auth-Service 版本分配和 CNB Release 标签。构建前流水线将 release line、通道、Git commit SHA 和幂等键提交给 Auth-Service；服务端返回并负责生成 `versionName` 与全局单调的 `versionCode`。Alpha 版本名为 `0.1.14-alpha.<序号>`，正式版为 `0.1.14`。同一 commit 重试会复用原 allocation。CNB 新分支首次 push 无法计算文件差异，可能忽略 `ifModify` 筛选并执行 Alpha 流水线。
 
 App 流水线当前约定的内部接口为：
 

@@ -1,4 +1,4 @@
-# Android CI/CD. Non-main branch pushes publish Alpha when Android app/build files change; vX.Y.Z tags publish Release.
+# Android CI/CD. Non-main branch pushes publish Alpha when Android app/build files change; main-reachable vX.Y.Z tags publish Release.
 # Release attachments are permanent because the attachments plugin defaults ttl=0.
 # The shared CNB env file must provide app/OAuth/signing config and
 # AUTHSERVICE_RELEASE_PUBLISH_TOKEN for trusted CD events. UPDATE_DOWNLOAD_HOSTS
@@ -205,7 +205,7 @@ $:
             . ./.cnb/release.env
             ./.cnb/run-with-log-upload.sh ./.cnb/publish-release-metadata.sh
 
-"v*":
+"v+([0-9]).+([0-9]).+([0-9])":
   tag_push:
     - name: release-cd
       runner:
@@ -241,6 +241,11 @@ $:
               - app/build.gradle.kts
           exports:
             name: ANDROID_BUILD_IMAGE
+        - name: verify-release-tag
+          image: $ANDROID_BUILD_IMAGE
+          script: |
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
+            ./.cnb/run-with-log-upload.sh ./.cnb/verify-release-tag.sh
         - name: release-unit-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
