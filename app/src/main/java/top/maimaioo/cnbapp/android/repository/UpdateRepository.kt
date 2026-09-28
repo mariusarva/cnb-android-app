@@ -15,6 +15,7 @@ import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import retrofit2.Response
 import top.maimaioo.cnbapp.android.BuildConfig
+import top.maimaioo.cnbapp.android.auth.AlphaInvitationProvider
 import top.maimaioo.cnbapp.android.auth.InstallationIdProvider
 import top.maimaioo.cnbapp.android.data.model.InstallationRegistrationRequest
 import top.maimaioo.cnbapp.android.data.model.UpdateCheckResponse
@@ -85,11 +86,13 @@ class UpdateRepository(
         .filter(String::isNotEmpty)
         .map { it.lowercase(Locale.ROOT) }
         .toSet(),
+    private val alphaInvitationProvider: AlphaInvitationProvider? = null,
+    private val updateChannel: String = BuildConfig.CNB_UPDATE_CHANNEL,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
     private val alphaEligibilityMutex = Mutex()
     private val _alphaEligibility = MutableStateFlow<AlphaEligibilityState>(
-        if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
+        if (updateChannel == "alpha") {
             AlphaEligibilityState.NotChecked
         } else {
             AlphaEligibilityState.NotRequired
@@ -98,23 +101,20 @@ class UpdateRepository(
     val alphaEligibility: StateFlow<AlphaEligibilityState> = _alphaEligibility.asStateFlow()
 
     suspend fun verifyAlphaEligibility(force: Boolean = false) = withContext(Dispatchers.IO) {
-        if (BuildConfig.CNB_UPDATE_CHANNEL != "alpha") return@withContext
-        if (!force && _alphaEligibility.value !in setOf(
-                AlphaEligibilityState.NotChecked,
-                AlphaEligibilityState.Checking,
-            )
-        ) return@withContext
+        if (updateChannel != "alpha") return@withContext
+        if (!force && _alphaEligibility.value != AlphaEligibilityState.NotChecked) return@withContext
 
         alphaEligibilityMutex.withLock {
-            if (!force && _alphaEligibility.value !in setOf(
-                    AlphaEligibilityState.NotChecked,
-                    AlphaEligibilityState.Checking,
-            )
-            ) return@withLock
+            if (!force && _alphaEligibility.value != AlphaEligibilityState.NotChecked) return@withLock
 
             _alphaEligibility.value = AlphaEligibilityState.Checking
             try {
-                updateAlphaEligibility(register(invitationCode = null))
+                updateAlphaEligibility(register(invitationCode = alphaInvitationProvider?.getAlphaInvitation()))
+            } catch (_: InvalidInvitationException) {
+                alphaInvitationProvider?.clearAlphaInvitation()
+                _alphaEligibility.value = AlphaEligibilityState.Ineligible
+            } catch (_: ChannelNotAllowedException) {
+                _alphaEligibility.value = AlphaEligibilityState.Ineligible
             } catch (error: RateLimitedException) {
                 _alphaEligibility.value = AlphaEligibilityState.RateLimited(error.retryAfterSeconds)
             } catch (error: CancellationException) {
@@ -126,12 +126,47 @@ class UpdateRepository(
         }
     }
 
+    suspend fun registerAlphaInvitation(invitationCode: String) = withContext(Dispatchers.IO) {
+        if (updateChannel != "alpha") return@withContext
+        val cleanInvitation = invitationCode.trim().takeIf(String::isNotEmpty)
+            ?: throw InvalidInvitationException()
+        alphaEligibilityMutex.withLock {
+            try {
+                val eligibleChannels = register(cleanInvitation)
+                if ("alpha" !in eligibleChannels) {
+                    throw ChannelNotAllowedException(eligibleChannels)
+                }
+                alphaInvitationProvider?.saveAlphaInvitation(cleanInvitation)
+                updateAlphaEligibility(eligibleChannels)
+            } catch (error: InvalidInvitationException) {
+                alphaInvitationProvider?.clearAlphaInvitation()
+                _alphaEligibility.value = AlphaEligibilityState.Ineligible
+                throw error
+            } catch (error: ChannelNotAllowedException) {
+                _alphaEligibility.value = AlphaEligibilityState.Ineligible
+                throw error
+            } catch (error: RateLimitedException) {
+                _alphaEligibility.value = AlphaEligibilityState.RateLimited(error.retryAfterSeconds)
+                throw error
+            } catch (error: CancellationException) {
+                _alphaEligibility.value = AlphaEligibilityState.Unavailable
+                throw error
+            } catch (error: Exception) {
+                _alphaEligibility.value = AlphaEligibilityState.Unavailable
+                throw error
+            }
+        }
+    }
+
     suspend fun check(channel: String, invitationCode: String? = null): UpdateCheckResult =
         withContext(Dispatchers.IO) {
             val normalizedChannel = channel.trim().lowercase(Locale.ROOT)
             if (normalizedChannel !in ALLOWED_CHANNELS) throw InvalidUpdateManifestException()
             val cleanInvitation = invitationCode?.trim()?.takeIf(String::isNotEmpty)
             var eligibleChannels = register(cleanInvitation)
+            if (cleanInvitation != null && "alpha" in eligibleChannels) {
+                alphaInvitationProvider?.saveAlphaInvitation(cleanInvitation)
+            }
             updateAlphaEligibility(eligibleChannels)
             if (normalizedChannel !in eligibleChannels) {
                 throw ChannelNotAllowedException(eligibleChannels)
@@ -167,7 +202,7 @@ class UpdateRepository(
         }
 
     private fun updateAlphaEligibility(eligibleChannels: Set<String>) {
-        if (BuildConfig.CNB_UPDATE_CHANNEL != "alpha") return
+        if (updateChannel != "alpha") return
         _alphaEligibility.value = if ("alpha" in eligibleChannels) {
             AlphaEligibilityState.Eligible
         } else {

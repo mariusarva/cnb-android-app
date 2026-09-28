@@ -5,6 +5,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.data.model.UpdateInfo
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -60,12 +62,10 @@ class ApkDownloader(
                     ?.substringBefore(';')
                     ?.trim()
                     ?.lowercase(Locale.ROOT)
-                if (responseContentType !in setOf(update.contentType, "application/octet-stream")) {
+                if (responseContentType != null &&
+                    responseContentType !in setOf(update.contentType, "application/octet-stream")
+                ) {
                     throw IOException("APK content type mismatch")
-                }
-                val responseLength = body.contentLength()
-                if (responseLength >= 0L && responseLength != update.sizeBytes) {
-                    throw IOException("APK response size mismatch")
                 }
                 val totalBytes = update.sizeBytes
                 val digest = MessageDigest.getInstance("SHA-256")
@@ -104,6 +104,11 @@ class ApkDownloader(
             }
             apkFile
         } catch (error: Exception) {
+            AppDiagnostics.record(
+                "update-download",
+                "APK 下载或校验失败: ${error::class.java.simpleName} ${error.message.orEmpty()}",
+                DiagnosticLevel.ERROR,
+            )
             temporaryFile.delete()
             throw error
         }
@@ -161,7 +166,10 @@ class ApkDownloader(
                 .digest(signature.toByteArray())
                 .joinToString("") { "%02x".format(it) }
         }.toSet()
-        if (actualCertificates != update.certificateSha256) {
+        val expectedCertificates = update.certificateSha256
+            .map { it.replace(":", "").lowercase(Locale.ROOT) }
+            .toSet()
+        if (actualCertificates != expectedCertificates) {
             throw IOException("APK signing certificate mismatch")
         }
     }

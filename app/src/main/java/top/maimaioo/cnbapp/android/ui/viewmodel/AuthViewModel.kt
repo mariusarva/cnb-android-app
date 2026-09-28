@@ -12,7 +12,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
+import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.auth.DeviceAuthorization
 import top.maimaioo.cnbapp.android.auth.DeviceTokenResult
@@ -24,6 +26,11 @@ import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
+import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
+import top.maimaioo.cnbapp.android.repository.ChannelNotAllowedException
+import top.maimaioo.cnbapp.android.repository.InvalidInvitationException
+import top.maimaioo.cnbapp.android.repository.RateLimitedException
+import top.maimaioo.cnbapp.android.repository.UpdateRepository
 import java.io.IOException
 
 /** CNB 设备授权登录的界面状态。 */
@@ -38,6 +45,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     private val cnbApp = app as CNBApplication
     private val oauthManager: OAuthManager = cnbApp.oauthManager
     private val repository: CNBApiRepository = cnbApp.apiRepository
+    private val updateRepository: UpdateRepository = cnbApp.updateRepository
 
     private val _isLoggedIn = MutableStateFlow(cnbApp.tokenStore.isLoggedIn)
     val isLoggedIn: StateFlow<Boolean> = _isLoggedIn
@@ -58,17 +66,76 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
 
+    private val _alphaEligibility = MutableStateFlow<AlphaEligibilityState>(
+        if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
+            AlphaEligibilityState.NotChecked
+        } else {
+            AlphaEligibilityState.NotRequired
+        },
+    )
+    val alphaEligibility: StateFlow<AlphaEligibilityState> = _alphaEligibility
+
+    private val _alphaAccessBusy = MutableStateFlow(false)
+    val alphaAccessBusy: StateFlow<Boolean> = _alphaAccessBusy
+
+    private val _alphaAccessError = MutableStateFlow<String?>(null)
+    val alphaAccessError: StateFlow<String?> = _alphaAccessError
+
     private var pollingJob: Job? = null
     private var authorizationJob: Job? = null
     private var pendingAuthorization: DeviceAuthorization? = null
 
     init {
+        if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
+            viewModelScope.launch {
+                updateRepository.alphaEligibility.collect { _alphaEligibility.value = it }
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                updateRepository.verifyAlphaEligibility()
+            }
+        }
         if (_isLoggedIn.value) loadCurrentUser()
         viewModelScope.launch {
             cnbApp.tokenStore.sessionInvalidated.collect {
                 _isLoggedIn.value = false
                 _currentUser.value = null
                 _error.value = "登录状态已失效，请重新授权登录。"
+            }
+        }
+    }
+
+    fun submitAlphaInvitation(invitationCode: String) {
+        if (BuildConfig.CNB_UPDATE_CHANNEL != "alpha" || _alphaAccessBusy.value) return
+        _alphaAccessError.value = null
+        _alphaAccessBusy.value = true
+        viewModelScope.launch {
+            try {
+                updateRepository.registerAlphaInvitation(invitationCode)
+            } catch (_: InvalidInvitationException) {
+                _alphaAccessError.value = "邀请码无效或已不可用，请检查后重试。"
+            } catch (_: ChannelNotAllowedException) {
+                _alphaAccessError.value = "邀请码无效或已不可用，请检查后重试。"
+            } catch (error: RateLimitedException) {
+                _alphaAccessError.value = "请求过于频繁，请在 ${error.retryAfterSeconds} 秒后重试。"
+            } catch (_: IOException) {
+                _alphaAccessError.value = "暂时无法验证 Alpha 资格，请检查网络后重试。"
+            } catch (_: Exception) {
+                _alphaAccessError.value = "Alpha 资格验证失败，请稍后重试。"
+            } finally {
+                _alphaAccessBusy.value = false
+            }
+        }
+    }
+
+    fun retryAlphaEligibility() {
+        if (BuildConfig.CNB_UPDATE_CHANNEL != "alpha" || _alphaAccessBusy.value) return
+        _alphaAccessError.value = null
+        _alphaAccessBusy.value = true
+        viewModelScope.launch {
+            try {
+                updateRepository.verifyAlphaEligibility(force = true)
+            } finally {
+                _alphaAccessBusy.value = false
             }
         }
     }

@@ -12,6 +12,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Response
 import top.maimaioo.cnbapp.android.AppIdentity
+import top.maimaioo.cnbapp.android.auth.AlphaInvitationProvider
 import top.maimaioo.cnbapp.android.auth.InstallationIdProvider
 import top.maimaioo.cnbapp.android.data.model.ArtifactPayload
 import top.maimaioo.cnbapp.android.data.model.ChannelEligibility
@@ -213,17 +214,64 @@ class UpdateRepositoryTest {
         assertFalse(api.checkHeaders.contains("Authorization"))
     }
 
-    private fun repository(api: FakeUpdateApi) = UpdateRepository(
+    @Test
+    fun alphaEligibilityVerificationUsesSavedInvitation() = runBlocking {
+        val api = FakeUpdateApi(updateResponses = mutableListOf())
+        val invitation = FakeAlphaInvitationProvider("saved-invitation")
+        val updateRepository = repository(api, invitation, updateChannel = "alpha")
+
+        updateRepository.verifyAlphaEligibility()
+
+        assertEquals("saved-invitation", api.registrationRequests.single().invitationCode)
+        assertEquals(AlphaEligibilityState.Eligible, updateRepository.alphaEligibility.value)
+    }
+
+    @Test
+    fun registeringAlphaInvitationPersistsItAfterEligibilityIsConfirmed() = runBlocking {
+        val api = FakeUpdateApi(updateResponses = mutableListOf())
+        val invitation = FakeAlphaInvitationProvider()
+        val updateRepository = repository(api, invitation, updateChannel = "alpha")
+
+        updateRepository.registerAlphaInvitation("new-invitation")
+
+        assertEquals("new-invitation", invitation.value)
+        assertEquals(AlphaEligibilityState.Eligible, updateRepository.alphaEligibility.value)
+    }
+
+    private fun repository(
+        api: FakeUpdateApi,
+        invitation: AlphaInvitationProvider? = null,
+        updateChannel: String = "release",
+    ) = UpdateRepository(
         api = api,
         installationIdProvider = FixedInstallationId(),
+        alphaInvitationProvider = invitation,
         currentVersionCode = 14,
         currentVersionName = "0.1.13",
         abi = "arm64-v8a",
         allowedDownloadHosts = setOf("downloads.example.test"),
+        updateChannel = updateChannel,
     )
 
     private class FixedInstallationId : InstallationIdProvider {
         override fun getOrCreate(): String = "installation-id-123456"
+    }
+
+    private class FakeAlphaInvitationProvider(
+        initialValue: String? = null,
+    ) : AlphaInvitationProvider {
+        var value: String? = initialValue
+            private set
+
+        override fun getAlphaInvitation(): String? = value
+
+        override fun saveAlphaInvitation(value: String) {
+            this.value = value
+        }
+
+        override fun clearAlphaInvitation() {
+            value = null
+        }
     }
 
     private class FakeUpdateApi(

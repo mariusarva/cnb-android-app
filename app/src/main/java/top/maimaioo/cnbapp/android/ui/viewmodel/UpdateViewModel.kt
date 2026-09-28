@@ -227,9 +227,14 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update { it.copy(isDownloading = false, downloadProgress = 100, downloaded = true) }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
+            } catch (error: Exception) {
                 downloadedApk = null
-                _state.update { it.copy(isDownloading = false, error = "下载或校验 APK 失败") }
+                _state.update {
+                    it.copy(
+                        isDownloading = false,
+                        error = "下载或校验 APK 失败：${downloadErrorMessage(error)}",
+                    )
+                }
             }
         }
     }
@@ -271,4 +276,20 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+}
+
+private fun downloadErrorMessage(error: Exception): String = when (error.message) {
+    "APK download failed" -> "下载请求失败"
+    "APK response was empty" -> "服务器没有返回文件"
+    "APK content type mismatch" -> "服务器返回的文件类型不正确"
+    "APK size mismatch" -> "文件大小与发布信息不一致"
+    "APK exceeded the declared size" -> "文件超过发布信息声明的大小"
+    "Downloaded APK checksum mismatch" -> "文件 SHA-256 校验不一致"
+    "Downloaded file is not a valid APK" -> "下载内容不是有效 APK"
+    "APK package name mismatch" -> "APK 包名不匹配"
+    "APK version code mismatch" -> "APK 版本号不匹配"
+    "APK signing certificate is missing", "APK signing certificate mismatch" -> "APK 签名证书不匹配"
+    "APK download host is not allowed" -> "下载地址不在允许的主机范围内"
+    "Invalid APK metadata" -> "更新服务返回的 APK 信息无效"
+    else -> "请稍后重试"
 }

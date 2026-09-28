@@ -10,6 +10,12 @@ interface InstallationIdProvider {
     fun getOrCreate(): String
 }
 
+interface AlphaInvitationProvider {
+    fun getAlphaInvitation(): String?
+    fun saveAlphaInvitation(value: String)
+    fun clearAlphaInvitation()
+}
+
 internal object InstallationIdGenerator {
     private val pattern = Regex("^[A-Za-z0-9._~-]{16,128}$")
 
@@ -46,7 +52,7 @@ internal object InstallationIdGenerator {
 }
 
 /** 每次安装首次使用时生成并加密保存的公开限流维度。 */
-class InstallationIdStore(context: Context) : InstallationIdProvider {
+class InstallationIdStore(context: Context) : InstallationIdProvider, AlphaInvitationProvider {
 
     private val preferences: SharedPreferences
 
@@ -77,7 +83,29 @@ class InstallationIdStore(context: Context) : InstallationIdProvider {
         return generated
     }
 
+    @Synchronized
+    override fun getAlphaInvitation(): String? = preferences.getString(KEY_ALPHA_INVITATION, null)
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+
+    @Synchronized
+    override fun saveAlphaInvitation(value: String) {
+        val normalized = value.trim()
+        require(normalized.length in 8..128) { "Invalid Alpha invitation length" }
+        check(preferences.edit().putString(KEY_ALPHA_INVITATION, normalized).commit()) {
+            "Unable to persist Alpha invitation"
+        }
+    }
+
+    @Synchronized
+    override fun clearAlphaInvitation() {
+        check(preferences.edit().remove(KEY_ALPHA_INVITATION).commit()) {
+            "Unable to clear Alpha invitation"
+        }
+    }
+
     private companion object {
         const val KEY_INSTALLATION_ID = "installation_id"
+        const val KEY_ALPHA_INVITATION = "alpha_invitation"
     }
 }

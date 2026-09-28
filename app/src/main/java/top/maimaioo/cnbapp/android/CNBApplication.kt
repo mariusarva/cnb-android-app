@@ -63,6 +63,7 @@ class CNBApplication : Application(), ImageLoaderFactory {
         updateRepository = UpdateRepository(
             api = UpdateApiClient.create(),
             installationIdProvider = installationIdStore,
+            alphaInvitationProvider = installationIdStore,
         )
         if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
             applicationScope.launch { updateRepository.verifyAlphaEligibility() }
