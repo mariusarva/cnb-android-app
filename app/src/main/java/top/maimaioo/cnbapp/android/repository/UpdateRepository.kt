@@ -83,11 +83,17 @@ class UpdateRepository(
             }
 
             var response = checkApi(normalizedChannel)
-            if (!response.isSuccessful && response.errorCode() == "installation_required") {
+            var responseErrorCode = if (response.isSuccessful) null else response.errorCode()
+            if (responseErrorCode == "installation_required") {
                 eligibleChannels = register(cleanInvitation)
                 response = checkApi(normalizedChannel)
+                responseErrorCode = if (response.isSuccessful) null else response.errorCode()
             }
-            ensureSuccessful(response, missingReleaseChannel = normalizedChannel)
+            ensureSuccessful(
+                response,
+                missingReleaseChannel = normalizedChannel,
+                parsedErrorCode = responseErrorCode,
+            )
             val body = response.body() ?: throw InvalidUpdateManifestException()
             validateEnvelope(body, normalizedChannel)
 
@@ -195,9 +201,10 @@ class UpdateRepository(
         response: Response<T>,
         invitationRequest: Boolean = false,
         missingReleaseChannel: String? = null,
+        parsedErrorCode: String? = response.errorCode(),
     ) {
         if (response.isSuccessful) return
-        val errorCode = response.errorCode()
+        val errorCode = parsedErrorCode
         when {
             response.code() == 429 -> throw RateLimitedException(response.retryAfterSeconds())
             invitationRequest && errorCode == "invalid_invitation" -> throw InvalidInvitationException()
