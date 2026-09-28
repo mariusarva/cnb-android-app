@@ -63,6 +63,8 @@ badging_output="$(aapt dump badging "$apk_path" 2>&1)" || {
   exit 1
 }
 package_name="$(printf '%s\n' "$badging_output" | sed -n "s/^package: name='\([^']*\)'.*/\1/p" | head -n 1)"
+actual_version_code="$(printf '%s\n' "$badging_output" | sed -n "s/^package:.*versionCode='\([^']*\)'.*/\1/p" | head -n 1)"
+actual_version_name="$(printf '%s\n' "$badging_output" | sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p" | head -n 1)"
 if [ -z "$package_name" ]; then
   echo "无法从 ${variant} APK 元数据解析包名: $apk_path" >&2
   printf '%s\n' "$badging_output" >&2
@@ -71,6 +73,39 @@ fi
 if [ "$package_name" != "$expected_package" ]; then
   echo "${variant} APK 包名不匹配，期望 $expected_package，实际 $package_name" >&2
   exit 1
+fi
+
+if [ "$variant" = "release" ]; then
+  expected_version_code="${CNB_VERSION_CODE:-}"
+  expected_version_name="${CNB_VERSION_NAME:-}"
+  update_channel="${CNB_UPDATE_CHANNEL:-}"
+  [ -n "$expected_version_code" ] && [ -n "$expected_version_name" ] || {
+    echo "Release APK 校验需要 CNB_VERSION_CODE 和 CNB_VERSION_NAME" >&2
+    exit 1
+  }
+  case "$update_channel" in
+    alpha|release) ;;
+    *) echo "CNB_UPDATE_CHANNEL 必须是 alpha 或 release" >&2; exit 1 ;;
+  esac
+  [ "$actual_version_code" = "$expected_version_code" ] || {
+    echo "APK versionCode 不匹配，期望 $expected_version_code，实际 ${actual_version_code:-缺失}" >&2
+    exit 1
+  }
+  [ "$actual_version_name" = "$expected_version_name" ] || {
+    echo "APK versionName 不匹配，期望 $expected_version_name，实际 ${actual_version_name:-缺失}" >&2
+    exit 1
+  }
+  if [ "$update_channel" = "alpha" ]; then
+    printf '%s' "$expected_version_name" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-alpha\.[0-9]+$' || {
+      echo "Alpha versionName 必须使用 X.Y.Z-alpha.N 格式" >&2
+      exit 1
+    }
+  else
+    printf '%s' "$expected_version_name" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || {
+      echo "Release versionName 必须与 vX.Y.Z tag 对应" >&2
+      exit 1
+    }
+  fi
 fi
 
 generated_build_config() {
@@ -144,4 +179,4 @@ if [ "$variant" = "release" ]; then
   fi
 fi
 
-echo "Verified $variant APK: $apk_path ($package_name)"
+echo "Verified $variant APK: $apk_path ($package_name $actual_version_name/$actual_version_code)"

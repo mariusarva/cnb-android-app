@@ -20,6 +20,7 @@ RUN apt-get update \
         ca-certificates \
         curl \
         git \
+        jq \
         openjdk-17-jdk-headless \
         unzip \
     && rm -rf /var/lib/apt/lists/*

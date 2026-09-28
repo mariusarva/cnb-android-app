@@ -1,122 +1,237 @@
 package top.maimaioo.cnbapp.android.repository
 
-import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.AppIdentity
-import top.maimaioo.cnbapp.android.data.local.UpdateGrantStore
-import top.maimaioo.cnbapp.android.data.model.UpdateCheckRequest
+import android.os.Build
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import retrofit2.Response
+import top.maimaioo.cnbapp.android.BuildConfig
+import top.maimaioo.cnbapp.android.auth.InstallationIdProvider
+import top.maimaioo.cnbapp.android.data.model.InstallationRegistrationRequest
+import top.maimaioo.cnbapp.android.data.model.InstallationRegistrationResponse
 import top.maimaioo.cnbapp.android.data.model.UpdateCheckResponse
 import top.maimaioo.cnbapp.android.data.model.UpdateInfo
 import top.maimaioo.cnbapp.android.network.UpdateApiService
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
-import retrofit2.HttpException
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 sealed interface UpdateCheckResult {
-    data class UpToDate(val channel: String) : UpdateCheckResult
-    data class Available(val update: UpdateInfo) : UpdateCheckResult
+    val eligibleChannels: Set<String>
+
+    data class UpToDate(
+        val channel: String,
+        override val eligibleChannels: Set<String>,
+    ) : UpdateCheckResult
+
+    data class Available(
+        val update: UpdateInfo,
+        override val eligibleChannels: Set<String>,
+    ) : UpdateCheckResult
 }
 
-class UpdateAccessRequiredException : IOException("Update access grant is required")
+class InvalidInvitationException : IOException("Invitation is not valid")
+
+class ChannelNotAllowedException(
+    val eligibleChannels: Set<String>,
+) : IOException("Installation is not eligible for the selected channel")
+
+class RateLimitedException(
+    val retryAfterSeconds: Long,
+) : IOException("Update service rate limit reached")
 
 class InvalidUpdateManifestException : IOException("Invalid update manifest")
 
 class UpdateRepository(
     private val api: UpdateApiService,
-    private val grantStore: UpdateGrantStore,
-    private val currentVersionCode: Int = BuildConfig.VERSION_CODE,
+    private val installationIdProvider: InstallationIdProvider,
+    private val currentVersionCode: Long = BuildConfig.VERSION_CODE.toLong(),
+    private val currentVersionName: String = BuildConfig.VERSION_NAME,
     private val appId: String = AppIdentity.cnbAppId,
+    private val packageName: String = BuildConfig.APPLICATION_ID,
+    private val abi: String = Build.SUPPORTED_ABIS.firstOrNull().orEmpty(),
+    private val allowedDownloadHosts: Set<String> = BuildConfig.CNB_UPDATE_DOWNLOAD_HOSTS
+        .split(',')
+        .map(String::trim)
+        .filter(String::isNotEmpty)
+        .map { it.lowercase(Locale.ROOT) }
+        .toSet(),
 ) {
+    private val json = Json { ignoreUnknownKeys = true }
 
-    fun hasGrant(): Boolean = !grantStore.grantToken.isNullOrBlank()
+    suspend fun check(channel: String, invitationCode: String? = null): UpdateCheckResult =
+        withContext(Dispatchers.IO) {
+            val normalizedChannel = channel.trim().lowercase(Locale.ROOT)
+            if (normalizedChannel !in ALLOWED_CHANNELS) throw InvalidUpdateManifestException()
+            val cleanInvitation = invitationCode?.trim()?.takeIf(String::isNotEmpty)
+            var registration = register(cleanInvitation)
+            if (normalizedChannel !in registration.eligibleChannels) {
+                throw ChannelNotAllowedException(registration.eligibleChannels)
+            }
 
-    fun clearGrant() = grantStore.clear()
+            var response = checkApi(normalizedChannel)
+            if (!response.isSuccessful && response.errorCode() == "installation_required") {
+                registration = register(cleanInvitation)
+                response = checkApi(normalizedChannel)
+            }
+            ensureSuccessful(response)
+            val body = response.body() ?: throw InvalidUpdateManifestException()
+            validateEnvelope(body, normalizedChannel)
 
-    suspend fun check(inviteCode: String? = null): UpdateCheckResult = withContext(Dispatchers.IO) {
-        val cleanInviteCode = inviteCode?.trim()?.takeIf(String::isNotEmpty)
-        val authorization = grantStore.grantToken
-            ?.takeIf(String::isNotBlank)
-            ?.let { "Bearer $it" }
+            val release = body.update.release
+            if (!body.update.available || release == null || release.versionCode <= currentVersionCode) {
+                return@withContext UpdateCheckResult.UpToDate(
+                    normalizedChannel,
+                    registration.eligibleChannels,
+                )
+            }
 
-        val request = UpdateCheckRequest(
-            packageName = BuildConfig.APPLICATION_ID,
-            versionCode = currentVersionCode,
-            inviteCode = cleanInviteCode,
+            UpdateCheckResult.Available(
+                release.toUpdateInfo(normalizedChannel, body.packageName, body.update.required),
+                registration.eligibleChannels,
+            )
+        }
+
+    private suspend fun register(invitationCode: String?): InstallationRegistrationResponse {
+        val installationId = installationIdProvider.getOrCreate()
+        val response = api.registerInstallation(
+            appId = appId,
+            appHeader = appId,
+            installationId = installationId,
+            request = InstallationRegistrationRequest(
+                packageName = packageName,
+                versionCode = currentVersionCode,
+                versionName = currentVersionName,
+                abi = abi.takeIf(String::isNotBlank),
+                invitationCode = invitationCode,
+            ),
         )
-        val response = try {
-            api.check(appId = appId, authorization = authorization, request = request)
-        } catch (error: HttpException) {
-            if (error.code() == 401 || error.code() == 403) {
-                grantStore.clear()
-                if (cleanInviteCode != null) {
-                    try {
-                        return@withContext checkWithoutGrant(request)
-                    } catch (_: HttpException) {
-                        throw UpdateAccessRequiredException()
-                    }
-                }
-                throw UpdateAccessRequiredException()
-            }
-            throw IOException("Update service request failed", error)
+        ensureSuccessful(response, invitationRequest = invitationCode != null)
+        val body = response.body() ?: throw IOException("Update service returned an empty response")
+        if (body.appId != appId || body.installationStatus != "active") {
+            throw IOException("Update service registration response is invalid")
         }
-
-        response.grantToken
-            ?.takeIf(String::isNotBlank)
-            ?.let { grantStore.grantToken = it }
-
-        if (!response.available || response.versionCode <= currentVersionCode) {
-            return@withContext UpdateCheckResult.UpToDate(response.channel.safeChannel())
-        }
-
-        UpdateCheckResult.Available(response.toUpdateInfo())
+        return body.copy(
+            eligibleChannels = body.eligibleChannels
+                .filter { it.channel in ALLOWED_CHANNELS }
+                .distinctBy { it.channel },
+        )
     }
 
-    private suspend fun checkWithoutGrant(request: UpdateCheckRequest): UpdateCheckResult {
-        val response = try {
-            api.check(appId = appId, authorization = null, request = request)
-        } catch (error: HttpException) {
-            if (error.code() == 401 || error.code() == 403) {
-                throw UpdateAccessRequiredException()
-            }
-            throw IOException("Update service request failed", error)
+    private suspend fun checkApi(channel: String): Response<UpdateCheckResponse> = api.check(
+        appId = appId,
+        appHeader = appId,
+        installationId = installationIdProvider.getOrCreate(),
+        platform = PLATFORM,
+        channel = channel,
+        versionCode = currentVersionCode,
+        abi = abi.takeIf(String::isNotBlank),
+    )
+
+    private fun validateEnvelope(response: UpdateCheckResponse, requestedChannel: String) {
+        if (response.schemaVersion != 1 || response.appId != appId ||
+            response.packageName != packageName || response.platform != PLATFORM ||
+            response.channel != requestedChannel || !response.channelEligible ||
+            response.currentVersionCode != currentVersionCode
+        ) {
+            throw InvalidUpdateManifestException()
         }
-        response.grantToken
-            ?.takeIf(String::isNotBlank)
-            ?.let { grantStore.grantToken = it }
-        if (!response.available || response.versionCode <= currentVersionCode) {
-            return UpdateCheckResult.UpToDate(response.channel.safeChannel())
-        }
-        return UpdateCheckResult.Available(response.toUpdateInfo())
     }
 
-    private fun UpdateCheckResponse.toUpdateInfo(): UpdateInfo {
-        val url = downloadUrl?.toHttpUrlOrNull()
-        val checksum = sha256?.trim()?.lowercase()
-        if (versionCode <= 0 || versionName.isNullOrBlank() || url == null || !url.isHttps ||
-            checksum == null || !checksum.matches(SHA256_PATTERN)
+    private fun top.maimaioo.cnbapp.android.data.model.ReleasePayload.toUpdateInfo(
+        channel: String,
+        responsePackageName: String,
+        required: Boolean,
+    ): UpdateInfo {
+        val url = artifact.url.toHttpUrlOrNull()
+        val checksum = artifact.sha256.trim().lowercase(Locale.ROOT)
+        val certificates = certificateSha256.map { it.normalizeSha256() }
+        if (versionCode <= currentVersionCode || versionName.isBlank() || releaseId.isBlank() ||
+            responsePackageName != packageName || url == null || !url.isHttps ||
+            url.port != 443 || url.username.isNotEmpty() || url.password.isNotEmpty() ||
+            url.host.lowercase(Locale.ROOT) !in allowedDownloadHosts ||
+            artifact.sizeBytes <= 0L || artifact.sizeBytes > MAX_APK_SIZE_BYTES ||
+            !checksum.matches(SHA256_PATTERN) ||
+            artifact.contentType.substringBefore(';').trim().lowercase(Locale.ROOT) != APK_CONTENT_TYPE ||
+            certificates.isEmpty() || certificates.any { !it.matches(SHA256_PATTERN) }
         ) {
             throw InvalidUpdateManifestException()
         }
 
         return UpdateInfo(
-            channel = channel.safeChannel(),
+            channel = channel,
+            required = required,
+            releaseId = releaseId,
+            packageName = responsePackageName,
             versionName = versionName,
             versionCode = versionCode,
-            releaseName = releaseName?.takeIf(String::isNotBlank) ?: "CNB App $versionName",
-            releaseNotes = releaseNotes.orEmpty(),
+            releaseNotes = notes,
             downloadUrl = url.toString(),
             sha256 = checksum,
-            size = size,
+            sizeBytes = artifact.sizeBytes,
+            contentType = APK_CONTENT_TYPE,
+            certificateSha256 = certificates.toSet(),
         )
     }
 
-    private fun String.safeChannel(): String = lowercase()
-        .takeIf { it in ALLOWED_CHANNELS }
-        ?: "stable"
+    private fun String.normalizeSha256(): String = trim()
+        .replace(":", "")
+        .lowercase(Locale.ROOT)
+
+    private fun <T> ensureSuccessful(
+        response: Response<T>,
+        invitationRequest: Boolean = false,
+    ) {
+        if (response.isSuccessful) return
+        val errorCode = response.errorCode()
+        when {
+            response.code() == 429 -> throw RateLimitedException(response.retryAfterSeconds())
+            invitationRequest && errorCode == "invalid_invitation" -> throw InvalidInvitationException()
+            errorCode == "channel_not_allowed" -> throw ChannelNotAllowedException(emptySet())
+            else -> throw IOException("Update service request failed (${response.code()})")
+        }
+    }
+
+    private fun <T> Response<T>.errorCode(): String? = try {
+        errorBody()?.string()?.let { json.decodeFromString<ApiErrorBody>(it).error }
+    } catch (_: Exception) {
+        null
+    }
+
+    private fun <T> Response<T>.retryAfterSeconds(): Long {
+        val raw = headers()["Retry-After"]?.trim() ?: return DEFAULT_RETRY_AFTER_SECONDS
+        raw.toLongOrNull()?.let { return it.coerceIn(1L, MAX_RETRY_AFTER_SECONDS) }
+        return try {
+            val format = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("GMT")
+                isLenient = false
+            }
+            ((format.parse(raw)?.time ?: Date().time) - Date().time)
+                .coerceAtLeast(1_000L)
+                .let { (it + 999L) / 1_000L }
+                .coerceAtMost(MAX_RETRY_AFTER_SECONDS)
+        } catch (_: Exception) {
+            DEFAULT_RETRY_AFTER_SECONDS
+        }
+    }
 
     private companion object {
+        const val PLATFORM = "android"
+        const val APK_CONTENT_TYPE = "application/vnd.android.package-archive"
+        const val MAX_APK_SIZE_BYTES = 512L * 1024L * 1024L
+        const val DEFAULT_RETRY_AFTER_SECONDS = 30L
+        const val MAX_RETRY_AFTER_SECONDS = 3_600L
         val SHA256_PATTERN = Regex("[a-f0-9]{64}")
-        val ALLOWED_CHANNELS = setOf("stable", "alpha", "debug")
+        val ALLOWED_CHANNELS = setOf("release", "alpha")
     }
 }
+
+@Serializable
+private data class ApiErrorBody(
+    val error: String = "",
+)

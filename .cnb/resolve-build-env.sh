@@ -1,6 +1,6 @@
 #!/bin/sh
 # 统一解析并导出构建所需的 OAuth mode / 可选 public client_id / API base url。
-# CI 还会从受控密钥仓库解码 Debug/Release 共用的固定签名 keystore。
+# CI 还会从受控密钥仓库解码 Alpha/Release 共用的固定签名 keystore。
 #
 # 背景：共享配置仓库 env.cnbapp.yml 通过 imports 注入的变量可以是
 # ANDROID_APP_ID（多平台共享配置的推荐命名）或 APP_ID、
@@ -175,6 +175,9 @@ case "$CNB_UPDATE_API_BASE_URL" in
     ;;
 esac
 CNB_UPDATE_API_BASE_URL="${CNB_UPDATE_API_BASE_URL%/}/"
+
+CNB_UPDATE_DOWNLOAD_HOSTS="$(_CNB_resolve_var \
+  UPDATE_DOWNLOAD_HOSTS CNB_UPDATE_DOWNLOAD_HOSTS APP_UPDATE_DOWNLOAD_HOSTS)" || CNB_UPDATE_DOWNLOAD_HOSTS=""
 
 case "$CNB_AUTH_SERVICE_BASE_URL" in
   https://?*) ;;
@@ -397,10 +400,10 @@ _CNB_export_signing_fingerprint() {
 }
 
 case "$CNB_ENV_STAGE" in
-  cd-debug-build|test-and-release-build)
+  cd-debug-build|cd-alpha-build|cd-release-build|test-and-release-build)
     _CNB_require_stable_signing
     ;;
-  verify-debug-package|verify-release-package|rename-debug-apk|rename-release-apk|rebuild-release-apk-for-upload)
+  verify-debug-package|verify-release-package|verify-alpha-package|rename-debug-apk|rename-release-apk|rename-alpha-apk|publish-release-metadata|rebuild-release-apk-for-upload)
     _CNB_require_stable_signing
     _CNB_export_signing_fingerprint
     ;;
@@ -411,6 +414,7 @@ export CNB_OAUTH_MODE
 export CNB_OAUTH_CLIENT_ID
 export CNB_APP_ID
 export CNB_UPDATE_API_BASE_URL
+export CNB_UPDATE_DOWNLOAD_HOSTS
 export CNB_AUTH_SERVICE_BASE_URL
 
 unset _candidate _value

@@ -160,6 +160,54 @@ require(cnbHasStableSigning || listOf(
 
 fun String.asBuildConfigString(): String =
     "\"${replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n").replace("\r", "\\r")}\""
+
+val cnbVersionName = providers.gradleProperty("CNB_VERSION_NAME")
+    .orElse(providers.environmentVariable("CNB_VERSION_NAME"))
+    .orElse("0.1.13")
+    .get()
+    .trim()
+val cnbSemVer = Regex(
+    """^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$""",
+).matchEntire(cnbVersionName)
+require(cnbSemVer != null) {
+    "CNB_VERSION_NAME 必须是标准 SemVer，例如 0.1.15-alpha.1 或 0.1.15"
+}
+require(cnbSemVer.groupValues[4]
+    .takeIf(String::isNotEmpty)
+    ?.split('.')
+    ?.all { identifier ->
+        !identifier.all(Char::isDigit) || identifier == "0" || !identifier.startsWith('0')
+    } != false
+) {
+    "CNB_VERSION_NAME 的数字 prerelease 标识符不能有前导零"
+}
+
+val cnbVersionCode = providers.gradleProperty("CNB_VERSION_CODE")
+    .orElse(providers.environmentVariable("CNB_VERSION_CODE"))
+    .orElse("14")
+    .get()
+    .toIntOrNull()
+    ?: throw GradleException("CNB_VERSION_CODE 必须是 Android 支持范围内的正整数")
+require(cnbVersionCode in 1..2_100_000_000) {
+    "CNB_VERSION_CODE 必须在 1 到 2100000000 之间"
+}
+
+val cnbUpdateDownloadHosts = providers.gradleProperty("CNB_UPDATE_DOWNLOAD_HOSTS")
+    .orElse(providers.environmentVariable("CNB_UPDATE_DOWNLOAD_HOSTS"))
+    .orElse("")
+    .get()
+    .split(',')
+    .map(String::trim)
+    .filter(String::isNotEmpty)
+    .map(String::lowercase)
+    .distinct()
+require(cnbUpdateDownloadHosts.all {
+    it.matches(Regex("^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")) &&
+        !it.contains("..")
+}) {
+    "CNB_UPDATE_DOWNLOAD_HOSTS 必须是逗号分隔的精确主机名，不包含协议、路径或端口"
+}
+
 android {
     namespace = "top.maimaioo.cnbapp.android"
     compileSdk = 34
@@ -168,8 +216,8 @@ android {
         applicationId = "top.maimaioo.cnbapp.android"
         minSdk = 24
         targetSdk = 34
-        versionCode = 14
-        versionName = "0.1.13"
+        versionCode = cnbVersionCode
+        versionName = cnbVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -186,6 +234,11 @@ android {
         buildConfigField("String", "CNB_WEB_BASE_URL", "\"https://cnb.cool\"")
         buildConfigField("String", "CNB_AUTH_SERVICE_BASE_URL", cnbAuthServiceBaseUrl.asBuildConfigString())
         buildConfigField("String", "CNB_UPDATE_API_BASE_URL", cnbUpdateApiBaseUrl.asBuildConfigString())
+        buildConfigField(
+            "String",
+            "CNB_UPDATE_DOWNLOAD_HOSTS",
+            cnbUpdateDownloadHosts.joinToString(",").asBuildConfigString(),
+        )
     }
 
     signingConfigs {

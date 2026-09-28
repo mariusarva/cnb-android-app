@@ -7,8 +7,10 @@ import androidx.lifecycle.viewModelScope
 import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.UpdateInfo
+import top.maimaioo.cnbapp.android.repository.ChannelNotAllowedException
+import top.maimaioo.cnbapp.android.repository.InvalidInvitationException
 import top.maimaioo.cnbapp.android.repository.InvalidUpdateManifestException
-import top.maimaioo.cnbapp.android.repository.UpdateAccessRequiredException
+import top.maimaioo.cnbapp.android.repository.RateLimitedException
 import top.maimaioo.cnbapp.android.repository.UpdateCheckResult
 import top.maimaioo.cnbapp.android.update.ApkDownloader
 import top.maimaioo.cnbapp.android.update.ApkInstaller
@@ -18,6 +20,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
@@ -28,11 +32,12 @@ data class UpdateUiState(
     val isChecking: Boolean = false,
     val isDownloading: Boolean = false,
     val downloadProgress: Int = 0,
-    val channel: String = "stable",
+    val selectedChannel: String = "release",
+    val eligibleChannels: Set<String> = emptySet(),
     val update: UpdateInfo? = null,
     val downloaded: Boolean = false,
-    val hasGrant: Boolean = false,
     val upToDate: Boolean = false,
+    val retryAfterSeconds: Long = 0L,
     val error: String? = null,
 )
 
@@ -40,17 +45,41 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repository = (app as CNBApplication).updateRepository
     private val downloader = ApkDownloader(app)
-    private val _state = MutableStateFlow(UpdateUiState(hasGrant = repository.hasGrant()))
+    private val _state = MutableStateFlow(UpdateUiState())
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
-    private var latestUpdate: UpdateInfo? = null
     private var downloadedApk: File? = null
+    private var retryUntilMillis = 0L
+    private var retryCountdownJob: Job? = null
 
     init {
         checkForUpdates()
     }
 
-    fun checkForUpdates(inviteCode: String? = null) {
-        if (_state.value.isChecking || _state.value.isDownloading) return
+    fun selectChannel(channel: String) {
+        if (channel !in setOf("release", "alpha")) return
+        if (_state.value.isChecking || _state.value.isDownloading || _state.value.update?.required == true) return
+        _state.update {
+            it.copy(
+                selectedChannel = channel,
+                error = null,
+                update = null,
+                upToDate = false,
+                downloaded = false,
+            )
+        }
+        downloadedApk?.delete()
+        downloadedApk = null
+        if (channel in _state.value.eligibleChannels) {
+            checkForUpdates(channel)
+        } else {
+            _state.update {
+                it.copy(error = if (channel == "alpha") "Alpha 通道需要先登记邀请码" else "当前安装实例无法使用 Release 通道")
+            }
+        }
+    }
+
+    fun checkForUpdates(channel: String = _state.value.selectedChannel, invitationCode: String? = null) {
+        if (_state.value.isChecking || _state.value.isDownloading || _state.value.retryAfterSeconds > 0L) return
         viewModelScope.launch {
             _state.update {
                 it.copy(
@@ -59,21 +88,20 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
                     update = null,
                     downloaded = false,
                     upToDate = false,
-                    hasGrant = repository.hasGrant(),
+                    selectedChannel = channel,
                 )
             }
-            latestUpdate = null
+            downloadedApk?.delete()
             downloadedApk = null
             try {
-                when (val result = repository.check(inviteCode)) {
+                when (val result = repository.check(channel, invitationCode)) {
                     is UpdateCheckResult.Available -> {
-                        latestUpdate = result.update
                         _state.update {
                             it.copy(
                                 isChecking = false,
-                                channel = result.update.channel,
+                                selectedChannel = result.update.channel,
+                                eligibleChannels = result.eligibleChannels,
                                 update = result.update,
-                                hasGrant = repository.hasGrant(),
                             )
                         }
                     }
@@ -81,25 +109,25 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
                         _state.update {
                             it.copy(
                                 isChecking = false,
-                                channel = result.channel,
+                                selectedChannel = result.channel,
+                                eligibleChannels = result.eligibleChannels,
                                 upToDate = true,
-                                hasGrant = repository.hasGrant(),
                             )
                         }
                     }
                 }
-            } catch (_: UpdateAccessRequiredException) {
+            } catch (error: ChannelNotAllowedException) {
                 _state.update {
                     it.copy(
                         isChecking = false,
-                        hasGrant = false,
-                        error = if (inviteCode.isNullOrBlank()) {
-                            "Alpha / Debug 授权已过期，请重新输入邀请码"
-                        } else {
-                            "邀请码无效或已过期"
-                        },
+                        eligibleChannels = error.eligibleChannels.ifEmpty { it.eligibleChannels },
+                        error = "当前安装实例没有 ${channel.uppercase()} 通道资格，请登记邀请码",
                     )
                 }
+            } catch (_: InvalidInvitationException) {
+                _state.update { it.copy(isChecking = false, error = "邀请码无效或当前不可用，请重新输入") }
+            } catch (error: RateLimitedException) {
+                startRetryCountdown(error.retryAfterSeconds)
             } catch (_: InvalidUpdateManifestException) {
                 _state.update { it.copy(isChecking = false, error = "更新服务返回了无效的 APK 信息") }
             } catch (_: IOException) {
@@ -113,7 +141,7 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun downloadUpdate() {
-        val update = latestUpdate ?: return
+        val update = _state.value.update ?: return
         if (_state.value.isDownloading) return
         viewModelScope.launch {
             _state.update { it.copy(isDownloading = true, downloadProgress = 0, error = null) }
@@ -136,6 +164,26 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun startRetryCountdown(seconds: Long) {
+        retryUntilMillis = System.currentTimeMillis() + seconds * 1_000L
+        retryCountdownJob?.cancel()
+        retryCountdownJob = viewModelScope.launch {
+            while (true) {
+                val remaining = ((retryUntilMillis - System.currentTimeMillis() + 999L) / 1_000L)
+                    .coerceAtLeast(0L)
+                _state.update {
+                    it.copy(
+                        isChecking = false,
+                        retryAfterSeconds = remaining,
+                        error = if (remaining > 0L) "请求过于频繁，请在 ${remaining} 秒后重试" else null,
+                    )
+                }
+                if (remaining == 0L) break
+                delay(1_000L)
+            }
+        }
+    }
+
     fun install(context: Context): InstallResult? {
         val apk = downloadedApk ?: return null
         return try {
@@ -153,11 +201,4 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun clearGrant() {
-        repository.clearGrant()
-        latestUpdate = null
-        downloadedApk = null
-        _state.update { it.copy(hasGrant = false, update = null, downloaded = false) }
-        checkForUpdates()
-    }
 }

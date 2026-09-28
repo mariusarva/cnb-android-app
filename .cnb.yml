@@ -1,52 +1,8 @@
-# CNB 云原生构建流水线
-#
-# OAuth 模式默认是 AuthService Broker。构建时由 OAUTH_MODE/CNB_OAUTH_MODE
-# 选择 broker 或 public_client；public_client 只能通过显式的 OAUTH_MODE
-# 配置启用，并且 CNB 应用必须明确登记
-# token_endpoint_auth_method=none。
-# OAUTH_AUTH_STYLE=none/basic/body 仅作为旧配置兼容映射，不作为新配置写法。
-#
-# 触发策略：
-# - Pull Request：仅执行 CI，验证预合并代码，不打包 APK
-# - main push：合并后的主分支仅执行 CI
-# - 非 main 分支 push：执行 CI，并构建、校验、附加最新 Debug APK
-# - Tag push：执行 Release CI/CD，使用与 Debug 相同的固定签名创建 Release 并上传 APK
-# - Android 构建镜像：由 .cnb/Dockerfile 在流水线中自行构建
-# - vscode：使用默认开发环境配置
-#
-# 构建变量：CNB_APP_ID、CNB_OAUTH_MODE、CNB_OAUTH_CLIENT_ID（仅 public_client）、
-# CNB_AUTH_SERVICE_BASE_URL、CNB_UPDATE_API_BASE_URL；Broker 模式必须提供
-# CNB_AUTH_SERVICE_BASE_URL。非 main Debug CD 和 Tag Release CD 都必须从受控
-# 密钥仓库注入同一套固定 Android 签名配置，保证同包名 APK 可以覆盖安装。
-# tag_push 必须有权限读取这些变量；证书指纹可由 keystore 自动计算。
-# 受控配置仓库 env.cnbapp.yml 里可存 ANDROID_APP_ID（推荐）或 APP_ID，及
-# OAUTH_MODE / OAUTH_CLIENT_ID /
-# AUTH_SERVICE_BASE_URL / UPDATE_API_BASE_URL
-# （CNB_ 是系统内置变量前缀，所以密钥文件里不带前缀），由 imports 注入到每个
-# pipeline 的 stage 环境；跑 Gradle 前统一按
-#   CNB_ENV_STAGE=<stage 名>
-#   . ./.cnb/resolve-build-env.sh
-# 的方式 source 它，把两者映射成 Gradle 约定的 CNB_* 名字。不要把真实值写入此文件。
-# 必须用 CNB_ENV_STAGE=<stage> 赋值传参：Debian 的 /bin/sh 是 dash，POSIX 不保证
-# `.` 内建命令支持位置参数，dash 会把 `. ./resolve-build-env.sh <stage>` 里的
-# <stage> 静默丢掉（bash 支持，所以本机用 bash 复现不出来）。赋值传参在 dash/bash
-# 下行为一致，resolve-build-env.sh 同时保留了位置参数兼容，两种写法都能用。
-# Android 仓库引用的配置文件不得包含 CNB client_secret、TOTP 或 Broker 固定 token；
-# AuthService 的服务端凭据必须使用独立的服务端环境配置。
-#
-# 为什么必须用 source 而不是 `VAR=$(fn ...)`：命令替换是子 shell，里面 export
-# 的变量不会回传父 shell，打包阶段就拿不到模式配置。
-#
-# 排障提示：日志出现 "未找到 APP_ID/client_id" 时，resolve-build-env.sh 会列出当前
-# stage 真实可见的变量名（仅名字，不外泄值）。若变量名都对却没注入，去查密钥
-# 文件的引用鉴权：未声明 allow_slugs 时，只有密钥仓库管理员/负责人触发的流水线
-# 才有权引用，其他人触发会静默拿不到变量。
-#
-# 三道防线保证模式边界一致：Gradle 顶层校验、verify-apk.sh 校验最终
-# BuildConfig、打包 stage 失败即终止后续上传。
-#
-# 注意：client_id 注入正确并不等于能登录成功——登录能否走通还取决于
-# 客户端使用的 OAuth 模式与服务端端点是否一致（当前为设备授权，见 README）。
+# Android CI/CD. Non-main branch pushes publish Alpha when Android app/build files change; vX.Y.Z tags publish Release.
+# Release attachments are permanent because the attachments plugin defaults ttl=0.
+# The shared CNB env file must provide app/OAuth/signing config, UPDATE_DOWNLOAD_HOSTS,
+# CNB_ALPHA_VERSION_BASE, and AUTHSERVICE_RELEASE_PUBLISH_TOKEN for trusted CD events.
+# Auth-Service allocates a globally monotonic versionCode before each signed build.
 
 main:
   pull_request:
@@ -57,8 +13,6 @@ main:
         image: debian:bookworm-slim
         volumes:
           - main:/root/.gradle:copy-on-write-read-only
-      imports:
-        - https://cnb.cool/wuyin.keji/Project/api-token-key/-/blob/main/env.cnbapp.yml
       stages:
         - name: prepare-gradle-cache
           type: docker:cache
@@ -84,12 +38,11 @@ main:
               - app/build.gradle.kts
           exports:
             name: ANDROID_BUILD_IMAGE
-        - name: ci-tests
+        - name: unit-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            # dash 的 . 不支持位置参数，用 CNB_ENV_STAGE 赋值传参（dash/bash 行为一致）
-            CNB_ENV_STAGE=ci-tests
-            . ./.cnb/resolve-build-env.sh
+            CNB_SKIP_BUILD_CONFIG_VALIDATION=true
+            CNB_SKIP_OAUTH_CLIENT_ID_CHECK=true
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
   push:
@@ -100,8 +53,6 @@ main:
         image: debian:bookworm-slim
         volumes:
           - main:/root/.gradle:copy-on-write
-      imports:
-        - https://cnb.cool/wuyin.keji/Project/api-token-key/-/blob/main/env.cnbapp.yml
       stages:
         - name: prepare-gradle-cache
           type: docker:cache
@@ -127,12 +78,11 @@ main:
               - app/build.gradle.kts
           exports:
             name: ANDROID_BUILD_IMAGE
-        - name: ci-tests
+        - name: unit-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            # dash 的 . 不支持位置参数，用 CNB_ENV_STAGE 赋值传参（dash/bash 行为一致）
-            CNB_ENV_STAGE=ci-tests
-            . ./.cnb/resolve-build-env.sh
+            CNB_SKIP_BUILD_CONFIG_VALIDATION=true
+            CNB_SKIP_OAUTH_CLIENT_ID_CHECK=true
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
 
 $:
@@ -143,8 +93,16 @@ $:
         - vscode
         - docker
 
+"**/!(main)":
   push:
-    - name: development-ci-cd
+    - name: alpha-cd
+      ifModify:
+        - "app/**"
+        - build.gradle.kts
+        - settings.gradle.kts
+        - gradle.properties
+        - "gradle/**"
+        - gradlew
       runner:
         cpus: 8
       docker:
@@ -178,47 +136,75 @@ $:
               - app/build.gradle.kts
           exports:
             name: ANDROID_BUILD_IMAGE
-        - name: ci-tests
+        - name: alpha-unit-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
-            # dash 的 . 不支持位置参数，用 CNB_ENV_STAGE 赋值传参（dash/bash 行为一致）
-            CNB_ENV_STAGE=ci-tests
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
+            CNB_ENV_STAGE=alpha-unit-tests
             . ./.cnb/resolve-build-env.sh
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
-        - name: cd-debug-build
+        - name: prepare-alpha-version
           image: $ANDROID_BUILD_IMAGE
           script: |
-            # 与 ci-tests 使用同一套解析逻辑，保证打包阶段拿到 OAuth mode
-            # dash 的 . 不支持位置参数，用 CNB_ENV_STAGE 赋值传参（dash/bash 行为一致）
-            CNB_ENV_STAGE=cd-debug-build
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
+            CNB_ENV_STAGE=cd-alpha-build
             . ./.cnb/resolve-build-env.sh
-            ./.cnb/run-with-log-upload.sh ./gradlew assembleDebug --no-daemon --stacktrace
-        - name: verify-debug-package
+            ./.cnb/run-with-log-upload.sh ./.cnb/prepare-release.sh alpha
+        - name: build-alpha-apk
           image: $ANDROID_BUILD_IMAGE
           script: |
-            # dash 的 . 不支持位置参数，用 CNB_ENV_STAGE 赋值传参（dash/bash 行为一致）
-            CNB_ENV_STAGE=verify-debug-package
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
+            CNB_ENV_STAGE=cd-alpha-build
             . ./.cnb/resolve-build-env.sh
-            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh app/build/outputs/apk/debug/app-debug.apk debug
-        - name: rename-debug-apk
+            . ./.cnb/release.env
+            ./.cnb/run-with-log-upload.sh ./gradlew assembleRelease -PCNB_VERSION_NAME="$CNB_VERSION_NAME" -PCNB_VERSION_CODE="$CNB_VERSION_CODE" --no-daemon --stacktrace
+        - name: verify-alpha-apk
           image: $ANDROID_BUILD_IMAGE
           script: |
-            # dash 的 . 不支持位置参数，用 CNB_ENV_STAGE 赋值传参（dash/bash 行为一致）
-            CNB_ENV_STAGE=rename-debug-apk
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
+            CNB_ENV_STAGE=verify-alpha-package
             . ./.cnb/resolve-build-env.sh
-            VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
-            APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-            TARGET_PATH="cnb-android-app-v${VERSION}-debug-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
+            . ./.cnb/release.env
+            APK_PATH="$(./.cnb/find-apk.sh release)"
+            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$APK_PATH" release
+        - name: name-alpha-apk
+          image: $ANDROID_BUILD_IMAGE
+          script: |
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
+            CNB_ENV_STAGE=rename-alpha-apk
+            . ./.cnb/resolve-build-env.sh
+            . ./.cnb/release.env
+            APK_PATH="$(./.cnb/find-apk.sh release)"
+            TARGET_PATH="cnb-android-app-v${CNB_VERSION_NAME}-alpha-${CNB_COMMIT_SHORT}.apk"
             mv "$APK_PATH" "$TARGET_PATH"
-            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$TARGET_PATH" debug
-        - name: upload-debug-apk
+            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$TARGET_PATH" release
+        - name: create-alpha-release
+          type: git:release
+          options:
+            tag: v$CNB_ALPHA_VERSION_BASE-alpha
+            title: CNB Android App $CNB_ALPHA_VERSION_BASE Alpha
+            descriptionFromFile: .cnb/release-description.md
+            overlying: true
+            preRelease: true
+            latest: false
+        - name: upload-alpha-apk
           image: cnbcool/attachments:latest
           settings:
+            tag: v$CNB_ALPHA_VERSION_BASE-alpha
             attachments:
-              - 'cnb-android-app-v*-debug-*-*.apk'
+              - 'cnb-android-app-v*-alpha-*.apk'
+        - name: publish-alpha-metadata
+          image: $ANDROID_BUILD_IMAGE
+          script: |
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
+            CNB_ENV_STAGE=publish-release-metadata
+            . ./.cnb/resolve-build-env.sh
+            . ./.cnb/release.env
+            ./.cnb/run-with-log-upload.sh ./.cnb/publish-release-metadata.sh
 
+"v*":
   tag_push:
-    - name: tagged-release
+    - name: release-cd
       runner:
         cpus: 8
       docker:
@@ -252,62 +238,67 @@ $:
               - app/build.gradle.kts
           exports:
             name: ANDROID_BUILD_IMAGE
-        - name: test-and-release-build
+        - name: release-unit-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
-            # dash 的 . 不支持位置参数，用 CNB_ENV_STAGE 赋值传参（dash/bash 行为一致）
-            CNB_ENV_STAGE=test-and-release-build
+            CNB_ENV_STAGE=release-unit-tests
             . ./.cnb/resolve-build-env.sh
-            ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest assembleRelease --no-daemon --stacktrace
-        - name: verify-release-package
+            ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
+        - name: prepare-release-version
           image: $ANDROID_BUILD_IMAGE
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
-            # dash 的 . 不支持位置参数，用 CNB_ENV_STAGE 赋值传参（dash/bash 行为一致）
+            CNB_ENV_STAGE=cd-release-build
+            . ./.cnb/resolve-build-env.sh
+            ./.cnb/run-with-log-upload.sh ./.cnb/prepare-release.sh release
+        - name: build-release-apk
+          image: $ANDROID_BUILD_IMAGE
+          script: |
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
+            CNB_ENV_STAGE=cd-release-build
+            . ./.cnb/resolve-build-env.sh
+            . ./.cnb/release.env
+            ./.cnb/run-with-log-upload.sh ./gradlew assembleRelease -PCNB_VERSION_NAME="$CNB_VERSION_NAME" -PCNB_VERSION_CODE="$CNB_VERSION_CODE" --no-daemon --stacktrace
+        - name: verify-release-apk
+          image: $ANDROID_BUILD_IMAGE
+          script: |
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
             CNB_ENV_STAGE=verify-release-package
             . ./.cnb/resolve-build-env.sh
+            . ./.cnb/release.env
             APK_PATH="$(./.cnb/find-apk.sh release)"
             ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$APK_PATH" release
-        - name: rename-release-apk
+        - name: name-release-apk
           image: $ANDROID_BUILD_IMAGE
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
-            # dash 的 . 不支持位置参数，用 CNB_ENV_STAGE 赋值传参（dash/bash 行为一致）
             CNB_ENV_STAGE=rename-release-apk
             . ./.cnb/resolve-build-env.sh
-            VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
+            . ./.cnb/release.env
             APK_PATH="$(./.cnb/find-apk.sh release)"
-            TARGET_PATH="cnb-android-app-v${VERSION}-release-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
+            TARGET_PATH="cnb-android-app-v${CNB_VERSION_NAME}-release-${CNB_COMMIT_SHORT}.apk"
             mv "$APK_PATH" "$TARGET_PATH"
             ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$TARGET_PATH" release
         - name: create-release
           type: git:release
           options:
             title: CNB Android App $CNB_BRANCH
-            description: |
-              CNB Android App $CNB_BRANCH
-
-              本软件为第三方开发的非官方客户端，与 CNB 官方无关。
-              当前构建产物使用与 Debug 相同的受控固定签名，可用于同包名版本覆盖升级。
+            descriptionFromFile: .cnb/release-description.md
+            overlying: true
+            preRelease: false
             latest: true
-        - name: rebuild-release-apk-for-upload
-          image: $ANDROID_BUILD_IMAGE
-          script: |
-            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
-            # dash 的 . 不支持位置参数，用 CNB_ENV_STAGE 赋值传参（dash/bash 行为一致）
-            CNB_ENV_STAGE=rebuild-release-apk-for-upload
-            . ./.cnb/resolve-build-env.sh
-            ./.cnb/run-with-log-upload.sh ./gradlew assembleRelease --no-daemon --stacktrace
-            APK_PATH="$(./.cnb/find-apk.sh release)"
-            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$APK_PATH" release
-            VERSION=$(grep -oP 'versionName\s*=\s*"\K[^"]+' app/build.gradle.kts)
-            TARGET_PATH="cnb-android-app-v${VERSION}-release-${CNB_OAUTH_MODE}-${CNB_COMMIT_SHORT}.apk"
-            mv "$APK_PATH" "$TARGET_PATH"
-            ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$TARGET_PATH" release
         - name: upload-release-apk
           image: cnbcool/attachments:latest
           settings:
             tag: $CNB_BRANCH
             attachments:
-              - 'cnb-android-app-v*-release-*-*.apk'
+              - 'cnb-android-app-v*-release-*.apk'
+        - name: publish-release-metadata
+          image: $ANDROID_BUILD_IMAGE
+          script: |
+            cd "${CNB_BUILD_WORKSPACE:-/workspace}"
+            CNB_ENV_STAGE=publish-release-metadata
+            . ./.cnb/resolve-build-env.sh
+            . ./.cnb/release.env
+            ./.cnb/run-with-log-upload.sh ./.cnb/publish-release-metadata.sh

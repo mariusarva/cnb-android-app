@@ -7,7 +7,6 @@ import coil.decode.SvgDecoder
 import top.maimaioo.cnbapp.android.auth.InstallationIdStore
 import top.maimaioo.cnbapp.android.auth.OAuthManager
 import top.maimaioo.cnbapp.android.data.local.TokenStore
-import top.maimaioo.cnbapp.android.data.local.EncryptedUpdateGrantStore
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.network.ApiClient
 import top.maimaioo.cnbapp.android.network.UpdateApiClient
@@ -57,7 +56,7 @@ class CNBApplication : Application(), ImageLoaderFactory {
         apiRepository = CNBApiRepository(ApiClient.create(tokenStore, oauthManager))
         updateRepository = UpdateRepository(
             api = UpdateApiClient.create(),
-            grantStore = EncryptedUpdateGrantStore(this),
+            installationIdProvider = installationIdStore,
         )
     }
 
