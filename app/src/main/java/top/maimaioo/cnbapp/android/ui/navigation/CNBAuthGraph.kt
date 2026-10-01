@@ -8,9 +8,6 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
-import top.maimaioo.cnbapp.android.BuildConfig
-import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
-import top.maimaioo.cnbapp.android.ui.screens.AlphaAccessScreen
 import top.maimaioo.cnbapp.android.ui.screens.CodeBrowserScreen
 import top.maimaioo.cnbapp.android.ui.screens.BuildDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.IssueDetailScreen
@@ -23,38 +20,22 @@ import top.maimaioo.cnbapp.android.ui.screens.UpdateScreen
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 
 /**
- * 认证根导航：Alpha 构建先验证测试资格，再按登录态进入登录页或主界面。
+ * 认证根导航：根据登录态进入登录页或主界面。
  */
 @Composable
 fun CNBAuthGraph(authViewModel: AuthViewModel) {
     val navController = rememberNavController()
     val isLoggedIn by authViewModel.isLoggedIn.collectAsState()
-    val alphaEligibility by authViewModel.alphaEligibility.collectAsState()
-    val alphaGateRequired = BuildConfig.CNB_UPDATE_CHANNEL == "alpha" &&
-        alphaEligibility != AlphaEligibilityState.Eligible
     val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
 
-    val startDestination = when {
-        BuildConfig.CNB_UPDATE_CHANNEL == "alpha" -> Routes.ALPHA_ACCESS
-        isLoggedIn -> Routes.MAIN
-        else -> Routes.LOGIN
-    }
+    val startDestination = if (isLoggedIn) Routes.MAIN else Routes.LOGIN
 
-    // 资格和登录态变化时自动跳转
-    LaunchedEffect(isLoggedIn, alphaGateRequired) {
-        val targetRoute = when {
-            alphaGateRequired -> Routes.ALPHA_ACCESS
-            isLoggedIn -> Routes.MAIN
-            else -> Routes.LOGIN
-        }
+    // 登录态变化时自动跳转，Alpha 资格只影响更新通道，不阻止使用应用。
+    LaunchedEffect(isLoggedIn) {
+        val targetRoute = if (isLoggedIn) Routes.MAIN else Routes.LOGIN
         if (currentRoute == targetRoute) return@LaunchedEffect
 
-        if (alphaGateRequired) {
-            navController.navigate(Routes.ALPHA_ACCESS) {
-                popUpTo(navController.graph.startDestinationId) { inclusive = true }
-                launchSingleTop = true
-            }
-        } else if (isLoggedIn) {
+        if (isLoggedIn) {
             navController.navigate(Routes.MAIN) {
                 popUpTo(navController.graph.startDestinationId) { inclusive = true }
                 launchSingleTop = true
@@ -76,9 +57,6 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
                 authViewModel = authViewModel,
                 onOpenUpdate = { navController.navigate(Routes.UPDATE) },
             )
-        }
-        composable(Routes.ALPHA_ACCESS) {
-            AlphaAccessScreen(authViewModel = authViewModel)
         }
         composable(Routes.MAIN) {
             MainScreen(navController = navController, authViewModel = authViewModel)

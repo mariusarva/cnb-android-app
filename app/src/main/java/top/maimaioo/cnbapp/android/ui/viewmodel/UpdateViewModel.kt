@@ -85,9 +85,13 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
                             initialCheckStarted = true
                             checkForUpdates("release")
                         }
-                        AlphaEligibilityState.Unavailable -> initialCheckStarted = true
+                        AlphaEligibilityState.Unavailable -> {
+                            initialCheckStarted = true
+                            checkForUpdates("release")
+                        }
                         is AlphaEligibilityState.RateLimited -> {
                             initialCheckStarted = true
+                            checkForUpdates("release")
                             startRetryCountdown(eligibility.retryAfterSeconds)
                         }
                         else -> Unit

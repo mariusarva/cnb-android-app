@@ -10,7 +10,6 @@ import java.net.URLEncoder
  */
 object Routes {
     const val LOGIN = "login"
-    const val ALPHA_ACCESS = "alpha-access"
     const val MAIN = "main"
     const val REPO_DETAIL = "repo/{repoPath}"
     const val GROUP_REPOS = "group/{groupPath}"
