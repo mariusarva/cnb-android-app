@@ -101,7 +101,7 @@ CNB_APP_ID=cnb-android-app CNB_OAUTH_MODE=public_client CNB_OAUTH_CLIENT_ID=公�
 
 public client 模式的 `client_id` 是公开标识，不是 secret；它可以进入 APK，但 Android 永远不发送或猜测任何 CNB secret。Broker 模式的 `CNB_OAUTH_CLIENT_ID` 会被强制置空，Android 不配置、不发送 CNB client_id。任何 CNB secret、Redis 凭据、签名私钥和上传凭据都不能进入 APK、源码、Gradle 配置文件或日志；CI 的 Alpha CD 和 Tag Release CD 所需签名私钥只能通过受控 secret 变量临时注入。
 
-CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP_ID`、`OAUTH_MODE`、`OAUTH_CLIENT_ID`、`AUTH_SERVICE_BASE_URL` 和 `UPDATE_API_BASE_URL`。当前 Android App ID 值仍为 `cnb-android-app`，由流水线注入为 `CNB_APP_ID`，不会在 Android 源码中硬编码。多平台共享配置时可并存 `IOS_APP_ID`、`MACOS_APP_ID` 等字段，Android 只读取 `ANDROID_APP_ID`；区分平台的是配置变量名，不改变 Android App ID 的实际值。Broker 模式必须单独提供 `AUTH_SERVICE_BASE_URL`，它是授权 Broker 地址，不会再默认复用更新服务地址；`BROKER_BASE_URL` 也作为兼容别名支持。public client 模式不需要 Broker 地址。`OAUTH_MODE` 是唯一模式开关，允许值为 `broker` 或 `public_client`；`OAUTH_CLIENT_ID` 只在 `public_client` 模式读取。CD 需要私密变量 `AUTHSERVICE_RELEASE_PUBLISH_TOKEN`（Auth-Service 版本号分配及 Release 元数据写入凭据）。`UPDATE_DOWNLOAD_HOSTS` 可选，用于覆盖 APK 下载的精确 HTTPS 主机 allowlist；未配置时只允许 CNB 附件主机 `cnb.cool`。当前 Alpha 基线 `0.1.14` 由 `.cnb.yml` 同时用于版本分配和 CNB Release 标签。`CNB_TOKEN` 和 `CNB_REPO_SLUG` 用于 CNB Release 查询。各打包 stage 必须先按 `CNB_ENV_STAGE=<stage 名>` + `. ./.cnb/resolve-build-env.sh` 的方式 source 它。**不要在 `.` 后面直接写 `<stage>`**：Debian 的 `/bin/sh` 是 dash，POSIX 不保证 `.` 内建命令支持位置参数，dash 会把 `. ./.cnb/resolve-build-env.sh <stage>` 里的 `<stage>` 静默丢掉（bash 支持，所以本机用 bash 复现不出来），导致签名注入分支整体跳过、流水线在 verify 阶段报 `CNB_SIGNING_CERT_SHA256 is required`。赋值传参不依赖 `.` 的位置参数语义，在 dash 与 bash 下行为一致。最终 APK 由 `.cnb/verify-apk.sh` 检查：Broker 不含 client_id，public client 含公开 client_id，且 App ID 已注入。
+CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP_ID`、`OAUTH_MODE`、`OAUTH_CLIENT_ID`、`AUTH_SERVICE_BASE_URL` 和 `UPDATE_API_BASE_URL`。当前 Android App ID 值仍为 `cnb-android-app`，由流水线注入为 `CNB_APP_ID`，不会在 Android 源码中硬编码。多平台共享配置时可并存 `IOS_APP_ID`、`MACOS_APP_ID` 等字段，Android 只读取 `ANDROID_APP_ID`；区分平台的是配置变量名，不改变 Android App ID 的实际值。Broker 模式必须单独提供 `AUTH_SERVICE_BASE_URL`，它是授权 Broker 地址，不会再默认复用更新服务地址；`BROKER_BASE_URL` 也作为兼容别名支持。public client 模式不需要 Broker 地址。`OAUTH_MODE` 是唯一模式开关，允许值为 `broker` 或 `public_client`；`OAUTH_CLIENT_ID` 只在 `public_client` 模式读取。CD 需要私密变量 `AUTHSERVICE_RELEASE_PUBLISH_TOKEN`（Auth-Service 版本号分配及 Release 元数据写入凭据）。`UPDATE_DOWNLOAD_HOSTS` 可选，用于增加 APK 下载的精确 HTTPS 主机 allowlist；流水线始终包含 CNB 附件主机 `cnb.cool` 和下载存储主机 `asset.cnb.cool`。当前 Alpha 基线 `0.1.14` 由 `.cnb.yml` 同时用于版本分配和 CNB Release 标签。`CNB_TOKEN` 和 `CNB_REPO_SLUG` 用于 CNB Release 查询。各打包 stage 必须先按 `CNB_ENV_STAGE=<stage 名>` + `. ./.cnb/resolve-build-env.sh` 的方式 source 它。**不要在 `.` 后面直接写 `<stage>`**：Debian 的 `/bin/sh` 是 dash，POSIX 不保证 `.` 内建命令支持位置参数，dash 会把 `. ./.cnb/resolve-build-env.sh <stage>` 里的 `<stage>` 静默丢掉（bash 支持，所以本机用 bash 复现不出来），导致签名注入分支整体跳过、流水线在 verify 阶段报 `CNB_SIGNING_CERT_SHA256 is required`。赋值传参不依赖 `.` 的位置参数语义，在 dash 与 bash 下行为一致。最终 APK 由 `.cnb/verify-apk.sh` 检查：Broker 不含 client_id，public client 含公开 client_id，且 App ID 已注入。
 
 Alpha CD 和 Tag Release CD 为了支持同包名覆盖安装，必须使用同一套固定签名。以下 5 个变量应放在受控密钥仓库中，由 CNB `imports` 注入；不要把真实值写入 Android 仓库：
 
@@ -162,8 +162,8 @@ UPDATE_API_BASE_URL: https://auth.maimaioo.top
 # ANDROID_SIGNING_CERT_SHA256: <certificate-sha256-with-or-without-colons>
 
 # 更新发布参数
-# 可选：覆盖默认的 APK 下载主机 allowlist cnb.cool。
-# UPDATE_DOWNLOAD_HOSTS: cnb.cool
+# 可选：增加额外的 APK 下载精确 HTTPS 主机；CNB 必需主机始终保留。
+# UPDATE_DOWNLOAD_HOSTS: downloads.example.com
 # AUTHSERVICE_RELEASE_PUBLISH_TOKEN: <Auth-Service 发布凭据，存为 secret>
 
 # 允许本仓库引用；按你的共享仓库权限规则调整。

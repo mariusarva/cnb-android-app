@@ -2,7 +2,8 @@
 # Release attachments are permanent because the attachments plugin defaults ttl=0.
 # The shared CNB env file must provide app/OAuth/signing config and
 # AUTHSERVICE_RELEASE_PUBLISH_TOKEN for trusted CD events. UPDATE_DOWNLOAD_HOSTS
-# can override the cnb.cool default. The current Alpha release line is 0.1.14.
+# can add exact APK download hosts to the required cnb.cool and asset.cnb.cool hosts.
+# The current Alpha release line is 0.1.14.
 # Auth-Service allocates a globally monotonic versionCode before each signed build.
 
 main:
@@ -104,6 +105,7 @@ $:
         - gradle.properties
         - "gradle/**"
         - gradlew
+        - .cnb/resolve-build-env.sh
       runner:
         cpus: 8
       docker:
