@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -25,6 +26,7 @@ import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
+import retrofit2.HttpException
 import java.io.IOException
 
 /** CNB 设备授权登录的界面状态。 */
@@ -75,9 +77,10 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadCurrentUser() {
-        if (!_isLoggedIn.value) return
+        if (!_isLoggedIn.value || _loading.value) return
         viewModelScope.launch {
             _loading.value = true
+            _error.value = null
             try {
                 val currentUser = repository.getCurrentUser()
                 _currentUser.value = currentUser
@@ -85,8 +88,23 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                     "profile",
                     "用户 ${currentUser.username} avatar=${imageReferenceSummary(currentUser.avatar)}",
                 )
-            } catch (_: Exception) {
-                _error.value = "加载用户信息失败，请检查网络或重新登录。"
+            } catch (error: Exception) {
+                if (!cnbApp.tokenStore.isLoggedIn) {
+                    _isLoggedIn.value = false
+                    _currentUser.value = null
+                    _error.value = "登录状态已失效，请重新授权登录。"
+                } else {
+                    _error.value = when (error) {
+                        is HttpException -> AuthErrorMessages.currentUserHttpError(
+                            statusCode = error.code(),
+                            requestId = error.response()?.headers()?.get("X-Request-ID")
+                                ?: error.response()?.headers()?.get("X-Trace-ID"),
+                        )
+                        is IOException -> "无法连接 CNB 用户接口，请检查网络后重试。"
+                        is SerializationException -> "CNB 用户接口返回的数据无法识别，请稍后重试。"
+                        else -> "加载 CNB 用户资料失败，请稍后重试。"
+                    }
+                }
             } finally {
                 _loading.value = false
             }
