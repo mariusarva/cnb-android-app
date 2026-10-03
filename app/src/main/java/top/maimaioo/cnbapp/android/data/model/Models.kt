@@ -342,6 +342,19 @@ data class BuildStage(
     val status: String = "",
 )
 
+/** 单个构建阶段的实际日志内容。 */
+@Serializable
+data class BuildStageLog(
+    val duration: Long = 0,
+    val content: List<String> = emptyList(),
+    val endTime: Long? = null,
+    val error: String = "",
+    val status: String = "",
+    val name: String = "",
+    val startTime: Long? = null,
+    val id: String = "",
+)
+
 /** /build/status/{sn} 返回的状态与流水线进度，不是完整构建历史对象。 */
 @Serializable
 data class BuildStatusResponse(

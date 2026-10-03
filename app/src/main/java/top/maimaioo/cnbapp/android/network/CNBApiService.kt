@@ -232,6 +232,15 @@ interface CNBApiService {
         @Path("sn") sn: String
     ): BuildStatusResponse
 
+    @GET("{repo}/-/build/logs/{pipeline}/stage/{stage}")
+    suspend fun getBuildStageLog(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path("pipeline") pipeline: String,
+        @Path("stage") stage: String,
+        @Query("sn") sn: String,
+        @Query("status") status: String? = null,
+    ): BuildStageLog
+
     @GET("{repo}/-/build/logs")
     suspend fun getBuildLogs(
         @Path(value = "repo", encoded = true) repo: String,

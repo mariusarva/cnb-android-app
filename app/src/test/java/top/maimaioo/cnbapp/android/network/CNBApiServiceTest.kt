@@ -234,4 +234,47 @@ class CNBApiServiceTest {
         assertEquals("assemble", status.pipelines_status.getValue("pipeline-1").name)
         assertEquals("compile", status.pipelines_status.getValue("pipeline-1").stages.single().name)
     }
+
+    @Test
+    fun buildStageLogUsesPipelineAndStagePath() = runBlocking {
+        var requestUrl: String? = null
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                requestUrl = chain.request().url.toString()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """{"status":"success","name":"unit-tests","id":"stage-1","duration":1200,"content":["BUILD SUCCESSFUL"]}"""
+                            .toResponseBody("application/json; charset=utf-8".toMediaType())
+                    )
+                    .build()
+            }
+            .build()
+        val service = Retrofit.Builder()
+            .baseUrl("https://api.cnb.cool/")
+            .client(client)
+            .addConverterFactory(
+                Json { ignoreUnknownKeys = true }
+                    .asConverterFactory("application/json; charset=utf-8".toMediaType())
+            )
+            .build()
+            .create(CNBApiService::class.java)
+
+        val log = service.getBuildStageLog(
+            repo = "org/repo",
+            pipeline = "pipeline-1",
+            stage = "stage-1",
+            sn = "build-1",
+            status = "success",
+        )
+
+        assertEquals(
+            "https://api.cnb.cool/org/repo/-/build/logs/pipeline-1/stage/stage-1?sn=build-1&status=success",
+            requestUrl,
+        )
+        assertEquals("BUILD SUCCESSFUL", log.content.single())
+    }
 }
