@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -19,6 +20,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.data.model.Build
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
@@ -33,6 +36,13 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
     val mainViewModel: MainViewModel = viewModel()
     val builds by mainViewModel.builds.collectAsState()
     val loading by mainViewModel.loading.collectAsState()
+
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            mainViewModel.refreshBuilds()
+            delay(BUILD_REFRESH_INTERVAL_MS)
+        }
+    }
 
     if (loading && builds.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -151,3 +161,5 @@ private fun buildKey(build: Build): String = listOf(
     build.sn,
     build.displayTime,
 ).joinToString("/")
+
+private const val BUILD_REFRESH_INTERVAL_MS = 30_000L

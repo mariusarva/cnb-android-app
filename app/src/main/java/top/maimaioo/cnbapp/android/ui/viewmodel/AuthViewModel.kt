@@ -6,12 +6,14 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.auth.DeviceAuthorization
@@ -24,6 +26,7 @@ import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
+import retrofit2.HttpException
 import java.io.IOException
 
 /** CNB 设备授权登录的界面状态。 */
@@ -74,9 +77,10 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadCurrentUser() {
-        if (!_isLoggedIn.value) return
+        if (!_isLoggedIn.value || _loading.value) return
         viewModelScope.launch {
             _loading.value = true
+            _error.value = null
             try {
                 val currentUser = repository.getCurrentUser()
                 _currentUser.value = currentUser
@@ -84,8 +88,23 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                     "profile",
                     "用户 ${currentUser.username} avatar=${imageReferenceSummary(currentUser.avatar)}",
                 )
-            } catch (_: Exception) {
-                _error.value = "加载用户信息失败，请检查网络或重新登录。"
+            } catch (error: Exception) {
+                if (!cnbApp.tokenStore.isLoggedIn) {
+                    _isLoggedIn.value = false
+                    _currentUser.value = null
+                    _error.value = "登录状态已失效，请重新授权登录。"
+                } else {
+                    _error.value = when (error) {
+                        is HttpException -> AuthErrorMessages.currentUserHttpError(
+                            statusCode = error.code(),
+                            requestId = error.response()?.headers()?.get("X-Request-ID")
+                                ?: error.response()?.headers()?.get("X-Trace-ID"),
+                        )
+                        is IOException -> "无法连接 CNB 用户接口，请检查网络后重试。"
+                        is SerializationException -> "CNB 用户接口返回的数据无法识别，请稍后重试。"
+                        else -> "加载 CNB 用户资料失败，请稍后重试。"
+                    }
+                }
             } finally {
                 _loading.value = false
             }
@@ -93,7 +112,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * 发起设备授权登录：申请授权会话 -> 打开浏览器 -> 按服务端 interval 轮询令牌。
+     * 发起设备授权登录：申请授权会话并展示授权入口，同时按服务端 interval 轮询令牌。
      */
     fun loginWithCNB() {
         if (_isAuthorizing.value || _loading.value) return
@@ -140,13 +159,6 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
             )
             pendingAuthorization = authorization
             authorizationJob = null
-
-            try {
-                openDeviceVerificationPage(getApplication(), authorization.verificationUriComplete)
-            } catch (_: ActivityNotFoundException) {
-                // 设备授权不强依赖浏览器唤起：界面会展示授权链接与 user_code，可手动打开。
-                AppDiagnostics.record("oauth-ui", "系统没有可用浏览器，保留手动授权入口", DiagnosticLevel.WARN)
-            }
 
             startPolling(authorization)
         }

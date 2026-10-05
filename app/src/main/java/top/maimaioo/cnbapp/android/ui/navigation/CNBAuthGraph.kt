@@ -6,6 +6,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import top.maimaioo.cnbapp.android.ui.screens.CodeBrowserScreen
 import top.maimaioo.cnbapp.android.ui.screens.BuildDetailScreen
@@ -19,29 +20,37 @@ import top.maimaioo.cnbapp.android.ui.screens.UpdateScreen
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 
 /**
- * 认证根导航：未登录进入登录页，已登录进入主界面。
+ * 认证根导航：根据登录态进入登录页或主界面。
  */
 @Composable
 fun CNBAuthGraph(authViewModel: AuthViewModel) {
     val navController = rememberNavController()
     val isLoggedIn by authViewModel.isLoggedIn.collectAsState()
+    val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
 
-    // 登录态变化时自动跳转
+    val startDestination = if (isLoggedIn) Routes.MAIN else Routes.LOGIN
+
+    // 登录态变化时自动跳转，Alpha 资格只影响更新通道，不阻止使用应用。
     LaunchedEffect(isLoggedIn) {
+        val targetRoute = if (isLoggedIn) Routes.MAIN else Routes.LOGIN
+        if (currentRoute == targetRoute) return@LaunchedEffect
+
         if (isLoggedIn) {
             navController.navigate(Routes.MAIN) {
-                popUpTo(Routes.LOGIN) { inclusive = true }
+                popUpTo(navController.graph.startDestinationId) { inclusive = true }
+                launchSingleTop = true
             }
         } else {
             navController.navigate(Routes.LOGIN) {
-                popUpTo(Routes.MAIN) { inclusive = true }
+                popUpTo(navController.graph.startDestinationId) { inclusive = true }
+                launchSingleTop = true
             }
         }
     }
 
     NavHost(
         navController = navController,
-        startDestination = if (isLoggedIn) Routes.MAIN else Routes.LOGIN
+        startDestination = startDestination
     ) {
         composable(Routes.LOGIN) {
             LoginScreen(

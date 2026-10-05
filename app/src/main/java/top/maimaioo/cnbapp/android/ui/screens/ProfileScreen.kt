@@ -28,6 +28,8 @@ import top.maimaioo.cnbapp.android.ui.components.cnbUserAvatarUrl
 fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
     val user by authViewModel.currentUser.collectAsState()
     val loading by authViewModel.loading.collectAsState()
+    val isLoggedIn by authViewModel.isLoggedIn.collectAsState()
+    val error by authViewModel.error.collectAsState()
 
     Column(
         modifier = Modifier
@@ -50,16 +52,41 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
         Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            text = user?.nickname ?: "未登录",
+            text = user?.nickname?.takeIf(String::isNotBlank)
+                ?: user?.username?.takeIf(String::isNotBlank)
+                ?: when {
+                    !isLoggedIn -> "未登录"
+                    loading -> "正在加载资料"
+                    else -> "已登录"
+                },
             fontSize = 22.sp,
             fontWeight = FontWeight.Bold
         )
 
         Text(
-            text = "@${user?.username ?: "-"}",
+            text = user?.username?.let { "@$it" } ?: if (isLoggedIn) "账号资料暂不可用" else "@-",
             fontSize = 14.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+
+        if (isLoggedIn && user == null) {
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.padding(top = 12.dp).size(20.dp),
+                    strokeWidth = 2.dp,
+                )
+            } else {
+                Text(
+                    text = error ?: "无法获取账号资料，请检查网络后重试。",
+                    modifier = Modifier.padding(top = 8.dp),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                TextButton(onClick = { authViewModel.loadCurrentUser() }) {
+                    Text("重试加载资料")
+                }
+            }
+        }
 
         if (!user?.bio.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(8.dp))
@@ -72,16 +99,18 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
         Spacer(modifier = Modifier.height(32.dp))
 
         // 统计
-        val repoCount = user?.repoCount?.takeIf { it > 0 }
-            ?: user?.repositoryCount
-            ?: 0
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly
-        ) {
-            StatItem("关注", user?.followingCount ?: 0)
-            StatItem("粉丝", user?.followerCount ?: 0)
-            StatItem("仓库", repoCount)
+        if (user != null) {
+            val repoCount = user?.repoCount?.takeIf { it > 0 }
+                ?: user?.repositoryCount
+                ?: 0
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly
+            ) {
+                StatItem("关注", user?.followingCount ?: 0)
+                StatItem("粉丝", user?.followerCount ?: 0)
+                StatItem("仓库", repoCount)
+            }
         }
 
         Spacer(modifier = Modifier.height(32.dp))
@@ -110,19 +139,21 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
         Spacer(modifier = Modifier.weight(1f))
 
         // 退出登录
-        Button(
-            onClick = { authViewModel.logout() },
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(50.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.errorContainer,
-                contentColor = MaterialTheme.colorScheme.onErrorContainer
-            )
-        ) {
-            Icon(Icons.Filled.Logout, contentDescription = null)
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("退出登录")
+        if (isLoggedIn) {
+            Button(
+                onClick = { authViewModel.logout() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer
+                )
+            ) {
+                Icon(Icons.Filled.Logout, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("退出登录")
+            }
         }
     }
 }

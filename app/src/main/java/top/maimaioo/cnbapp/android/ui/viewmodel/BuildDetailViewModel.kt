@@ -7,9 +7,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Build
+import top.maimaioo.cnbapp.android.data.model.BuildStageLog
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 
 /** 构建详情数据，优先从状态接口取得比历史列表更完整的字段。 */
@@ -26,12 +28,26 @@ class BuildDetailViewModel(app: Application) : AndroidViewModel(app) {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
 
+    private val _stageLogs = MutableStateFlow<Map<String, BuildStageLog>>(emptyMap())
+    val stageLogs: StateFlow<Map<String, BuildStageLog>> = _stageLogs
+
+    private val _stageLogLoading = MutableStateFlow<Set<String>>(emptySet())
+    val stageLogLoading: StateFlow<Set<String>> = _stageLogLoading
+
+    private val _stageLogErrors = MutableStateFlow<Map<String, String>>(emptyMap())
+    val stageLogErrors: StateFlow<Map<String, String>> = _stageLogErrors
+
     private var currentKey: String? = null
+    private var currentSn: String = ""
 
     fun load(repoPath: String, sn: String) {
         val key = "$repoPath\u0000$sn"
         if (currentKey == key && (_loading.value || _build.value != null)) return
         currentKey = key
+        currentSn = sn
+        _stageLogs.value = emptyMap()
+        _stageLogLoading.value = emptySet()
+        _stageLogErrors.value = emptyMap()
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
@@ -47,6 +63,28 @@ class BuildDetailViewModel(app: Application) : AndroidViewModel(app) {
                 _error.value = error.message ?: "加载构建详情失败"
             } finally {
                 _loading.value = false
+            }
+        }
+    }
+
+    fun loadStageLog(
+        repoPath: String,
+        pipelineId: String,
+        stageId: String,
+        status: String?,
+    ) {
+        val key = "$pipelineId/$stageId"
+        if (key in _stageLogs.value || key in _stageLogLoading.value) return
+        _stageLogLoading.update { it + key }
+        _stageLogErrors.update { it - key }
+        viewModelScope.launch {
+            try {
+                val log = repository.getBuildStageLog(repoPath, pipelineId, stageId, currentSn, status)
+                _stageLogs.update { it + (key to log) }
+            } catch (error: Exception) {
+                _stageLogErrors.update { it + (key to (error.message ?: "加载构建日志失败")) }
+            } finally {
+                _stageLogLoading.update { it - key }
             }
         }
     }

@@ -1,6 +1,10 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,11 +31,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.LocalContext
 import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 
@@ -48,6 +52,7 @@ fun LoginScreen(
     val authorizing by authViewModel.isAuthorizing.collectAsState()
     val deviceAuthorization by authViewModel.deviceAuthorization.collectAsState()
     val error by authViewModel.error.collectAsState()
+    val authorization = deviceAuthorization
 
     Surface(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -118,11 +123,28 @@ fun LoginScreen(
                 Text(if (authorizing) "等待 CNB 授权" else "使用 CNB 账号授权登录", fontSize = 17.sp)
             }
 
-            if (deviceAuthorization != null) {
+            if (authorization != null) {
                 Spacer(modifier = Modifier.height(20.dp))
                 DeviceAuthorizationCard(
-                    userCode = deviceAuthorization!!.userCode,
+                    userCode = authorization.userCode,
                     onReopenBrowser = authViewModel::reopenVerificationPage,
+                    onCopyLink = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        clipboard.setPrimaryClip(
+                            ClipData.newPlainText(
+                                "CNB 授权链接",
+                                authorization.verificationUriComplete,
+                            ),
+                        )
+                        Toast.makeText(context, "授权链接已复制", Toast.LENGTH_SHORT).show()
+                    },
+                    onShareLink = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, authorization.verificationUriComplete)
+                        }
+                        context.startActivity(Intent.createChooser(shareIntent, "分享授权链接"))
+                    },
                     onCancel = authViewModel::cancelAuthorization,
                 )
             }
@@ -162,13 +184,15 @@ fun LoginScreen(
 }
 
 /**
- * 设备授权等待卡片：展示 user_code，并允许重新唤起浏览器或取消。
+ * 设备授权等待卡片：展示 user_code，并提供打开、复制、分享和取消入口。
  * 授权期间应用在后台轮询令牌端点，无需用户手动回跳。
  */
 @Composable
 private fun DeviceAuthorizationCard(
     userCode: String,
     onReopenBrowser: () -> Unit,
+    onCopyLink: () -> Unit,
+    onShareLink: () -> Unit,
     onCancel: () -> Unit,
 ) {
     Surface(
@@ -181,7 +205,7 @@ private fun DeviceAuthorizationCard(
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = "请在浏览器中完成授权",
+                text = "选择一种方式完成授权",
                 fontWeight = FontWeight.Medium,
                 fontSize = 15.sp,
             )
@@ -197,13 +221,23 @@ private fun DeviceAuthorizationCard(
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "若浏览器未打开或已关闭，可重新打开授权页面。",
+                text = "推荐分享到自己的微信，在微信中打开后使用当前身份一键登录。授权链接含本次授权码，请只发送给自己。",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontSize = 12.sp,
             )
             Spacer(modifier = Modifier.height(4.dp))
-            Row {
-                TextButton(onClick = onReopenBrowser) { Text("重新打开浏览器") }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                TextButton(onClick = onReopenBrowser) { Text("打开授权页") }
+                TextButton(onClick = onCopyLink) { Text("复制链接") }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                TextButton(onClick = onShareLink) { Text("分享授权链接") }
                 TextButton(onClick = onCancel) { Text("取消") }
             }
         }

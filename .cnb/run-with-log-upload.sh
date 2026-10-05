@@ -23,7 +23,7 @@ fi
 # Build logs may be visible to multiple users. Drop lines containing common
 # credential fields before displaying or uploading the captured output.
 grep -Eiv \
-  "client[_-]?secret[[:space:]\"']*[:=]|access[_-]?token[[:space:]\"']*[:=]|refresh[_-]?token[[:space:]\"']*[:=]|authorization[[:space:]\"']*[:=]|bearer[[:space:]]|password[[:space:]\"']*[:=]|passwd[[:space:]\"']*[:=]|token[[:space:]\"']*[:=]" \
+  "client[_-]?secret[[:space:]\"']*[:=]|access[_-]?token[[:space:]\"']*[:=]|refresh[_-]?token[[:space:]\"']*[:=]|release[_-]?publish[_-]?token[[:space:]\"']*[:=]|authorization[[:space:]\"']*[:=]|bearer[[:space:]]|password[[:space:]\"']*[:=]|passwd[[:space:]\"']*[:=]|token[[:space:]\"']*[:=]" \
   "$log_file" >"$redacted_log" || true
 
 if [ -s "$redacted_log" ]; then

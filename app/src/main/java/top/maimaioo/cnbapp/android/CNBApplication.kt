@@ -7,18 +7,23 @@ import coil.decode.SvgDecoder
 import top.maimaioo.cnbapp.android.auth.InstallationIdStore
 import top.maimaioo.cnbapp.android.auth.OAuthManager
 import top.maimaioo.cnbapp.android.data.local.TokenStore
-import top.maimaioo.cnbapp.android.data.local.EncryptedUpdateGrantStore
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.network.ApiClient
 import top.maimaioo.cnbapp.android.network.UpdateApiClient
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import top.maimaioo.cnbapp.android.repository.UpdateRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 /**
  * CNB 应用入口。
  * 负责初始化全局单例（网络层与加密令牌存储）。
  */
 class CNBApplication : Application(), ImageLoaderFactory {
+
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .components {
@@ -57,8 +62,12 @@ class CNBApplication : Application(), ImageLoaderFactory {
         apiRepository = CNBApiRepository(ApiClient.create(tokenStore, oauthManager))
         updateRepository = UpdateRepository(
             api = UpdateApiClient.create(),
-            grantStore = EncryptedUpdateGrantStore(this),
+            installationIdProvider = installationIdStore,
+            alphaInvitationProvider = installationIdStore,
         )
+        if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
+            applicationScope.launch { updateRepository.verifyAlphaEligibility() }
+        }
     }
 
     companion object {

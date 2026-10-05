@@ -25,11 +25,15 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,6 +57,9 @@ fun BuildDetailScreen(repoPath: String, sn: String, navController: NavController
     val build by viewModel.build.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val error by viewModel.error.collectAsState()
+    val stageLogs by viewModel.stageLogs.collectAsState()
+    val stageLogLoading by viewModel.stageLogLoading.collectAsState()
+    val stageLogErrors by viewModel.stageLogErrors.collectAsState()
     val context = LocalContext.current
 
     Scaffold(
@@ -88,7 +95,15 @@ fun BuildDetailScreen(repoPath: String, sn: String, navController: NavController
                     if (!error.isNullOrBlank()) {
                         Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
                     }
-                    BuildDetailContent(build, repoPath, sn) { url ->
+                    BuildDetailContent(
+                        build = build,
+                        repoPath = repoPath,
+                        sn = sn,
+                        stageLogs = stageLogs,
+                        stageLogLoading = stageLogLoading,
+                        stageLogErrors = stageLogErrors,
+                        onLoadStageLog = viewModel::loadStageLog,
+                    ) { url ->
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                     }
                 }
@@ -102,6 +117,10 @@ private fun BuildDetailContent(
     build: Build?,
     repoPath: String,
     sn: String,
+    stageLogs: Map<String, top.maimaioo.cnbapp.android.data.model.BuildStageLog>,
+    stageLogLoading: Set<String>,
+    stageLogErrors: Map<String, String>,
+    onLoadStageLog: (String, String, String, String?) -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
     val actual = build ?: Build(sn = sn, repo_path = repoPath)
@@ -129,9 +148,21 @@ private fun BuildDetailContent(
     if (pipelineStatuses.isNotEmpty()) {
         Spacer(modifier = Modifier.height(8.dp))
         Text("子流水线", fontWeight = FontWeight.SemiBold)
-        pipelineStatuses.sortedBy { it.name }.forEach { pipeline ->
-            BuildPipelineStatusContent(pipeline)
-        }
+        actual.pipeline_statuses.entries
+            .sortedBy { it.value.name }
+            .forEach { (pipelineKey, pipeline) ->
+                val pipelineId = pipeline.id.ifBlank { pipelineKey }
+                BuildPipelineStatusContent(
+                    pipelineId = pipelineId,
+                    pipeline = pipeline,
+                    stageLogs = stageLogs,
+                    stageLogLoading = stageLogLoading,
+                    stageLogErrors = stageLogErrors,
+                    onLoadStageLog = { stageId, status ->
+                        onLoadStageLog(repoPath, pipelineId, stageId, status)
+                    },
+                )
+            }
     } else if (actual.pipelines.isNotEmpty()) {
         Spacer(modifier = Modifier.height(8.dp))
         Text("子流水线", fontWeight = FontWeight.SemiBold)
@@ -154,7 +185,12 @@ private fun BuildDetailContent(
 
 @Composable
 private fun BuildPipelineStatusContent(
+    pipelineId: String,
     pipeline: top.maimaioo.cnbapp.android.data.model.BuildPipelineStatus,
+    stageLogs: Map<String, top.maimaioo.cnbapp.android.data.model.BuildStageLog>,
+    stageLogLoading: Set<String>,
+    stageLogErrors: Map<String, String>,
+    onLoadStageLog: (String, String?) -> Unit,
 ) {
     Column(modifier = Modifier.padding(vertical = 4.dp)) {
         BuildDetailRow("名称", pipeline.name.ifBlank { pipeline.id.ifBlank { "未命名" } })
@@ -163,13 +199,48 @@ private fun BuildPipelineStatusContent(
             BuildDetailRow("耗时", formatBuildDuration(it))
         }
         pipeline.stages.forEach { stage ->
-            BuildDetailRow(
-                "阶段 · ${stage.name.ifBlank { stage.id }}",
-                listOfNotNull(
-                    stage.status.takeIf(String::isNotBlank),
-                    stage.duration.takeIf { it > 0 }?.let(::formatBuildDuration),
-                ).joinToString(" · ").ifBlank { "未知" },
-            )
+            val key = "$pipelineId/${stage.id}"
+            var expanded by remember(key) { mutableStateOf(false) }
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(stage.name.ifBlank { stage.id }, fontWeight = FontWeight.Medium)
+                        Text(
+                            listOfNotNull(
+                                stage.status.takeIf(String::isNotBlank),
+                                stage.duration.takeIf { it > 0 }?.let(::formatBuildDuration),
+                            ).joinToString(" · ").ifBlank { "未知" },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    TextButton(onClick = {
+                        expanded = !expanded
+                        if (expanded) onLoadStageLog(stage.id, stage.status.takeIf(String::isNotBlank))
+                    }) { Text(if (expanded) "收起日志" else "查看日志") }
+                }
+                if (expanded) {
+                    when {
+                        key in stageLogLoading -> CircularProgressIndicator(
+                            modifier = Modifier.padding(8.dp).size(20.dp),
+                            strokeWidth = 2.dp,
+                        )
+                        stageLogErrors[key] != null -> Text(
+                            stageLogErrors[key].orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        stageLogs[key] != null -> {
+                            val log = stageLogs.getValue(key)
+                            val content = log.content.joinToString("\n").trim()
+                            Text(
+                                text = content.ifBlank { log.error.ifBlank { "该阶段没有日志输出" } },
+                                modifier = Modifier.fillMaxWidth().padding(8.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

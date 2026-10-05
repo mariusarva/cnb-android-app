@@ -192,6 +192,16 @@ class CNBApiRepository(private val api: CNBApiService) {
     suspend fun getBuildStatus(repoPath: String, sn: String): BuildStatusResponse =
         withContext(Dispatchers.IO) { api.getBuildStatus(repoPath, sn) }
 
+    suspend fun getBuildStageLog(
+        repoPath: String,
+        pipelineId: String,
+        stageId: String,
+        sn: String,
+        status: String?,
+    ): BuildStageLog = withContext(Dispatchers.IO) {
+        api.getBuildStageLog(repoPath, pipelineId, stageId, sn, status)
+    }
+
     suspend fun startBuild(repoPath: String, branch: String? = null): Build =
         withContext(Dispatchers.IO) {
             api.startBuild(repoPath, StartBuildRequest(branch = branch))

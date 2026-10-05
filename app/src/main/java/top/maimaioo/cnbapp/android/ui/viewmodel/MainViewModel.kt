@@ -129,7 +129,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshBuilds() {
         viewModelScope.launch {
             try {
-                _builds.value = loadBuilds(repository.getMyRepos())
+                val repos = _myRepos.value.ifEmpty { repository.getMyRepos().also { _myRepos.value = it } }
+                _builds.value = loadBuilds(repos)
             } catch (e: Exception) {
                 _error.value = e.message ?: "加载构建失败"
             }
