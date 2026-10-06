@@ -16,6 +16,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import top.maimaioo.cnbapp.android.repository.RecentBuildsLoader
 import top.maimaioo.cnbapp.android.repository.BuildLoadFailure
+import top.maimaioo.cnbapp.android.repository.visibleBuildRepositoryPaths
 
 /**
  * 主界面数据 ViewModel：管理仓库、Issue、构建等列表数据。
@@ -153,7 +154,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _buildsFailures.value = emptyList()
             try {
                 val repos = _myRepos.value.ifEmpty { repository.getMyRepos().also { _myRepos.value = it } }
-                val repoPaths = repos.map { it.path }
+                // 密钥仓库仅支持 Web 访问，不请求构建接口；仓库列表本身仍保留它。
+                val repoPaths = visibleBuildRepositoryPaths(repos.map { it.path })
                 val pathsToLoad = if (retryFailedOnly && failedRepoPaths.isNotEmpty()) {
                     repoPaths.filter(failedRepoPaths::contains)
                 } else {

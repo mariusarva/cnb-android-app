@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.*
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
+import top.maimaioo.cnbapp.android.repository.isSecretRepositoryPath
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.async
@@ -45,11 +46,22 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
 
+    private val _secretRepository = MutableStateFlow(false)
+    /** 密钥仓库只允许在网页访问，App 不应请求其详情接口。 */
+    val secretRepository: StateFlow<Boolean> = _secretRepository
+
     private var currentRepoPath: String? = null
 
     fun load(repoPath: String) {
-        if (currentRepoPath == repoPath && _repo.value != null) return
+        if (currentRepoPath == repoPath && (_repo.value != null || _secretRepository.value)) return
         currentRepoPath = repoPath
+        _secretRepository.value = !isRepoDetailLoadAllowed(repoPath)
+        clearLoadedData()
+        if (_secretRepository.value) {
+            _loading.value = false
+            _error.value = null
+            return
+        }
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
@@ -88,7 +100,19 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
     fun clearError() {
         _error.value = null
     }
+
+    private fun clearLoadedData() {
+        _repo.value = null
+        _branches.value = emptyList()
+        _tags.value = emptyList()
+        _commits.value = emptyList()
+        _issues.value = emptyList()
+        _pulls.value = emptyList()
+    }
 }
+
+/** 仓库详情页只有普通仓库可以从 App 内读取数据。 */
+internal fun isRepoDetailLoadAllowed(repoPath: String): Boolean = !isSecretRepositoryPath(repoPath)
 
 class RepoDetailViewModelFactory(
     private val app: CNBApplication
