@@ -69,6 +69,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
         if (_isLoggedIn.value) loadCurrentUser()
         viewModelScope.launch {
             cnbApp.tokenStore.sessionInvalidated.collect {
+                repository.clearBuildCache()
                 _isLoggedIn.value = false
                 _currentUser.value = null
                 _error.value = "登录状态已失效，请重新授权登录。"
@@ -281,6 +282,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
 
     fun logout() {
         viewModelScope.launch {
+            repository.clearBuildCache()
             val authorization = pendingAuthorization
             authorizationJob?.cancel()
             authorizationJob = null

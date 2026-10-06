@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.OpenInBrowser
@@ -231,12 +233,31 @@ private fun BuildPipelineStatusContent(
                         )
                         stageLogs[key] != null -> {
                             val log = stageLogs.getValue(key)
-                            val content = log.content.joinToString("\n").trim()
-                            Text(
-                                text = content.ifBlank { log.error.ifBlank { "该阶段没有日志输出" } },
-                                modifier = Modifier.fillMaxWidth().padding(8.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
+                            val hasLogContent = remember(log.content) {
+                                log.content.any(String::isNotBlank)
+                            }
+                            if (!hasLogContent) {
+                                Text(
+                                    text = log.error.ifBlank { "该阶段没有日志输出" },
+                                    modifier = Modifier.fillMaxWidth().padding(8.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            } else {
+                                LazyColumn(
+                                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                                ) {
+                                    itemsIndexed(
+                                        items = log.content,
+                                        key = { index, _ -> "$key/$index" },
+                                    ) { _, line ->
+                                        Text(
+                                            text = line,
+                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

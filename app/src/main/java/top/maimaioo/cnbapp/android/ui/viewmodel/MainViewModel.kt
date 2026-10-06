@@ -12,6 +12,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -50,11 +51,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _builds = MutableStateFlow<List<Build>>(emptyList())
     val builds: StateFlow<List<Build>> = _builds
 
+    private val _buildsLoading = MutableStateFlow(false)
+    val buildsLoading: StateFlow<Boolean> = _buildsLoading
+
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
+
+    private var buildRefreshJob: Job? = null
 
     init {
         refreshAll()
@@ -80,7 +86,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _staredRepos.value = stared.await()
                     _openIssues.value = openIssues.await()
                     _closedIssues.value = closedIssues.await()
-                    _builds.value = loadBuilds(repoList)
                 }
             } catch (e: Exception) {
                 _error.value = e.message ?: "加载主界面数据失败"
@@ -127,14 +132,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshBuilds() {
-        viewModelScope.launch {
+        if (buildRefreshJob?.isActive == true) return
+        buildRefreshJob = viewModelScope.launch {
+            _buildsLoading.value = true
             try {
                 val repos = _myRepos.value.ifEmpty { repository.getMyRepos().also { _myRepos.value = it } }
                 _builds.value = loadBuilds(repos)
             } catch (e: Exception) {
                 _error.value = e.message ?: "加载构建失败"
+            } finally {
+                _buildsLoading.value = false
+                buildRefreshJob = null
             }
         }
+    }
+
+    fun clearBuildCache() {
+        repository.clearBuildCache()
     }
 
     private suspend fun loadBuilds(repos: List<Repo>): List<Build> {
@@ -144,7 +158,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 async(Dispatchers.IO) {
                     requestSemaphore.withPermit {
                         try {
-                            repository.getBuildLogs(repo.path).map { build ->
+                            repository.getRecentBuilds(repo.path, MAX_BUILD_ITEMS).map { build ->
                                 if (build.displayRepoPath.isNullOrBlank()) {
                                     build.copy(repo_path = repo.path, repo_path_snake = null)
                                 } else {

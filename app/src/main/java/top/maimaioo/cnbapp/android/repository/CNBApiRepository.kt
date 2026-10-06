@@ -7,6 +7,8 @@ import top.maimaioo.cnbapp.android.network.CreateCommentRequest
 import top.maimaioo.cnbapp.android.network.CreateIssueRequest
 import top.maimaioo.cnbapp.android.network.StartBuildRequest
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 
@@ -14,6 +16,9 @@ import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
  * CNB 数据仓库：对 API 服务做轻量封装，统一 IO 线程调度。
  */
 class CNBApiRepository(private val api: CNBApiService) {
+
+    private val buildDetailsCache = BoundedExpiringCache<BuildCacheKey, Build>(MAX_CACHED_BUILD_DETAILS)
+    private val stageLogsCache = BoundedExpiringCache<StageLogCacheKey, BuildStageLog>(MAX_CACHED_STAGE_LOGS)
 
     suspend fun getCurrentUser(): User = withContext(Dispatchers.IO) { api.getCurrentUser() }
 
@@ -144,35 +149,25 @@ class CNBApiRepository(private val api: CNBApiService) {
     suspend fun getPullCommits(repoPath: String, number: Int): List<Commit> =
         withContext(Dispatchers.IO) { api.getPullCommits(repoPath, number) }
 
-    suspend fun getBuildLogs(repoPath: String): List<Build> = withContext(Dispatchers.IO) {
-        val pageSize = 30
-        val allBuilds = mutableListOf<Build>()
-        var page = 1
-        var previousPage: List<Build>? = null
-        var expectedTotal = 0
-
-        while (true) {
-            val response = api.getBuildLogs(repoPath, page = page, pageSize = pageSize)
-            val currentPage = response.data
-            expectedTotal = maxOf(expectedTotal, response.total)
-            if (currentPage.isEmpty() || currentPage == previousPage) break
-
-            allBuilds += currentPage
-            if ((expectedTotal > 0 && allBuilds.size >= expectedTotal) || currentPage.size < pageSize) {
-                break
-            }
-            previousPage = currentPage
-            page += 1
-        }
-        allBuilds
+    suspend fun getRecentBuilds(repoPath: String, limit: Int): List<Build> = withContext(Dispatchers.IO) {
+        require(limit > 0) { "构建记录数量必须大于 0" }
+        api.getBuildLogs(repoPath, page = 1, pageSize = limit).data
     }
 
     suspend fun getBuildDetails(repoPath: String, sn: String): Build = withContext(Dispatchers.IO) {
+        val cacheKey = BuildCacheKey(repoPath, sn)
+        buildDetailsCache.get(cacheKey)?.let { return@withContext it }
+
         // 历史接口提供构建元数据，状态接口只提供状态和子流水线进度，两者需要合并。
-        val historyResult = runCatching {
-            api.getBuildLogs(repoPath, sn = sn, page = 1, pageSize = 1).data.firstOrNull()
+        val (historyResult, statusResult) = coroutineScope {
+            val history = async {
+                runCatching { api.getBuildLogs(repoPath, sn = sn, page = 1, pageSize = 1).data.firstOrNull() }
+            }
+            val status = async {
+                runCatching { api.getBuildStatus(repoPath, sn) }
+            }
+            history.await() to status.await()
         }
-        val statusResult = runCatching { api.getBuildStatus(repoPath, sn) }
         val history = historyResult.getOrNull()
         val status = statusResult.getOrNull()
 
@@ -183,10 +178,12 @@ class CNBApiRepository(private val api: CNBApiService) {
         }
 
         val base = history ?: Build(sn = sn, repo_path = repoPath)
-        base.copy(
+        val build = base.copy(
             status = status?.status?.takeIf(String::isNotBlank) ?: base.status,
             pipeline_statuses = status?.pipelines_status.orEmpty(),
         )
+        buildDetailsCache.put(cacheKey, build, buildCacheTtl(build.status))
+        build
     }
 
     suspend fun getBuildStatus(repoPath: String, sn: String): BuildStatusResponse =
@@ -199,7 +196,20 @@ class CNBApiRepository(private val api: CNBApiService) {
         sn: String,
         status: String?,
     ): BuildStageLog = withContext(Dispatchers.IO) {
-        api.getBuildStageLog(repoPath, pipelineId, stageId, sn, status)
+        val cacheKey = StageLogCacheKey(repoPath, sn, pipelineId, stageId)
+        stageLogsCache.get(cacheKey)?.let { return@withContext it }
+
+        val log = api.getBuildStageLog(repoPath, pipelineId, stageId, sn, status)
+        if (log.content.sumOf { it.length.toLong() } <= MAX_CACHED_STAGE_LOG_CHARACTERS) {
+            val cacheStatus = log.status.ifBlank { status.orEmpty() }
+            stageLogsCache.put(cacheKey, log, buildCacheTtl(cacheStatus))
+        }
+        log
+    }
+
+    fun clearBuildCache() {
+        buildDetailsCache.clear()
+        stageLogsCache.clear()
     }
 
     suspend fun startBuild(repoPath: String, branch: String? = null): Build =
@@ -213,6 +223,74 @@ class CNBApiRepository(private val api: CNBApiService) {
     suspend fun searchRepos(query: String): List<Repo> =
         withContext(Dispatchers.IO) { api.searchRepos(query) }
 
+    private companion object {
+        const val MAX_CACHED_BUILD_DETAILS = 100
+        const val MAX_CACHED_STAGE_LOGS = 12
+        const val MAX_CACHED_STAGE_LOG_CHARACTERS = 256 * 1024L
+        const val ACTIVE_BUILD_CACHE_TTL_NANOS = 5_000_000_000L
+        val TERMINAL_BUILD_STATUSES = setOf(
+            "success",
+            "passed",
+            "ok",
+            "failed",
+            "failure",
+            "error",
+            "canceled",
+            "cancelled",
+            "stopped",
+            "skipped",
+            "timeout",
+            "timed_out",
+            "terminated",
+        )
+
+        fun buildCacheTtl(status: String): Long =
+            if (status.trim().lowercase() in TERMINAL_BUILD_STATUSES) {
+                Long.MAX_VALUE
+            } else {
+                ACTIVE_BUILD_CACHE_TTL_NANOS
+            }
+    }
+}
+
+private data class BuildCacheKey(val repoPath: String, val sn: String)
+
+private data class StageLogCacheKey(
+    val repoPath: String,
+    val sn: String,
+    val pipelineId: String,
+    val stageId: String,
+)
+
+private class BoundedExpiringCache<K, V>(private val maxEntries: Int) {
+    private data class Entry<V>(val value: V, val insertedAtNanos: Long, val ttlNanos: Long)
+
+    private val entries = LinkedHashMap<K, Entry<V>>(maxEntries, 0.75f, true)
+
+    @Synchronized
+    fun get(key: K): V? {
+        val entry = entries[key] ?: return null
+        if (entry.ttlNanos != Long.MAX_VALUE && System.nanoTime() - entry.insertedAtNanos >= entry.ttlNanos) {
+            entries.remove(key)
+            return null
+        }
+        return entry.value
+    }
+
+    @Synchronized
+    fun put(key: K, value: V, ttlNanos: Long) {
+        entries[key] = Entry(value, System.nanoTime(), ttlNanos)
+        while (entries.size > maxEntries) {
+            val eldest = entries.entries.iterator()
+            eldest.next()
+            eldest.remove()
+        }
+    }
+
+    @Synchronized
+    fun clear() {
+        entries.clear()
+    }
 }
 
 /**
