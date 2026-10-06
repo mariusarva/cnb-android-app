@@ -155,7 +155,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val repos = _myRepos.value.ifEmpty { repository.getMyRepos().also { _myRepos.value = it } }
                 // 密钥仓库仅支持 Web 访问，不请求构建接口；仓库列表本身仍保留它。
-                val repoPaths = visibleBuildRepositoryPaths(repos.map { it.path })
+                val repoPaths = visibleBuildRepositoryPaths(repos)
                 val pathsToLoad = if (retryFailedOnly && failedRepoPaths.isNotEmpty()) {
                     repoPaths.filter(failedRepoPaths::contains)
                 } else {

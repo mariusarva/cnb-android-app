@@ -85,7 +85,7 @@ fun GroupReposScreen(groupPath: String, navController: NavController) {
                 }
                 items(repos, key = { repo -> repo.id.takeIf { it != 0L } ?: repo.path }) { repo ->
                     RepoCard(repo) {
-                        navController.navigate(Routes.repoDetail(repo.path))
+                        navController.navigate(Routes.repoDetail(repo.path, repo.isSecretRepository))
                     }
                 }
             }

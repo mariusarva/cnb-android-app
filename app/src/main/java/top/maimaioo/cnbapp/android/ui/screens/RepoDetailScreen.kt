@@ -24,7 +24,6 @@ import top.maimaioo.cnbapp.android.data.model.Commit
 import top.maimaioo.cnbapp.android.data.model.Issue
 import top.maimaioo.cnbapp.android.data.model.PullRequest
 import top.maimaioo.cnbapp.android.BuildConfig
-import top.maimaioo.cnbapp.android.repository.isSecretRepositoryPath
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.RepoDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.RepoDetailViewModelFactory
@@ -34,9 +33,9 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.RepoDetailViewModelFactory
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RepoDetailScreen(repoPath: String, navController: NavController) {
+fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navController: NavController) {
     val viewModel: RepoDetailViewModel = viewModel(factory = RepoDetailViewModelFactory(app()))
-    LaunchedEffect(repoPath) { viewModel.load(repoPath) }
+    LaunchedEffect(repoPath, isSecretRepository) { viewModel.load(repoPath, isSecretRepository) }
 
     val repo by viewModel.repo.collectAsState()
     val branches by viewModel.branches.collectAsState()
@@ -46,7 +45,7 @@ fun RepoDetailScreen(repoPath: String, navController: NavController) {
     val pulls by viewModel.pulls.collectAsState()
     val loading by viewModel.loading.collectAsState()
     // 直接根据路由判断，避免首帧先闪过普通仓库 Tab；ViewModel 仍会再次校验并拦截请求。
-    val secretRepository = isSecretRepositoryPath(repoPath)
+    val secretRepository = isSecretRepository
     val context = LocalContext.current
 
     var selectedTab by remember { mutableStateOf(0) }

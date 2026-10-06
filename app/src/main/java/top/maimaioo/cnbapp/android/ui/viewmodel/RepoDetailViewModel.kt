@@ -8,7 +8,6 @@ import androidx.lifecycle.viewModelScope
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.*
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
-import top.maimaioo.cnbapp.android.repository.isSecretRepositoryPath
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.async
@@ -52,12 +51,15 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
 
     private var currentRepoPath: String? = null
 
-    fun load(repoPath: String) {
-        if (currentRepoPath == repoPath && (_repo.value != null || _secretRepository.value)) return
+    fun load(repoPath: String, isSecretRepository: Boolean = false) {
+        if (currentRepoPath == repoPath &&
+            _secretRepository.value == isSecretRepository &&
+            (_repo.value != null || _secretRepository.value)
+        ) return
         currentRepoPath = repoPath
-        _secretRepository.value = !isRepoDetailLoadAllowed(repoPath)
+        _secretRepository.value = isSecretRepository
         clearLoadedData()
-        if (_secretRepository.value) {
+        if (!repoDetailRequestsAllowed(_secretRepository.value)) {
             _loading.value = false
             _error.value = null
             return
@@ -111,8 +113,8 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
-/** 仓库详情页只有普通仓库可以从 App 内读取数据。 */
-internal fun isRepoDetailLoadAllowed(repoPath: String): Boolean = !isSecretRepositoryPath(repoPath)
+/** Secret 仓库的内容 API 不应从 App 中请求。 */
+internal fun repoDetailRequestsAllowed(isSecretRepository: Boolean): Boolean = !isSecretRepository
 
 class RepoDetailViewModelFactory(
     private val app: CNBApplication

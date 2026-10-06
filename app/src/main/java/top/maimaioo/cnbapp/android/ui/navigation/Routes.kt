@@ -11,7 +11,7 @@ import java.net.URLEncoder
 object Routes {
     const val LOGIN = "login"
     const val MAIN = "main"
-    const val REPO_DETAIL = "repo/{repoPath}"
+    const val REPO_DETAIL = "repo/{repoPath}?secret={secret}"
     const val GROUP_REPOS = "group/{groupPath}"
     const val BUILD_DETAIL = "build/{repoPath}/{sn}"
     const val ISSUE_DETAIL = "issue/{repoPath}/{number}"
@@ -19,7 +19,8 @@ object Routes {
     const val CODE_BROWSER = "code/{repoPath}"
     const val UPDATE = "update"
 
-    fun repoDetail(repoPath: String): String = "repo/${encode(repoPath)}"
+    fun repoDetail(repoPath: String, isSecretRepository: Boolean = false): String =
+        "repo/${encode(repoPath)}?secret=$isSecretRepository"
 
     fun groupRepos(groupPath: String): String = "group/${encode(groupPath)}"
 

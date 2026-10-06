@@ -9,9 +9,8 @@ import top.maimaioo.cnbapp.android.ui.screens.secretRepositoryWebUrl
 class RepoDetailViewModelTest {
     @Test
     fun secretRepositoriesAreBlockedBeforeLoadingDetails() {
-        assertFalse(isRepoDetailLoadAllowed("wuyin.keji/api-token-key"))
-        assertFalse(isRepoDetailLoadAllowed("wuyin.keji/Project/api-token-key"))
-        assertTrue(isRepoDetailLoadAllowed("wuyin.keji/cnb-android-app"))
+        assertFalse(repoDetailRequestsAllowed(isSecretRepository = true))
+        assertTrue(repoDetailRequestsAllowed(isSecretRepository = false))
     }
 
     @Test

@@ -64,9 +64,18 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
         composable(Routes.UPDATE) {
             UpdateScreen(navController = navController)
         }
-        composable(Routes.REPO_DETAIL) { entry ->
+        composable(
+            Routes.REPO_DETAIL,
+            arguments = listOf(
+                androidx.navigation.navArgument("secret") {
+                    type = androidx.navigation.NavType.BoolType
+                    defaultValue = false
+                },
+            ),
+        ) { entry ->
             val repoPath = entry.arguments?.getString("repoPath").orEmpty()
-            RepoDetailScreen(repoPath, navController)
+            val isSecretRepository = entry.arguments?.getBoolean("secret") ?: false
+            RepoDetailScreen(repoPath, isSecretRepository, navController)
         }
         composable(
             Routes.GROUP_REPOS,

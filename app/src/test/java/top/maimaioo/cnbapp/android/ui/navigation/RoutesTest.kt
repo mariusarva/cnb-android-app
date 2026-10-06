@@ -7,7 +7,8 @@ class RoutesTest {
 
     @Test
     fun repoPathIsEncodedAsOneNavigationArgument() {
-        assertEquals("repo/org%2Frepo", Routes.repoDetail("org/repo"))
+        assertEquals("repo/org%2Frepo?secret=false", Routes.repoDetail("org/repo"))
+        assertEquals("repo/org%2Frepo?secret=true", Routes.repoDetail("org/repo", isSecretRepository = true))
     }
 
     @Test

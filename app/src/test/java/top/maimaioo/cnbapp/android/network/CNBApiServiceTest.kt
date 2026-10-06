@@ -8,6 +8,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.MediaType.Companion.toMediaType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
@@ -142,6 +143,38 @@ class CNBApiServiceTest {
             "https://api.cnb.cool/user/repos?page=1&page_size=20&role=Guest",
             requestUrl,
         )
+    }
+
+    @Test
+    fun repoListDecodesTheServerSecretVisibilityLevel() = runBlocking {
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """[{"path":"org/shared-config","visibility_level":"Secret"}]"""
+                            .toResponseBody("application/json; charset=utf-8".toMediaType()),
+                    )
+                    .build()
+            }
+            .build()
+        val service = Retrofit.Builder()
+            .baseUrl("https://api.cnb.cool/")
+            .client(client)
+            .addConverterFactory(
+                Json { ignoreUnknownKeys = true }
+                    .asConverterFactory("application/json; charset=utf-8".toMediaType()),
+            )
+            .build()
+            .create(CNBApiService::class.java)
+
+        val repo = service.getMyRepos().single()
+
+        assertEquals("Secret", repo.visibilityLevel)
+        assertTrue(repo.isSecretRepository)
     }
 
     @Test

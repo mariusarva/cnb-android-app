@@ -4,41 +4,35 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import top.maimaioo.cnbapp.android.data.model.Repo
 
 class BuildRepositoryVisibilityTest {
 
     @Test
-    fun recognizesSecretRepositoryNameIgnoringCaseAndSeparators() {
-        listOf(
-            "wuyin.keji/MM/api-token-key",
-            "wuyin.keji/Project/API_TOKEN_KEY",
-            "wuyin.keji/WuYinKeji/api token key",
-            "wuyin.keji/api.token.key",
-            "wuyin.keji\\MM\\api-token-key/",
-        ).forEach { path ->
-            assertTrue(path, isSecretRepositoryPath(path))
-        }
-    }
-
-    @Test
-    fun comparesOnlyTheRepositoryPathComponent() {
-        assertTrue(isSecretRepositoryPath("api-token-key"))
-        assertFalse(isSecretRepositoryPath("wuyin.keji/api-token-key/api"))
-        assertFalse(isSecretRepositoryPath("wuyin.keji/api-token-key-service"))
-        assertFalse(isSecretRepositoryPath("wuyin.keji/api-token-key-old"))
+    fun recognizesSecretRepositoryFromVisibilityLevel() {
+        assertTrue(Repo(path = "acme/shared-config", visibilityLevel = "Secret").isSecretRepository)
+        assertTrue(Repo(path = "acme/shared-config", visibilityLevel = "secret").isSecretRepository)
+        assertTrue(Repo(path = "acme/shared-config", visibility = "Secret").isSecretRepository)
+        assertFalse(Repo(path = "acme/api-token-key", visibilityLevel = "Private").isSecretRepository)
+        assertFalse(Repo(path = "acme/shared-config", visibilityLevel = null).isSecretRepository)
     }
 
     @Test
     fun visibleBuildRepositoryPathsKeepsOrdinaryRepositories() {
         assertEquals(
-            listOf("wuyin.keji/app", "wuyin.keji/API-token-key-service", "wuyin.keji/demo"),
+            listOf(
+                "wuyin.keji/app",
+                "wuyin.keji/API-token-key-service",
+                "wuyin.keji/API_TOKEN_KEY",
+                "wuyin.keji/demo",
+            ),
             visibleBuildRepositoryPaths(
                 listOf(
-                    "wuyin.keji/app",
-                    "wuyin.keji/api-token-key",
-                    "wuyin.keji/API-token-key-service",
-                    "wuyin.keji/API_TOKEN_KEY",
-                    "wuyin.keji/demo",
+                    Repo(path = "wuyin.keji/app", visibilityLevel = "Private"),
+                    Repo(path = "wuyin.keji/api-token-key", visibilityLevel = "Secret"),
+                    Repo(path = "wuyin.keji/API-token-key-service", visibilityLevel = "Public"),
+                    Repo(path = "wuyin.keji/API_TOKEN_KEY", visibilityLevel = "Private"),
+                    Repo(path = "wuyin.keji/demo", visibilityLevel = "Public"),
                 ),
             ),
         )

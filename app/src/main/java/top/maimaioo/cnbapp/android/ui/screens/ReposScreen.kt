@@ -48,7 +48,7 @@ fun ReposScreen(navController: NavController, authViewModel: top.maimaioo.cnbapp
         }
         items(allRepos) { repo ->
             RepoCard(repo) {
-                navController.navigate(Routes.repoDetail(repo.path))
+                navController.navigate(Routes.repoDetail(repo.path, repo.isSecretRepository))
             }
         }
     }
