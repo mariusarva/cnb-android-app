@@ -24,6 +24,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -68,6 +69,11 @@ fun BuildDetailScreen(repoPath: String, sn: String, navController: NavController
         topBar = {
             TopAppBar(
                 title = { Text("构建详情") },
+                actions = {
+                    TextButton(onClick = { viewModel.load(repoPath, sn, forceRefresh = true) }, enabled = !loading) {
+                        Text("刷新")
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -94,6 +100,7 @@ fun BuildDetailScreen(repoPath: String, sn: String, navController: NavController
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item {
+                    if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     if (!error.isNullOrBlank()) {
                         Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
                     }

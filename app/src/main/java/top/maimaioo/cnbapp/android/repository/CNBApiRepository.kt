@@ -6,6 +6,7 @@ import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.network.CreateCommentRequest
 import top.maimaioo.cnbapp.android.network.CreateIssueRequest
 import top.maimaioo.cnbapp.android.network.StartBuildRequest
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -17,38 +18,46 @@ import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
  */
 class CNBApiRepository(private val api: CNBApiService) {
 
+    private val currentUserRequest = CachedRequest<User>(ACCOUNT_CACHE_TTL_NANOS)
+    private val reposRequest = CachedRequest<List<Repo>>(ACCOUNT_CACHE_TTL_NANOS)
+    private val buildSummariesCache = BoundedExpiringCache<BuildCacheKey, Build>(MAX_CACHED_BUILD_SUMMARIES)
     private val buildDetailsCache = BoundedExpiringCache<BuildCacheKey, Build>(MAX_CACHED_BUILD_DETAILS)
     private val stageLogsCache = BoundedExpiringCache<StageLogCacheKey, BuildStageLog>(MAX_CACHED_STAGE_LOGS)
 
-    suspend fun getCurrentUser(): User = withContext(Dispatchers.IO) { api.getCurrentUser() }
+    suspend fun getCurrentUser(): User = withContext(Dispatchers.IO) {
+        currentUserRequest.get { api.getCurrentUser() }
+    }
 
     suspend fun getMyGroups(): List<Group> = withContext(Dispatchers.IO) { api.getMyGroups() }
 
     suspend fun getMyRepos(): List<Repo> = withContext(Dispatchers.IO) {
-        val visibleRepos = loadAllPages { page, pageSize ->
-            api.getMyRepos(page = page, pageSize = REPO_PAGE_SIZE, role = REPO_MINIMUM_ROLE)
-        }
-        val currentUser = runCatching { api.getCurrentUser() }.getOrNull()
-        val profileRepos = runCatching {
-            val username = currentUser?.username?.takeIf(String::isNotBlank)
-            ?: return@runCatching emptyList()
-            loadAllPages { page, pageSize ->
-                api.getUserRepos(
-                    username,
-                    page = page,
-                    pageSize = REPO_PAGE_SIZE,
-                    role = REPO_MINIMUM_ROLE,
+        reposRequest.get {
+            coroutineScope {
+                // 两套仓库列表并行读取，账户请求与个人资料页共用，避免启动时重复加载。
+                val visible = async {
+                    loadAllPages { page, _ ->
+                        api.getMyRepos(page = page, pageSize = REPO_PAGE_SIZE, role = REPO_MINIMUM_ROLE)
+                    }
+                }
+                val currentUserResult = async { requestResult { getCurrentUser() } }
+                val currentUser = currentUserResult.await().getOrNull()
+                val profileRepos = requestResult {
+                    val username = currentUser?.username?.takeIf(String::isNotBlank)
+                        ?: return@requestResult emptyList<Repo>()
+                    loadAllPages { page, _ ->
+                        api.getUserRepos(username, page = page, pageSize = REPO_PAGE_SIZE, role = REPO_MINIMUM_ROLE)
+                    }
+                }.getOrElse { emptyList() }
+                val visibleRepos = visible.await()
+                val mergedRepos = mergeRepos(visibleRepos, profileRepos)
+                AppDiagnostics.record(
+                    "repos",
+                    "仓库列表 visible=${visibleRepos.size} profile=${profileRepos.size} merged=${mergedRepos.size} " +
+                        "server_count=${currentUser?.repoCount ?: 0}",
                 )
+                mergedRepos
             }
-        }.getOrElse { emptyList() }
-
-        val mergedRepos = mergeRepos(visibleRepos, profileRepos)
-        AppDiagnostics.record(
-            "repos",
-            "仓库列表 visible=${visibleRepos.size} profile=${profileRepos.size} merged=${mergedRepos.size} " +
-                "server_count=${currentUser?.repoCount ?: 0}",
-        )
-        mergedRepos
+        }
     }
 
     suspend fun getMyIssues(state: String? = null): List<Issue> =
@@ -150,27 +159,41 @@ class CNBApiRepository(private val api: CNBApiService) {
         withContext(Dispatchers.IO) { api.getPullCommits(repoPath, number) }
 
     suspend fun getRecentBuilds(repoPath: String, limit: Int): List<Build> = withContext(Dispatchers.IO) {
-        require(limit > 0) { "构建记录数量必须大于 0" }
-        api.getBuildLogs(repoPath, page = 1, pageSize = limit).data
+        require(limit in 1..100) { "构建记录数量必须在 1 到 100 之间" }
+        val generation = buildSummariesCache.generation()
+        api.getBuildLogs(repoPath, page = 1, pageSize = limit).data.map { build ->
+            val summary = build.withRepoPath(repoPath)
+            if (summary.sn.isNotBlank()) {
+                buildSummariesCache.put(
+                    BuildCacheKey(repoPath, summary.sn), summary, buildCacheTtl(summary.status), generation,
+                )
+            }
+            summary
+        }
     }
 
-    suspend fun getBuildDetails(repoPath: String, sn: String): Build = withContext(Dispatchers.IO) {
-        val cacheKey = BuildCacheKey(repoPath, sn)
-        buildDetailsCache.get(cacheKey)?.let { return@withContext it }
+    /** 先显示列表中已有的构建信息，详情请求只补充阶段状态。 */
+    fun getCachedBuild(repoPath: String, sn: String): Build? {
+        val key = BuildCacheKey(repoPath, sn)
+        return buildDetailsCache.get(key) ?: buildSummariesCache.get(key)
+    }
 
-        // 历史接口提供构建元数据，状态接口只提供状态和子流水线进度，两者需要合并。
+    suspend fun getBuildDetails(repoPath: String, sn: String, forceRefresh: Boolean = false): Build = withContext(Dispatchers.IO) {
+        val cacheKey = BuildCacheKey(repoPath, sn)
+        val generation = buildDetailsCache.generation()
+        if (!forceRefresh) buildDetailsCache.get(cacheKey)?.let { return@withContext it }
+        val summary = if (forceRefresh) null else buildSummariesCache.get(cacheKey)
+
+        // 从列表进入时无需再查历史；通过链接直接进入时，历史和状态仍并发请求。
         val (historyResult, statusResult) = coroutineScope {
             val history = async {
-                runCatching { api.getBuildLogs(repoPath, sn = sn, page = 1, pageSize = 1).data.firstOrNull() }
+                requestResult { summary ?: api.getBuildLogs(repoPath, sn = sn, page = 1, pageSize = 1).data.firstOrNull() }
             }
-            val status = async {
-                runCatching { api.getBuildStatus(repoPath, sn) }
-            }
+            val status = async { requestResult { api.getBuildStatus(repoPath, sn) } }
             history.await() to status.await()
         }
         val history = historyResult.getOrNull()
         val status = statusResult.getOrNull()
-
         if (history == null && status == null) {
             throw historyResult.exceptionOrNull()
                 ?: statusResult.exceptionOrNull()
@@ -180,9 +203,12 @@ class CNBApiRepository(private val api: CNBApiService) {
         val base = history ?: Build(sn = sn, repo_path = repoPath)
         val build = base.copy(
             status = status?.status?.takeIf(String::isNotBlank) ?: base.status,
-            pipeline_statuses = status?.pipelines_status.orEmpty(),
-        )
-        buildDetailsCache.put(cacheKey, build, buildCacheTtl(build.status))
+            pipeline_statuses = status?.pipelines_status ?: base.pipeline_statuses,
+        ).withRepoPath(repoPath)
+        // 部分接口失败时不缓存详情，避免把缺失阶段的终态结果长期复用。
+        if (history != null && status != null) {
+            buildDetailsCache.put(cacheKey, build, buildCacheTtl(build.status), generation)
+        }
         build
     }
 
@@ -191,25 +217,34 @@ class CNBApiRepository(private val api: CNBApiService) {
 
     suspend fun getBuildStageLog(
         repoPath: String,
+        sn: String,
         pipelineId: String,
         stageId: String,
-        sn: String,
-        status: String?,
+        status: String? = null,
     ): BuildStageLog = withContext(Dispatchers.IO) {
         val cacheKey = StageLogCacheKey(repoPath, sn, pipelineId, stageId)
+        val generation = stageLogsCache.generation()
         stageLogsCache.get(cacheKey)?.let { return@withContext it }
 
-        val log = api.getBuildStageLog(repoPath, pipelineId, stageId, sn, status)
+        val log = api.getBuildStageLog(repoPath, sn, pipelineId, stageId)
         if (log.content.sumOf { it.length.toLong() } <= MAX_CACHED_STAGE_LOG_CHARACTERS) {
             val cacheStatus = log.status.ifBlank { status.orEmpty() }
-            stageLogsCache.put(cacheKey, log, buildCacheTtl(cacheStatus))
+            stageLogsCache.put(cacheKey, log, buildCacheTtl(cacheStatus), generation)
         }
         log
     }
 
     fun clearBuildCache() {
+        buildSummariesCache.clear()
         buildDetailsCache.clear()
         stageLogsCache.clear()
+    }
+
+    /** 登录会话结束后清理所有账户相关缓存，正常令牌续期无需清理。 */
+    fun clearSessionCache() {
+        currentUserRequest.clear()
+        reposRequest.clear()
+        clearBuildCache()
     }
 
     suspend fun startBuild(repoPath: String, branch: String? = null): Build =
@@ -224,6 +259,8 @@ class CNBApiRepository(private val api: CNBApiService) {
         withContext(Dispatchers.IO) { api.searchRepos(query) }
 
     private companion object {
+        const val ACCOUNT_CACHE_TTL_NANOS = 30_000_000_000L
+        const val MAX_CACHED_BUILD_SUMMARIES = 200
         const val MAX_CACHED_BUILD_DETAILS = 100
         const val MAX_CACHED_STAGE_LOGS = 12
         const val MAX_CACHED_STAGE_LOG_CHARACTERS = 256 * 1024L
@@ -266,6 +303,10 @@ private class BoundedExpiringCache<K, V>(private val maxEntries: Int) {
     private data class Entry<V>(val value: V, val insertedAtNanos: Long, val ttlNanos: Long)
 
     private val entries = LinkedHashMap<K, Entry<V>>(maxEntries, 0.75f, true)
+    private var generation = 0L
+
+    @Synchronized
+    fun generation(): Long = generation
 
     @Synchronized
     fun get(key: K): V? {
@@ -278,7 +319,8 @@ private class BoundedExpiringCache<K, V>(private val maxEntries: Int) {
     }
 
     @Synchronized
-    fun put(key: K, value: V, ttlNanos: Long) {
+    fun put(key: K, value: V, ttlNanos: Long, expectedGeneration: Long) {
+        if (generation != expectedGeneration) return
         entries[key] = Entry(value, System.nanoTime(), ttlNanos)
         while (entries.size > maxEntries) {
             val eldest = entries.entries.iterator()
@@ -289,6 +331,7 @@ private class BoundedExpiringCache<K, V>(private val maxEntries: Int) {
 
     @Synchronized
     fun clear() {
+        generation++
         entries.clear()
     }
 }
@@ -359,3 +402,15 @@ internal fun decodeBase64Utf8(value: String): String {
 
     return bytes.copyOf(byteCount).toString(Charsets.UTF_8)
 }
+
+/** 局部接口失败可降级，但取消必须传递到所有在途请求。 */
+private suspend fun <T> requestResult(request: suspend () -> T): Result<T> = try {
+    Result.success(request())
+} catch (cancelled: CancellationException) {
+    throw cancelled
+} catch (error: Exception) {
+    Result.failure(error)
+}
+
+private fun Build.withRepoPath(repoPath: String): Build =
+    if (displayRepoPath.isNullOrBlank()) copy(repo_path = repoPath, repo_path_snake = null) else this

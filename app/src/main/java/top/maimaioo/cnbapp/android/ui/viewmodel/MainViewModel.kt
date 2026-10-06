@@ -8,16 +8,13 @@ import top.maimaioo.cnbapp.android.data.model.*
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
-import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
-import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.repository.RecentBuildsLoader
 
 /**
  * 主界面数据 ViewModel：管理仓库、Issue、构建等列表数据。
@@ -25,6 +22,7 @@ import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repository: CNBApiRepository = (app as CNBApplication).apiRepository
+    private val recentBuildsLoader = RecentBuildsLoader(repository::getRecentBuilds)
 
     // 首页数据
     private val _myRepos = MutableStateFlow<List<Repo>>(emptyList())
@@ -53,6 +51,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _buildsLoading = MutableStateFlow(false)
     val buildsLoading: StateFlow<Boolean> = _buildsLoading
+
+    private val _buildsError = MutableStateFlow<String?>(null)
+    val buildsError: StateFlow<String?> = _buildsError
 
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
@@ -87,6 +88,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _openIssues.value = openIssues.await()
                     _closedIssues.value = closedIssues.await()
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = e.message ?: "加载主界面数据失败"
             } finally {
@@ -101,6 +104,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 _myRepos.value = repository.getMyRepos()
                 _myGroups.value = repository.getMyGroups()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = e.message ?: "加载首页失败"
             } finally {
@@ -114,6 +119,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 _allRepos.value = repository.getMyRepos()
                 _staredRepos.value = repository.getMyStaredRepos()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = e.message ?: "加载仓库失败"
             }
@@ -125,6 +132,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 _openIssues.value = repository.getMyIssues(state = "open")
                 _closedIssues.value = repository.getMyIssues(state = "closed")
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _error.value = e.message ?: "加载任务失败"
             }
@@ -135,11 +144,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (buildRefreshJob?.isActive == true) return
         buildRefreshJob = viewModelScope.launch {
             _buildsLoading.value = true
+            _buildsError.value = null
             try {
                 val repos = _myRepos.value.ifEmpty { repository.getMyRepos().also { _myRepos.value = it } }
-                _builds.value = loadBuilds(repos)
+                recentBuildsLoader.load(repos.map { it.path }, _builds.value).collect { snapshot ->
+                    _builds.value = snapshot.builds
+                    _buildsError.value = when {
+                        snapshot.failedRepos == 0 -> null
+                        snapshot.failedRepos == snapshot.totalRepos -> "构建记录加载失败，请重试"
+                        else -> "有 ${snapshot.failedRepos} 个仓库的构建记录加载失败，请重试"
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
             } catch (e: Exception) {
-                _error.value = e.message ?: "加载构建失败"
+                _buildsError.value = "构建记录加载失败，请重试"
             } finally {
                 _buildsLoading.value = false
                 buildRefreshJob = null
@@ -151,43 +170,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         repository.clearBuildCache()
     }
 
-    private suspend fun loadBuilds(repos: List<Repo>): List<Build> {
-        val requestSemaphore = Semaphore(4)
-        val allBuilds = coroutineScope {
-            repos.map { repo ->
-                async(Dispatchers.IO) {
-                    requestSemaphore.withPermit {
-                        try {
-                            repository.getRecentBuilds(repo.path, MAX_BUILD_ITEMS).map { build ->
-                                if (build.displayRepoPath.isNullOrBlank()) {
-                                    build.copy(repo_path = repo.path, repo_path_snake = null)
-                                } else {
-                                    build
-                                }
-                            }
-                        } catch (error: Exception) {
-                            AppDiagnostics.record(
-                                "builds",
-                                "读取构建记录失败 repo=${repo.path} error=${error::class.java.simpleName}",
-                                DiagnosticLevel.WARN,
-                            )
-                            emptyList()
-                        }
-                    }
-                }
-            }.awaitAll().flatten()
-        }
-        return allBuilds
-            .distinctBy { "${it.displayRepoPath}|${it.sn}|${it.displayTime}" }
-            .sortedWith(compareByDescending<Build> { it.displayTime.orEmpty() }.thenByDescending { it.sn })
-            .take(MAX_BUILD_ITEMS)
-    }
-
     fun clearError() {
         _error.value = null
-    }
-
-    private companion object {
-        const val MAX_BUILD_ITEMS = 100
     }
 }

@@ -232,13 +232,13 @@ interface CNBApiService {
         @Path("sn") sn: String
     ): BuildStatusResponse
 
-    @GET("{repo}/-/build/logs/{pipeline}/stage/{stage}")
+    // GetBuildStage：构建号、流水线和阶段 ID 均为路径参数。
+    @GET("{repo}/-/build/logs/stage/{sn}/{pipelineId}/{stageId}")
     suspend fun getBuildStageLog(
         @Path(value = "repo", encoded = true) repo: String,
-        @Path("pipeline") pipeline: String,
-        @Path("stage") stage: String,
-        @Query("sn") sn: String,
-        @Query("status") status: String? = null,
+        @Path("sn") sn: String,
+        @Path("pipelineId") pipelineId: String,
+        @Path("stageId") stageId: String,
     ): BuildStageLog
 
     @GET("{repo}/-/build/logs")

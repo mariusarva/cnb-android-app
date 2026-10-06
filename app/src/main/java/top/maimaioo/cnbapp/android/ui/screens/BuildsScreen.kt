@@ -40,6 +40,7 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
     val mainViewModel: MainViewModel = viewModel()
     val builds by mainViewModel.builds.collectAsState()
     val loading by mainViewModel.buildsLoading.collectAsState()
+    val error by mainViewModel.buildsError.collectAsState()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
@@ -48,13 +49,6 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
             mainViewModel.refreshBuilds()
             delay(BUILD_REFRESH_INTERVAL_MS)
         }
-    }
-
-    if (loading && builds.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            CircularProgressIndicator()
-        }
-        return
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -86,6 +80,33 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("清理缓存")
                     }
+                }
+            }
+            if (loading) {
+                item {
+                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    Text(
+                        text = "正在更新构建记录…",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            error?.let { message ->
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
+                            Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
+                            TextButton(onClick = mainViewModel::refreshBuilds, enabled = !loading) {
+                                Text("重试")
+                            }
+                        }
+                    }
+                }
+            }
+            if (!loading && error == null && builds.isEmpty()) {
+                item {
+                    Text("暂无构建记录", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             items(builds, key = { buildKey(it) }) { build ->
@@ -190,7 +211,6 @@ private fun formatBuildDuration(durationMillis: Long): String {
 private fun buildKey(build: Build): String = listOf(
     build.displayRepoPath,
     build.sn,
-    build.displayTime,
 ).joinToString("/")
 
 private const val BUILD_REFRESH_INTERVAL_MS = 30_000L

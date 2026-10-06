@@ -17,12 +17,14 @@ interface OAuthCredentialStore {
 }
 
 /** Encrypted storage for long-lived OAuth credentials. */
-class TokenStore(context: Context) : OAuthCredentialStore {
+class TokenStore(context: Context) : OAuthCredentialStore, UserProfileStore {
 
     private val appContext = context.applicationContext
     private val prefs: SharedPreferences = createEncryptedPreferences(appContext)
     private val _sessionInvalidated = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val sessionInvalidated = _sessionInvalidated.asSharedFlow()
+    private val profileLock = Any()
+    private var profileSessionVersion = 0L
 
     init {
         migrateLegacyPreferences()
@@ -56,20 +58,43 @@ class TokenStore(context: Context) : OAuthCredentialStore {
     val isLoggedIn: Boolean
         get() = !accessToken.isNullOrBlank()
 
+    override fun readUserProfile(): StoredUserProfile? = synchronized(profileLock) {
+        if (isLoggedIn) StoredUserProfile(profileSessionVersion, userJson) else null
+    }
+
+    override fun saveUserProfile(sessionVersion: Long, userJson: String): Boolean = synchronized(profileLock) {
+        if (!isLoggedIn || sessionVersion != profileSessionVersion) return@synchronized false
+        this.userJson = userJson
+        true
+    }
+
+    override fun clearUserProfile() = synchronized(profileLock) {
+        profileSessionVersion += 1
+        userJson = null
+    }
+
     override fun clearCredentials() {
-        val hadCredentials = !accessToken.isNullOrBlank() || !refreshToken.isNullOrBlank()
-        prefs.edit()
-            .remove(KEY_ACCESS_TOKEN)
-            .remove(KEY_REFRESH_TOKEN)
-            .remove(KEY_EXPIRES_AT)
-            .remove(KEY_USER_JSON)
-            .apply()
+        val hadCredentials = synchronized(profileLock) {
+            val hadCredentials = !accessToken.isNullOrBlank() || !refreshToken.isNullOrBlank()
+            profileSessionVersion += 1
+            prefs.edit()
+                .remove(KEY_ACCESS_TOKEN)
+                .remove(KEY_REFRESH_TOKEN)
+                .remove(KEY_EXPIRES_AT)
+                .remove(KEY_USER_JSON)
+                .apply()
+            hadCredentials
+        }
         if (hadCredentials) _sessionInvalidated.tryEmit(Unit)
     }
 
     override fun clear() {
-        val hadCredentials = !accessToken.isNullOrBlank() || !refreshToken.isNullOrBlank()
-        prefs.edit().clear().putBoolean(KEY_MIGRATED, true).apply()
+        val hadCredentials = synchronized(profileLock) {
+            val hadCredentials = !accessToken.isNullOrBlank() || !refreshToken.isNullOrBlank()
+            profileSessionVersion += 1
+            prefs.edit().clear().putBoolean(KEY_MIGRATED, true).apply()
+            hadCredentials
+        }
         if (hadCredentials) _sessionInvalidated.tryEmit(Unit)
     }
 

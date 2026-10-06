@@ -236,7 +236,7 @@ class CNBApiServiceTest {
     }
 
     @Test
-    fun buildStageLogUsesPipelineAndStagePath() = runBlocking {
+    fun buildStageLogUsesDocumentedBuildPipelineAndStagePath() = runBlocking {
         var requestUrl: String? = null
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
@@ -264,17 +264,28 @@ class CNBApiServiceTest {
             .create(CNBApiService::class.java)
 
         val log = service.getBuildStageLog(
-            repo = "org/repo",
-            pipeline = "pipeline-1",
-            stage = "stage-1",
+            repo = "org/team/repo",
             sn = "build-1",
-            status = "success",
+            pipelineId = "pipeline-1",
+            stageId = "stage-1",
         )
 
         assertEquals(
-            "https://api.cnb.cool/org/repo/-/build/logs/pipeline-1/stage/stage-1?sn=build-1&status=success",
+            "https://api.cnb.cool/org/team/repo/-/build/logs/stage/build-1/pipeline-1/stage-1",
             requestUrl,
         )
         assertEquals("BUILD SUCCESSFUL", log.content.single())
+
+        service.getBuildStageLog(
+            repo = "org/team/repo",
+            sn = "build-1",
+            pipelineId = "pipeline/1",
+            stageId = "stage #1",
+        )
+
+        assertEquals(
+            "https://api.cnb.cool/org/team/repo/-/build/logs/stage/build-1/pipeline%2F1/stage%20%231",
+            requestUrl,
+        )
     }
 }
