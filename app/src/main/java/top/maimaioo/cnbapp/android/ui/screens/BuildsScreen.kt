@@ -16,6 +16,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -31,6 +34,7 @@ import top.maimaioo.cnbapp.android.data.model.Build
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.buildLoadFailureReason
 
 /**
  * 构建 Tab：展示流水线构建记录。
@@ -41,6 +45,8 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
     val builds by mainViewModel.builds.collectAsState()
     val loading by mainViewModel.buildsLoading.collectAsState()
     val error by mainViewModel.buildsError.collectAsState()
+    val failures by mainViewModel.buildsFailures.collectAsState()
+    var showFailures by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
@@ -97,8 +103,32 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
                     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                         Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
                             Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
-                            TextButton(onClick = mainViewModel::refreshBuilds, enabled = !loading) {
-                                Text("重试")
+                            if (failures.isNotEmpty()) {
+                                TextButton(onClick = { showFailures = !showFailures }) {
+                                    Text(if (showFailures) "收起失败仓库" else "查看失败仓库")
+                                }
+                                if (showFailures) {
+                                    failures.forEach { failure ->
+                                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                                            Text(
+                                                text = failure.repoPath,
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                                fontWeight = FontWeight.Medium,
+                                            )
+                                            Text(
+                                                text = buildLoadFailureReason(failure),
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                                fontSize = 12.sp,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            TextButton(
+                                onClick = { mainViewModel.refreshBuilds(retryFailedOnly = true) },
+                                enabled = !loading,
+                            ) {
+                                Text(if (failures.isEmpty()) "重试" else "重试失败仓库")
                             }
                         }
                     }

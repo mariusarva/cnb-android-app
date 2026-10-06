@@ -9,6 +9,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.serialization.SerializationException
+import java.io.IOException
+import java.net.SocketTimeoutException
+import retrofit2.HttpException
 import top.maimaioo.cnbapp.android.data.model.Build
 
 /** 每个仓库加载结束后发布一次快照，慢请求不会阻塞已取得的构建记录。 */
@@ -22,8 +26,14 @@ class RecentBuildsLoader(
         require(concurrency > 0)
     }
 
-    fun load(repoPaths: List<String>, previousBuilds: List<Build>): Flow<RecentBuildsSnapshot> = channelFlow {
-        val paths = repoPaths.filter(String::isNotBlank).distinct()
+    /** 可仅重试失败仓库；其余可见仓库的已有记录仍保留在快照中。 */
+    fun load(
+        repoPaths: List<String>,
+        previousBuilds: List<Build>,
+        refreshRepoPaths: List<String> = repoPaths,
+    ): Flow<RecentBuildsSnapshot> = channelFlow {
+        val paths = repoPaths.filter(String::isNotBlank).toSet()
+        val requestedPaths = refreshRepoPaths.filter { it in paths }.distinct()
         val buildsByRepo = previousBuilds
             .filter { it.displayRepoPath in paths }
             .groupBy { it.displayRepoPath.orEmpty() }
@@ -31,7 +41,7 @@ class RecentBuildsLoader(
         val requestSemaphore = Semaphore(concurrency)
         val snapshotMutex = Mutex()
         var completed = 0
-        var failed = 0
+        val failures = linkedMapOf<String, BuildLoadFailure>()
 
         fun snapshot() = RecentBuildsSnapshot(
             builds = buildsByRepo.values.flatten()
@@ -39,13 +49,14 @@ class RecentBuildsLoader(
                 .sortedWith(compareByDescending<Build> { it.displayTime.orEmpty() }.thenByDescending { it.sn })
                 .take(limit),
             completedRepos = completed,
-            totalRepos = paths.size,
-            failedRepos = failed,
+            totalRepos = requestedPaths.size,
+            failedRepositories = failures.values.sortedBy { it.repoPath },
         )
 
         send(snapshot())
-        paths.map { repoPath ->
+        requestedPaths.map { repoPath ->
             async {
+                var failure: BuildLoadFailure? = null
                 val builds = try {
                     requestSemaphore.withPermit {
                         fetchBuilds(repoPath, limit).map { build ->
@@ -58,12 +69,21 @@ class RecentBuildsLoader(
                     }
                 } catch (error: CancellationException) {
                     throw error
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    failure = BuildLoadFailure(
+                        repoPath = repoPath,
+                        kind = error.toBuildLoadFailureKind(),
+                        statusCode = (error as? HttpException)?.code(),
+                    )
                     null
                 }
                 snapshotMutex.withLock {
                     // 请求成功才替换旧记录；空结果表示该仓库确实没有构建。
-                    if (builds != null) buildsByRepo[repoPath] = builds else failed++
+                    if (builds != null) {
+                        buildsByRepo[repoPath] = builds
+                    } else {
+                        failure?.let { failures[repoPath] = it }
+                    }
                     completed++
                     send(snapshot())
                 }
@@ -72,10 +92,34 @@ class RecentBuildsLoader(
     }
 }
 
-/** 构建列表及本轮仓库请求的进度；失败记录保留到用户重试。 */
+/** 构建列表及本轮请求进度；失败详情不包含原始异常、响应正文或凭据。 */
 data class RecentBuildsSnapshot(
     val builds: List<Build>,
     val completedRepos: Int,
     val totalRepos: Int,
-    val failedRepos: Int,
+    val failedRepositories: List<BuildLoadFailure> = emptyList(),
+) {
+    val failedRepos: Int get() = failedRepositories.size
+}
+
+enum class BuildLoadFailureKind {
+    HTTP,
+    NETWORK,
+    TIMEOUT,
+    RESPONSE,
+    UNKNOWN,
+}
+
+data class BuildLoadFailure(
+    val repoPath: String,
+    val kind: BuildLoadFailureKind,
+    val statusCode: Int? = null,
 )
+
+internal fun Exception.toBuildLoadFailureKind(): BuildLoadFailureKind = when (this) {
+    is HttpException -> BuildLoadFailureKind.HTTP
+    is SocketTimeoutException -> BuildLoadFailureKind.TIMEOUT
+    is IOException -> BuildLoadFailureKind.NETWORK
+    is SerializationException -> BuildLoadFailureKind.RESPONSE
+    else -> BuildLoadFailureKind.UNKNOWN
+}

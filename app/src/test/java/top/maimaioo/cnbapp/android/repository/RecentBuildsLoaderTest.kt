@@ -1,6 +1,8 @@
 package top.maimaioo.cnbapp.android.repository
 
 import java.io.IOException
+import java.net.SocketTimeoutException
+import okhttp3.ResponseBody.Companion.toResponseBody
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -13,10 +15,13 @@ import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
+import kotlinx.serialization.SerializationException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import retrofit2.HttpException
+import retrofit2.Response
 import top.maimaioo.cnbapp.android.data.model.Build
 
 class RecentBuildsLoaderTest {
@@ -64,6 +69,174 @@ class RecentBuildsLoaderTest {
         assertEquals(setOf("old-failed", "new-healthy"), snapshots.last().builds.map { it.sn }.toSet())
         assertEquals(1, snapshots.last().failedRepos)
         assertEquals(2, snapshots.last().completedRepos)
+    }
+
+    @Test
+    fun httpFailuresKeepTheFullRepositoryPathAndStatusWithoutDiscardingPreviousBuilds() = runBlocking {
+        val statusByRepo = linkedMapOf(
+            "org/team/forbidden" to 403,
+            "org/team/not-found" to 404,
+            "other/team/rate-limited" to 429,
+        )
+        val previous = statusByRepo.keys.map { build(it, "old") }
+        val loader = RecentBuildsLoader(fetchBuilds = { repo, _ ->
+            throw HttpException(Response.error<Any>(statusByRepo.getValue(repo), "private-response-body".toResponseBody()))
+        })
+
+        val result = loader.load(statusByRepo.keys.toList(), previous).last()
+
+        assertEquals(
+            statusByRepo.map { (repo, status) -> BuildLoadFailure(repo, BuildLoadFailureKind.HTTP, status) }.toSet(),
+            result.failedRepositories.toSet(),
+        )
+        assertEquals(previous.toSet(), result.builds.toSet())
+        assertEquals(3, result.failedRepos)
+        assertFalse(result.failedRepositories.toString().contains("private-response-body"))
+    }
+
+    @Test
+    fun timeoutNetworkResponseAndUnknownFailuresAreClassifiedWithoutExceptionMessages() = runBlocking {
+        val privateMessage = "private-server-diagnostic"
+        val errorByRepo = linkedMapOf(
+            "org/team/timeout" to SocketTimeoutException(privateMessage),
+            "org/team/offline" to IOException(privateMessage),
+            "org/team/invalid-response" to SerializationException(privateMessage),
+            "org/team/unexpected" to IllegalStateException(privateMessage),
+        )
+        val loader = RecentBuildsLoader(fetchBuilds = { repo, _ -> throw errorByRepo.getValue(repo) })
+
+        val result = loader.load(errorByRepo.keys.toList(), emptyList()).last()
+
+        assertEquals(
+            setOf(
+                BuildLoadFailure("org/team/timeout", BuildLoadFailureKind.TIMEOUT),
+                BuildLoadFailure("org/team/offline", BuildLoadFailureKind.NETWORK),
+                BuildLoadFailure("org/team/invalid-response", BuildLoadFailureKind.RESPONSE),
+                BuildLoadFailure("org/team/unexpected", BuildLoadFailureKind.UNKNOWN),
+            ),
+            result.failedRepositories.toSet(),
+        )
+        assertEquals(4, result.failedRepos)
+        assertTrue(result.failedRepositories.all { it.statusCode == null })
+        assertFalse(result.failedRepositories.toString().contains(privateMessage))
+    }
+
+    @Test
+    fun targetedRetryOnlyRequestsCurrentSelectedRepositoriesAndKeepsHealthyRecords() = runBlocking {
+        val requested = mutableListOf<String>()
+        val healthy = build("org/healthy", "healthy")
+        val loader = RecentBuildsLoader(fetchBuilds = { repo, _ ->
+            requested += repo
+            listOf(build(repo, "retried"))
+        })
+
+        val snapshots = loader.load(
+            repoPaths = listOf("org/healthy", "org/failed"),
+            previousBuilds = listOf(healthy, build("org/failed", "old"), build("org/removed", "removed")),
+            refreshRepoPaths = listOf("org/failed", "org/failed", "org/removed", " "),
+        ).toList()
+
+        assertEquals(listOf("org/failed"), requested)
+        assertTrue(snapshots.all { it.totalRepos == 1 })
+        assertEquals(0, snapshots.first().completedRepos)
+        assertEquals(1, snapshots.last().completedRepos)
+        assertEquals(setOf(healthy, build("org/failed", "retried")), snapshots.last().builds.toSet())
+        assertEquals(0, snapshots.last().failedRepos)
+    }
+
+    @Test
+    fun targetedRetryWithEmptySuccessClearsOnlyTheRequestedRepositoriesRecords() = runBlocking {
+        val healthy = build("org/healthy", "keep")
+        val loader = RecentBuildsLoader(fetchBuilds = { _, _ -> emptyList() })
+
+        val result = loader.load(
+            repoPaths = listOf("org/healthy", "org/empty"),
+            previousBuilds = listOf(healthy, build("org/empty", "remove")),
+            refreshRepoPaths = listOf("org/empty"),
+        ).last()
+
+        assertEquals(listOf(healthy), result.builds)
+        assertEquals(1, result.completedRepos)
+        assertEquals(1, result.totalRepos)
+        assertTrue(result.failedRepositories.isEmpty())
+    }
+
+    @Test
+    fun successfulRetryStartsWithNoOldFailuresAndReplacesOnlyFailedRepositories() = runBlocking {
+        var recovered = false
+        val requested = mutableListOf<String>()
+        val loader = RecentBuildsLoader(fetchBuilds = { repo, _ ->
+            requested += repo
+            if (repo == "org/failed" && !recovered) throw IOException("offline")
+            listOf(build(repo, "current"))
+        })
+        val first = loader.load(listOf("org/healthy", "org/failed"), emptyList()).last()
+        assertEquals(1, first.failedRepos)
+
+        recovered = true
+        requested.clear()
+        val retried = loader.load(
+            repoPaths = listOf("org/healthy", "org/failed"),
+            previousBuilds = first.builds,
+            refreshRepoPaths = first.failedRepositories.map { it.repoPath },
+        ).toList()
+
+        assertEquals(listOf("org/failed"), requested)
+        assertTrue(retried.all { it.failedRepos == 0 && it.failedRepositories.isEmpty() })
+        assertEquals(setOf("org/healthy", "org/failed"), retried.last().builds.map { it.displayRepoPath }.toSet())
+        assertEquals(1, retried.last().completedRepos)
+        assertEquals(1, retried.last().totalRepos)
+    }
+
+    @Test
+    fun anEmptyRetrySelectionPreservesCurrentRepositoryRecordsWithoutRequests() = runBlocking {
+        var requests = 0
+        val healthy = build("org/healthy", "keep")
+        val loader = RecentBuildsLoader(fetchBuilds = { _, _ ->
+            requests++
+            emptyList()
+        })
+
+        val snapshots = loader.load(
+            repoPaths = listOf("org/healthy"),
+            previousBuilds = listOf(healthy),
+            refreshRepoPaths = emptyList(),
+        ).toList()
+
+        assertEquals(0, requests)
+        assertEquals(1, snapshots.size)
+        assertEquals(listOf(healthy), snapshots.single().builds)
+        assertEquals(0, snapshots.single().completedRepos)
+        assertEquals(0, snapshots.single().totalRepos)
+        assertEquals(0, snapshots.single().failedRepos)
+    }
+
+    @Test
+    fun concurrentSnapshotsAlwaysReportTheSameFailureCountAsTheirRepositoryDetails() = runBlocking {
+        withTimeout(5_000) {
+            val release = CompletableDeferred<Unit>()
+            val allStarted = CompletableDeferred<Unit>()
+            var started = 0
+            val loader = RecentBuildsLoader(fetchBuilds = { repo, _ ->
+                started++
+                if (started == 4) allStarted.complete(Unit)
+                release.await()
+                if (repo.endsWith("healthy")) listOf(build(repo, "current")) else throw IOException("offline")
+            })
+            val loading = async {
+                loader.load(listOf("org/a", "org/b", "org/c", "org/healthy"), emptyList()).toList()
+            }
+
+            allStarted.await()
+            release.complete(Unit)
+            val snapshots = loading.await()
+
+            assertEquals(listOf(0, 1, 2, 3, 4), snapshots.map { it.completedRepos })
+            assertTrue(snapshots.all { it.failedRepos == it.failedRepositories.size })
+            assertTrue(snapshots.all { it.failedRepos <= it.completedRepos && it.totalRepos == 4 })
+            assertEquals(3, snapshots.last().failedRepos)
+            assertEquals(setOf("org/a", "org/b", "org/c"), snapshots.last().failedRepositories.map { it.repoPath }.toSet())
+        }
     }
 
     @Test
@@ -163,7 +336,7 @@ class RecentBuildsLoaderTest {
             }
 
             assertTrue(canceled)
-            assertTrue(snapshots.all { it.completedRepos == 0 && it.failedRepos == 0 })
+            assertTrue(snapshots.all { it.completedRepos == 0 && it.failedRepos == 0 && it.failedRepositories.isEmpty() })
         }
     }
 

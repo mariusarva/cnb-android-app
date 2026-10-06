@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import top.maimaioo.cnbapp.android.repository.RecentBuildsLoader
+import top.maimaioo.cnbapp.android.repository.BuildLoadFailure
 
 /**
  * 主界面数据 ViewModel：管理仓库、Issue、构建等列表数据。
@@ -54,6 +55,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _buildsError = MutableStateFlow<String?>(null)
     val buildsError: StateFlow<String?> = _buildsError
+
+    private val _buildsFailures = MutableStateFlow<List<BuildLoadFailure>>(emptyList())
+    val buildsFailures: StateFlow<List<BuildLoadFailure>> = _buildsFailures
 
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
@@ -140,25 +144,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun refreshBuilds() {
+    fun refreshBuilds(retryFailedOnly: Boolean = false) {
         if (buildRefreshJob?.isActive == true) return
+        val failedRepoPaths = _buildsFailures.value.mapTo(linkedSetOf()) { it.repoPath }
         buildRefreshJob = viewModelScope.launch {
             _buildsLoading.value = true
             _buildsError.value = null
+            _buildsFailures.value = emptyList()
             try {
                 val repos = _myRepos.value.ifEmpty { repository.getMyRepos().also { _myRepos.value = it } }
-                recentBuildsLoader.load(repos.map { it.path }, _builds.value).collect { snapshot ->
+                val repoPaths = repos.map { it.path }
+                val pathsToLoad = if (retryFailedOnly && failedRepoPaths.isNotEmpty()) {
+                    repoPaths.filter(failedRepoPaths::contains)
+                } else {
+                    repoPaths
+                }
+                recentBuildsLoader.load(repoPaths, _builds.value, refreshRepoPaths = pathsToLoad).collect { snapshot ->
                     _builds.value = snapshot.builds
-                    _buildsError.value = when {
-                        snapshot.failedRepos == 0 -> null
-                        snapshot.failedRepos == snapshot.totalRepos -> "构建记录加载失败，请重试"
-                        else -> "有 ${snapshot.failedRepos} 个仓库的构建记录加载失败，请重试"
-                    }
+                    _buildsFailures.value = snapshot.failedRepositories
+                    _buildsError.value = buildLoadErrorMessage(snapshot)
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (e: Exception) {
-                _buildsError.value = "构建记录加载失败，请重试"
+                _buildsError.value = buildLoadRequestErrorMessage(e)
             } finally {
                 _buildsLoading.value = false
                 buildRefreshJob = null
