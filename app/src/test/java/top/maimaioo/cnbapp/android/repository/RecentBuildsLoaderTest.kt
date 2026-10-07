@@ -72,6 +72,43 @@ class RecentBuildsLoaderTest {
     }
 
     @Test
+    fun transientNetworkFailureRetriesOnceAndDoesNotPublishTheTemporaryFailure() = runBlocking {
+        var requests = 0
+        val loader = RecentBuildsLoader(
+            fetchBuilds = { repo, _ ->
+                requests++
+                if (requests == 1) throw IOException("temporarily offline")
+                listOf(build(repo, "recovered"))
+            },
+            transientRetryDelayMillis = 0,
+        )
+
+        val snapshots = loader.load(listOf("org/repo"), emptyList()).toList()
+
+        assertEquals(2, requests)
+        assertTrue(snapshots.all { it.failedRepositories.isEmpty() })
+        assertEquals(listOf("recovered"), snapshots.last().builds.map { it.sn })
+    }
+
+    @Test
+    fun httpFailuresAreNotAutomaticallyRetried() = runBlocking {
+        var requests = 0
+        val loader = RecentBuildsLoader(
+            fetchBuilds = { _, _ ->
+                requests++
+                throw HttpException(Response.error<Any>(403, "forbidden".toResponseBody()))
+            },
+            transientRetryDelayMillis = 0,
+        )
+
+        val result = loader.load(listOf("org/private"), emptyList()).last()
+
+        assertEquals(1, requests)
+        assertEquals(BuildLoadFailureKind.HTTP, result.failedRepositories.single().kind)
+        assertEquals(403, result.failedRepositories.single().statusCode)
+    }
+
+    @Test
     fun httpFailuresKeepTheFullRepositoryPathAndStatusWithoutDiscardingPreviousBuilds() = runBlocking {
         val statusByRepo = linkedMapOf(
             "org/team/forbidden" to 403,

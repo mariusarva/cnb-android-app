@@ -3,6 +3,7 @@ package top.maimaioo.cnbapp.android.repository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.sync.Mutex
@@ -20,10 +21,14 @@ class RecentBuildsLoader(
     private val fetchBuilds: suspend (repoPath: String, limit: Int) -> List<Build>,
     private val limit: Int = 100,
     private val concurrency: Int = 4,
+    private val maxTransientRetries: Int = 1,
+    private val transientRetryDelayMillis: Long = 750L,
 ) {
     init {
         require(limit > 0)
         require(concurrency > 0)
+        require(maxTransientRetries >= 0)
+        require(transientRetryDelayMillis >= 0)
     }
 
     /** 可仅重试失败仓库；其余可见仓库的已有记录仍保留在快照中。 */
@@ -57,25 +62,37 @@ class RecentBuildsLoader(
         requestedPaths.map { repoPath ->
             async {
                 var failure: BuildLoadFailure? = null
-                val builds = try {
-                    requestSemaphore.withPermit {
-                        fetchBuilds(repoPath, limit).map { build ->
-                            if (build.displayRepoPath.isNullOrBlank()) {
-                                build.copy(repo_path = repoPath, repo_path_snake = null)
-                            } else {
-                                build
+                var retries = 0
+                var finished = false
+                var builds: List<Build>? = null
+                while (!finished) {
+                    try {
+                        builds = requestSemaphore.withPermit {
+                            fetchBuilds(repoPath, limit).map { build ->
+                                if (build.displayRepoPath.isNullOrBlank()) {
+                                    build.copy(repo_path = repoPath, repo_path_snake = null)
+                                } else {
+                                    build
+                                }
                             }
                         }
+                        finished = true
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (error: Exception) {
+                        val kind = error.toBuildLoadFailureKind()
+                        if (kind.isTransientNetworkFailure() && retries < maxTransientRetries) {
+                            retries++
+                            delay(transientRetryDelayMillis)
+                        } else {
+                            failure = BuildLoadFailure(
+                                repoPath = repoPath,
+                                kind = kind,
+                                statusCode = (error as? HttpException)?.code(),
+                            )
+                            finished = true
+                        }
                     }
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (error: Exception) {
-                    failure = BuildLoadFailure(
-                        repoPath = repoPath,
-                        kind = error.toBuildLoadFailureKind(),
-                        statusCode = (error as? HttpException)?.code(),
-                    )
-                    null
                 }
                 snapshotMutex.withLock {
                     // 请求成功才替换旧记录；空结果表示该仓库确实没有构建。
@@ -91,6 +108,9 @@ class RecentBuildsLoader(
         }.awaitAll()
     }
 }
+
+private fun BuildLoadFailureKind.isTransientNetworkFailure(): Boolean =
+    this == BuildLoadFailureKind.NETWORK || this == BuildLoadFailureKind.TIMEOUT
 
 /** 构建列表及本轮请求进度；失败详情不包含原始异常、响应正文或凭据。 */
 data class RecentBuildsSnapshot(

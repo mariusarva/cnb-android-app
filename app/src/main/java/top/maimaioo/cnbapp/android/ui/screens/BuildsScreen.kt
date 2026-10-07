@@ -2,13 +2,17 @@ package top.maimaioo.cnbapp.android.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -18,14 +22,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -35,6 +40,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import top.maimaioo.cnbapp.android.data.model.Build
+import top.maimaioo.cnbapp.android.repository.BuildLoadFailure
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
@@ -51,7 +57,7 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
     val error by mainViewModel.buildsError.collectAsState()
     val failures by mainViewModel.buildsFailures.collectAsState()
     val updatedAt by mainViewModel.buildsUpdatedAt.collectAsState()
-    var showFailures by rememberSaveable { mutableStateOf(false) }
+    var showFailures by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
@@ -68,6 +74,10 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
             delay(ACTIVE_BUILD_STATUS_REFRESH_INTERVAL_MS)
             mainViewModel.refreshActiveBuildStatuses()
         }
+    }
+
+    LaunchedEffect(failures.isEmpty()) {
+        if (failures.isEmpty()) showFailures = false
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -126,38 +136,13 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
             }
             error?.let { message ->
                 item {
-                    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
-                            Text(message, color = MaterialTheme.colorScheme.onErrorContainer)
-                            if (failures.isNotEmpty()) {
-                                TextButton(onClick = { showFailures = !showFailures }) {
-                                    Text(if (showFailures) "收起失败仓库" else "查看失败仓库")
-                                }
-                                if (showFailures) {
-                                    failures.forEach { failure ->
-                                        Column(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                                            Text(
-                                                text = failure.repoPath,
-                                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                                fontWeight = FontWeight.Medium,
-                                            )
-                                            Text(
-                                                text = buildLoadFailureReason(failure),
-                                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                                fontSize = 12.sp,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            TextButton(
-                                onClick = { mainViewModel.refreshBuilds(retryFailedOnly = true) },
-                                enabled = !loading,
-                            ) {
-                                Text(if (failures.isEmpty()) "重试" else "重试失败仓库")
-                            }
-                        }
-                    }
+                    BuildLoadingErrorCard(
+                        message = message,
+                        failedCount = failures.size,
+                        retryEnabled = !loading,
+                        onShowFailures = { showFailures = true },
+                        onRetry = { mainViewModel.refreshBuilds(retryFailedOnly = true) },
+                    )
                 }
             }
             if (!loading && error == null && builds.isEmpty()) {
@@ -179,6 +164,135 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
             hostState = snackbarHostState,
             modifier = Modifier.align(Alignment.BottomCenter),
         )
+    }
+
+    if (showFailures && failures.isNotEmpty()) {
+        BuildFailuresDialog(
+            failures = failures,
+            onDismiss = { showFailures = false },
+        )
+    }
+}
+
+@Composable
+internal fun BuildLoadingErrorCard(
+    message: String,
+    failedCount: Int,
+    retryEnabled: Boolean,
+    onShowFailures: () -> Unit,
+    onRetry: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Filled.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = message,
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (failedCount > 0) {
+                    TextButton(onClick = onShowFailures) {
+                        Text("查看失败仓库 ($failedCount)")
+                    }
+                }
+                TextButton(onClick = onRetry, enabled = retryEnabled) {
+                    Icon(
+                        imageVector = Icons.Filled.Refresh,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(if (failedCount == 0) "重试" else "重试失败仓库")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun BuildFailuresDialog(
+    failures: List<BuildLoadFailure>,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.82f),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+        ) {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("构建记录加载失败", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = "${failures.size} 个仓库",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "关闭失败仓库详情")
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                LazyColumn(
+                    modifier = Modifier.weight(1f).testTag("buildFailureList"),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                ) {
+                    itemsIndexed(failures, key = { _, failure -> failure.repoPath }) { index, failure ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                        ) {
+                            Text(
+                                text = failure.repoPath,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = buildLoadFailureReason(failure),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        if (index < failures.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(start = 20.dp),
+                                color = MaterialTheme.colorScheme.outlineVariant,
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.End).padding(horizontal = 12.dp, vertical = 4.dp),
+                ) {
+                    Text("关闭")
+                }
+            }
+        }
     }
 }
 
