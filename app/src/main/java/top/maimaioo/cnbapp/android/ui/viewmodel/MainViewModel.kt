@@ -10,12 +10,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.flow.update
 import top.maimaioo.cnbapp.android.repository.RecentBuildsLoader
 import top.maimaioo.cnbapp.android.repository.BuildLoadFailure
+import top.maimaioo.cnbapp.android.repository.isActiveBuildStatus
 import top.maimaioo.cnbapp.android.repository.visibleBuildRepositoryPaths
 
 /**
@@ -60,6 +65,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _buildsFailures = MutableStateFlow<List<BuildLoadFailure>>(emptyList())
     val buildsFailures: StateFlow<List<BuildLoadFailure>> = _buildsFailures
 
+    private val _buildsUpdatedAt = MutableStateFlow<Long?>(null)
+    val buildsUpdatedAt: StateFlow<Long?> = _buildsUpdatedAt
+
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
 
@@ -67,6 +75,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val error: StateFlow<String?> = _error
 
     private var buildRefreshJob: Job? = null
+    private var buildRefreshGeneration = 0L
+    private var activeStatusRefreshJob: Job? = null
+    private var activeStatusRefreshGeneration = 0L
 
     init {
         refreshAll()
@@ -148,6 +159,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshBuilds(retryFailedOnly: Boolean = false) {
         if (buildRefreshJob?.isActive == true) return
         val failedRepoPaths = _buildsFailures.value.mapTo(linkedSetOf()) { it.repoPath }
+        val refreshGeneration = ++buildRefreshGeneration
         buildRefreshJob = viewModelScope.launch {
             _buildsLoading.value = true
             _buildsError.value = null
@@ -156,32 +168,102 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val repos = _myRepos.value.ifEmpty { repository.getMyRepos().also { _myRepos.value = it } }
                 // 密钥仓库仅支持 Web 访问，不请求构建接口；仓库列表本身仍保留它。
                 val repoPaths = visibleBuildRepositoryPaths(repos)
+                val cached = repository.getCachedRecentBuilds(repoPaths)
+                if (_builds.value.isEmpty() && cached.builds.isNotEmpty()) {
+                    _builds.value = cached.builds
+                    _buildsUpdatedAt.value = cached.updatedAtMillis
+                }
                 val pathsToLoad = if (retryFailedOnly && failedRepoPaths.isNotEmpty()) {
                     repoPaths.filter(failedRepoPaths::contains)
                 } else {
                     repoPaths
                 }
                 recentBuildsLoader.load(repoPaths, _builds.value, refreshRepoPaths = pathsToLoad).collect { snapshot ->
+                    if (refreshGeneration != buildRefreshGeneration) return@collect
                     _builds.value = snapshot.builds
                     _buildsFailures.value = snapshot.failedRepositories
                     _buildsError.value = buildLoadErrorMessage(snapshot)
+                    if (snapshot.completedRepos > snapshot.failedRepos) {
+                        _buildsUpdatedAt.value = System.currentTimeMillis()
+                    }
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (e: Exception) {
-                _buildsError.value = buildLoadRequestErrorMessage(e)
+                if (refreshGeneration == buildRefreshGeneration) {
+                    _buildsError.value = buildLoadRequestErrorMessage(e)
+                }
             } finally {
-                _buildsLoading.value = false
-                buildRefreshJob = null
+                if (refreshGeneration == buildRefreshGeneration) {
+                    _buildsLoading.value = false
+                    buildRefreshJob = null
+                }
+            }
+        }
+    }
+
+    /** 活跃构建按 ID 逐个刷新状态，已结束构建不再参与定时轮询。 */
+    fun refreshActiveBuildStatuses() {
+        if (activeStatusRefreshJob?.isActive == true) return
+        val activeBuilds = _builds.value.filter { isActiveBuildStatus(it.status) }
+        if (activeBuilds.isEmpty()) return
+
+        val refreshGeneration = ++activeStatusRefreshGeneration
+        activeStatusRefreshJob = viewModelScope.launch {
+            try {
+                val semaphore = Semaphore(ACTIVE_BUILD_STATUS_CONCURRENCY)
+                val refreshed = coroutineScope {
+                    activeBuilds.map { build ->
+                        async(Dispatchers.IO) {
+                            try {
+                                semaphore.withPermit { repository.refreshBuildStatus(build) }
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                null
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+                if (refreshGeneration != activeStatusRefreshGeneration || refreshed.isEmpty()) return@launch
+
+                val refreshedById = refreshed.associateBy { it.displayRepoPath to it.sn }
+                _builds.update { current ->
+                    current.map { build ->
+                        refreshedById[build.displayRepoPath to build.sn]
+                            ?.takeIf { isActiveBuildStatus(build.status) }
+                            ?.let { latest ->
+                                build.copy(status = latest.status, pipeline_statuses = latest.pipeline_statuses)
+                            } ?: build
+                    }
+                }
+                _buildsUpdatedAt.value = System.currentTimeMillis()
+            } finally {
+                if (refreshGeneration == activeStatusRefreshGeneration) activeStatusRefreshJob = null
             }
         }
     }
 
     fun clearBuildCache() {
+        buildRefreshGeneration++
+        buildRefreshJob?.cancel()
+        buildRefreshJob = null
+        activeStatusRefreshGeneration++
+        activeStatusRefreshJob?.cancel()
+        activeStatusRefreshJob = null
         repository.clearBuildCache()
+        _builds.value = emptyList()
+        _buildsFailures.value = emptyList()
+        _buildsError.value = null
+        _buildsUpdatedAt.value = null
+        refreshBuilds()
     }
 
     fun clearError() {
         _error.value = null
+    }
+
+    private companion object {
+        const val ACTIVE_BUILD_STATUS_CONCURRENCY = 4
     }
 }

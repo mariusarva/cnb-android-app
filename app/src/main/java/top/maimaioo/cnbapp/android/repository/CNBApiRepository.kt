@@ -20,9 +20,14 @@ class CNBApiRepository(private val api: CNBApiService) {
 
     private val currentUserRequest = CachedRequest<User>(ACCOUNT_CACHE_TTL_NANOS)
     private val reposRequest = CachedRequest<List<Repo>>(ACCOUNT_CACHE_TTL_NANOS)
+    private val recentBuildsCache = BoundedExpiringCache<String, CachedRepoBuilds>(MAX_CACHED_BUILD_REPOSITORIES)
     private val buildSummariesCache = BoundedExpiringCache<BuildCacheKey, Build>(MAX_CACHED_BUILD_SUMMARIES)
     private val buildDetailsCache = BoundedExpiringCache<BuildCacheKey, Build>(MAX_CACHED_BUILD_DETAILS)
     private val stageLogsCache = BoundedExpiringCache<StageLogCacheKey, BuildStageLog>(MAX_CACHED_STAGE_LOGS)
+    private val recentBuildRequests = SingleFlight<RecentBuildRequestKey, List<Build>>()
+    private val buildDetailRequests = SingleFlight<BuildDetailsRequestKey, Build>()
+    private val buildStatusRequests = SingleFlight<BuildCacheKey, BuildStatusResponse>()
+    private val stageLogRequests = SingleFlight<StageLogCacheKey, BuildStageLog>()
 
     suspend fun getCurrentUser(): User = withContext(Dispatchers.IO) {
         currentUserRequest.get { api.getCurrentUser() }
@@ -160,60 +165,160 @@ class CNBApiRepository(private val api: CNBApiService) {
 
     suspend fun getRecentBuilds(repoPath: String, limit: Int): List<Build> = withContext(Dispatchers.IO) {
         require(limit in 1..100) { "构建记录数量必须在 1 到 100 之间" }
-        val generation = buildSummariesCache.generation()
-        api.getBuildLogs(repoPath, page = 1, pageSize = limit).data.map { build ->
-            val summary = build.withRepoPath(repoPath)
-            if (summary.sn.isNotBlank()) {
-                buildSummariesCache.put(
-                    BuildCacheKey(repoPath, summary.sn), summary, buildCacheTtl(summary.status), generation,
-                )
+        recentBuildRequests.execute(RecentBuildRequestKey(repoPath, limit)) {
+            val generation = recentBuildsCache.generation()
+            val summaryGeneration = buildSummariesCache.generation()
+            val cached = recentBuildsCache.get(repoPath)
+            val knownBuildIds = cached?.builds.orEmpty().mapNotNullTo(hashSetOf()) {
+                it.sn.takeIf(String::isNotBlank)
             }
-            summary
+            val fetched = mutableListOf<Build>()
+
+            if (cached == null) {
+                api.getBuildLogs(repoPath, page = 1, pageSize = limit).data
+                    .mapTo(fetched) { it.withRepoPath(repoPath) }
+            } else {
+                var page = 1
+                var fetchedCount = 0
+                var reachedKnownBoundary = false
+                while (fetchedCount < limit && page <= MAX_INCREMENTAL_BUILD_PAGES && !reachedKnownBoundary) {
+                    val pageSize = INCREMENTAL_BUILD_PAGE_SIZE
+                    val response = api.getBuildLogs(repoPath, page = page, pageSize = pageSize)
+                    val pageBuilds = response.data.map { it.withRepoPath(repoPath) }
+                    if (pageBuilds.isEmpty()) break
+
+                    fetched += pageBuilds
+                    fetchedCount += pageBuilds.size
+                    reachedKnownBoundary = pageBuilds.lastOrNull()?.sn?.let(knownBuildIds::contains) == true
+                    val hasMorePages = response.total > page * pageSize
+                    if (!hasMorePages && pageBuilds.size < pageSize) break
+                    if (!hasMorePages && response.total > 0) break
+                    page++
+                }
+            }
+
+            val builds = mergeBuildLists(cached?.builds.orEmpty(), fetched, limit = limit)
+            recentBuildsCache.put(
+                repoPath,
+                CachedRepoBuilds(builds = builds, updatedAtMillis = System.currentTimeMillis()),
+                Long.MAX_VALUE,
+                generation,
+            )
+            builds.forEach { build ->
+                if (build.sn.isNotBlank()) {
+                    buildSummariesCache.put(
+                        BuildCacheKey(repoPath, build.sn),
+                        build,
+                        buildDetailsCacheTtl(build.status),
+                        summaryGeneration,
+                    )
+                }
+            }
+            builds
         }
+    }
+
+    /** 获取列表页可立即展示的内存快照；没有快照时返回空列表并由调用方后台刷新。 */
+    fun getCachedRecentBuilds(repoPaths: List<String>, limit: Int = 100): CachedRecentBuilds {
+        val cached = repoPaths.distinct().mapNotNull(recentBuildsCache::get)
+        return CachedRecentBuilds(
+            builds = mergeBuildLists(emptyList(), cached.flatMap(CachedRepoBuilds::builds), limit = limit),
+            updatedAtMillis = cached.minOfOrNull(CachedRepoBuilds::updatedAtMillis),
+        )
     }
 
     /** 先显示列表中已有的构建信息，详情请求只补充阶段状态。 */
     fun getCachedBuild(repoPath: String, sn: String): Build? {
         val key = BuildCacheKey(repoPath, sn)
-        return buildDetailsCache.get(key) ?: buildSummariesCache.get(key)
+        return buildDetailsCache.get(key)
+            ?: buildSummariesCache.get(key)
+            ?: recentBuildsCache.get(repoPath)?.builds?.firstOrNull { it.sn == sn }
     }
 
     suspend fun getBuildDetails(repoPath: String, sn: String, forceRefresh: Boolean = false): Build = withContext(Dispatchers.IO) {
         val cacheKey = BuildCacheKey(repoPath, sn)
-        val generation = buildDetailsCache.generation()
         if (!forceRefresh) buildDetailsCache.get(cacheKey)?.let { return@withContext it }
-        val summary = if (forceRefresh) null else buildSummariesCache.get(cacheKey)
+        buildDetailRequests.execute(BuildDetailsRequestKey(cacheKey, forceRefresh)) {
+            val generation = buildDetailsCache.generation()
+            val listGeneration = recentBuildsCache.generation()
+            if (!forceRefresh) buildDetailsCache.get(cacheKey)?.let { return@execute it }
+            val summary = if (forceRefresh) null else getCachedBuild(repoPath, sn)
 
-        // 从列表进入时无需再查历史；通过链接直接进入时，历史和状态仍并发请求。
-        val (historyResult, statusResult) = coroutineScope {
-            val history = async {
-                requestResult { summary ?: api.getBuildLogs(repoPath, sn = sn, page = 1, pageSize = 1).data.firstOrNull() }
+            // 从列表进入时复用已知摘要；通过链接直接进入时并发读取历史和状态。
+            val (historyResult, statusResult) = coroutineScope {
+                val history = async {
+                    requestResult {
+                        summary ?: api.getBuildLogs(repoPath, sn = sn, page = 1, pageSize = 1).data.firstOrNull()
+                    }
+                }
+                val status = async { requestResult { getBuildStatus(repoPath, sn) } }
+                history.await() to status.await()
             }
-            val status = async { requestResult { api.getBuildStatus(repoPath, sn) } }
-            history.await() to status.await()
-        }
-        val history = historyResult.getOrNull()
-        val status = statusResult.getOrNull()
-        if (history == null && status == null) {
-            throw historyResult.exceptionOrNull()
-                ?: statusResult.exceptionOrNull()
-                ?: IllegalStateException("构建详情为空")
-        }
+            val history = historyResult.getOrNull()
+            val status = statusResult.getOrNull()
+            if (history == null && status == null) {
+                throw historyResult.exceptionOrNull()
+                    ?: statusResult.exceptionOrNull()
+                    ?: IllegalStateException("构建详情为空")
+            }
 
-        val base = history ?: Build(sn = sn, repo_path = repoPath)
-        val build = base.copy(
-            status = status?.status?.takeIf(String::isNotBlank) ?: base.status,
-            pipeline_statuses = status?.pipelines_status ?: base.pipeline_statuses,
-        ).withRepoPath(repoPath)
-        // 部分接口失败时不缓存详情，避免把缺失阶段的终态结果长期复用。
-        if (history != null && status != null) {
-            buildDetailsCache.put(cacheKey, build, buildCacheTtl(build.status), generation)
+            val base = history ?: Build(sn = sn, repo_path = repoPath)
+            val build = base.copy(
+                status = status?.status?.takeIf(String::isNotBlank) ?: base.status,
+                pipeline_statuses = status?.pipelines_status?.takeIf { it.isNotEmpty() }
+                    ?: base.pipeline_statuses,
+            ).withRepoPath(repoPath)
+            if (history != null && status != null) {
+                val ttl = buildDetailsCacheTtl(build.status)
+                buildDetailsCache.put(cacheKey, build, ttl, generation)
+                updateRecentBuild(repoPath, build, listGeneration)
+            }
+            build
         }
-        build
     }
 
     suspend fun getBuildStatus(repoPath: String, sn: String): BuildStatusResponse =
-        withContext(Dispatchers.IO) { api.getBuildStatus(repoPath, sn) }
+        withContext(Dispatchers.IO) {
+            buildStatusRequests.execute(BuildCacheKey(repoPath, sn)) { api.getBuildStatus(repoPath, sn) }
+        }
+
+    /** 只刷新运行中构建的状态，并同步更新已缓存的摘要和详情。 */
+    suspend fun refreshBuildStatus(build: Build): Build = withContext(Dispatchers.IO) {
+        val repoPath = build.displayRepoPath?.takeIf(String::isNotBlank) ?: return@withContext build
+        if (build.sn.isBlank()) return@withContext build
+
+        val summaryGeneration = buildSummariesCache.generation()
+        val detailGeneration = buildDetailsCache.generation()
+        val listGeneration = recentBuildsCache.generation()
+        val status = getBuildStatus(repoPath, build.sn)
+        val refreshed = build.copy(
+            status = status.status.takeIf(String::isNotBlank) ?: build.status,
+            pipeline_statuses = status.pipelines_status.ifEmpty { build.pipeline_statuses },
+        ).withRepoPath(repoPath)
+        val key = BuildCacheKey(repoPath, build.sn)
+        val cachedStatus = buildSummariesCache.get(key)
+            ?: recentBuildsCache.get(repoPath)?.builds?.firstOrNull { it.sn == build.sn }
+            ?: buildDetailsCache.get(key)
+        val updated = if (
+            cachedStatus != null &&
+            isTerminalBuildStatus(cachedStatus.status) &&
+            !isTerminalBuildStatus(refreshed.status)
+        ) {
+            refreshed.copy(
+                status = cachedStatus.status,
+                pipeline_statuses = cachedStatus.pipeline_statuses.ifEmpty { refreshed.pipeline_statuses },
+            )
+        } else {
+            refreshed
+        }
+        buildSummariesCache.put(key, updated, buildDetailsCacheTtl(updated.status), summaryGeneration)
+        buildDetailsCache.get(key)?.let {
+            buildDetailsCache.put(key, updated, buildDetailsCacheTtl(updated.status), detailGeneration)
+        }
+        val cachedList = recentBuildsCache.get(repoPath)
+        if (cachedList != null) updateRecentBuild(repoPath, updated, cachedList, listGeneration)
+        updated
+    }
 
     suspend fun getBuildStageLog(
         repoPath: String,
@@ -223,18 +328,22 @@ class CNBApiRepository(private val api: CNBApiService) {
         status: String? = null,
     ): BuildStageLog = withContext(Dispatchers.IO) {
         val cacheKey = StageLogCacheKey(repoPath, sn, pipelineId, stageId)
-        val generation = stageLogsCache.generation()
         stageLogsCache.get(cacheKey)?.let { return@withContext it }
 
-        val log = api.getBuildStageLog(repoPath, sn, pipelineId, stageId)
-        if (log.content.sumOf { it.length.toLong() } <= MAX_CACHED_STAGE_LOG_CHARACTERS) {
-            val cacheStatus = log.status.ifBlank { status.orEmpty() }
-            stageLogsCache.put(cacheKey, log, buildCacheTtl(cacheStatus), generation)
+        stageLogRequests.execute(cacheKey) {
+            val generation = stageLogsCache.generation()
+            stageLogsCache.get(cacheKey)?.let { return@execute it }
+            val log = api.getBuildStageLog(repoPath, sn, pipelineId, stageId)
+            if (log.content.sumOf { it.length.toLong() } <= MAX_CACHED_STAGE_LOG_CHARACTERS) {
+                val cacheStatus = log.status.ifBlank { status.orEmpty() }
+                stageLogsCache.put(cacheKey, log, stageLogCacheTtl(cacheStatus), generation)
+            }
+            log
         }
-        log
     }
 
     fun clearBuildCache() {
+        recentBuildsCache.clear()
         buildSummariesCache.clear()
         buildDetailsCache.clear()
         stageLogsCache.clear()
@@ -247,10 +356,24 @@ class CNBApiRepository(private val api: CNBApiService) {
         clearBuildCache()
     }
 
-    suspend fun startBuild(repoPath: String, branch: String? = null): Build =
-        withContext(Dispatchers.IO) {
-            api.startBuild(repoPath, StartBuildRequest(branch = branch))
+    suspend fun startBuild(repoPath: String, branch: String? = null): Build = withContext(Dispatchers.IO) {
+        val listGeneration = recentBuildsCache.generation()
+        val summaryGeneration = buildSummariesCache.generation()
+        val build = api.startBuild(repoPath, StartBuildRequest(branch = branch)).withRepoPath(repoPath)
+        if (build.sn.isNotBlank()) {
+            buildSummariesCache.put(
+                BuildCacheKey(repoPath, build.sn),
+                build,
+                buildDetailsCacheTtl(build.status),
+                summaryGeneration,
+            )
+            val cached = recentBuildsCache.get(repoPath)
+            if (cached != null) {
+                updateRecentBuild(repoPath, build, cached, listGeneration)
+            }
         }
+        build
+    }
 
     suspend fun getPackages(slug: String): List<Package> =
         withContext(Dispatchers.IO) { api.getPackages(slug) }
@@ -260,37 +383,53 @@ class CNBApiRepository(private val api: CNBApiService) {
 
     private companion object {
         const val ACCOUNT_CACHE_TTL_NANOS = 30_000_000_000L
+        const val MAX_CACHED_BUILD_REPOSITORIES = 20
         const val MAX_CACHED_BUILD_SUMMARIES = 200
         const val MAX_CACHED_BUILD_DETAILS = 100
         const val MAX_CACHED_STAGE_LOGS = 12
         const val MAX_CACHED_STAGE_LOG_CHARACTERS = 256 * 1024L
-        const val ACTIVE_BUILD_CACHE_TTL_NANOS = 5_000_000_000L
-        val TERMINAL_BUILD_STATUSES = setOf(
-            "success",
-            "passed",
-            "ok",
-            "failed",
-            "failure",
-            "error",
-            "canceled",
-            "cancelled",
-            "stopped",
-            "skipped",
-            "timeout",
-            "timed_out",
-            "terminated",
-        )
+        const val INCREMENTAL_BUILD_PAGE_SIZE = 20
+        const val MAX_INCREMENTAL_BUILD_PAGES = 5
+    }
 
-        fun buildCacheTtl(status: String): Long =
-            if (status.trim().lowercase() in TERMINAL_BUILD_STATUSES) {
-                Long.MAX_VALUE
-            } else {
-                ACTIVE_BUILD_CACHE_TTL_NANOS
-            }
+    private fun updateRecentBuild(repoPath: String, build: Build) {
+        updateRecentBuild(repoPath, build, recentBuildsCache.generation())
+    }
+
+    private fun updateRecentBuild(repoPath: String, build: Build, expectedGeneration: Long) {
+        val cached = recentBuildsCache.get(repoPath) ?: return
+        updateRecentBuild(repoPath, build, cached, expectedGeneration)
+    }
+
+    private fun updateRecentBuild(
+        repoPath: String,
+        build: Build,
+        cached: CachedRepoBuilds,
+        expectedGeneration: Long,
+    ) {
+        val updatedBuilds = mergeBuildLists(
+            cached.builds,
+            listOf(build),
+            limit = RECENT_BUILD_CACHE_LIMIT,
+        )
+        recentBuildsCache.put(
+            repoPath,
+            CachedRepoBuilds(updatedBuilds, System.currentTimeMillis()),
+            Long.MAX_VALUE,
+            expectedGeneration,
+        )
     }
 }
 
 private data class BuildCacheKey(val repoPath: String, val sn: String)
+
+private data class RecentBuildRequestKey(val repoPath: String, val limit: Int)
+
+private data class BuildDetailsRequestKey(val cacheKey: BuildCacheKey, val forceRefresh: Boolean)
+
+private data class CachedRepoBuilds(val builds: List<Build>, val updatedAtMillis: Long)
+
+data class CachedRecentBuilds(val builds: List<Build>, val updatedAtMillis: Long?)
 
 private data class StageLogCacheKey(
     val repoPath: String,
@@ -298,6 +437,8 @@ private data class StageLogCacheKey(
     val pipelineId: String,
     val stageId: String,
 )
+
+private const val RECENT_BUILD_CACHE_LIMIT = 100
 
 private class BoundedExpiringCache<K, V>(private val maxEntries: Int) {
     private data class Entry<V>(val value: V, val insertedAtNanos: Long, val ttlNanos: Long)
@@ -334,6 +475,18 @@ private class BoundedExpiringCache<K, V>(private val maxEntries: Int) {
         generation++
         entries.clear()
     }
+
+}
+
+private fun mergeBuildLists(vararg buildLists: List<Build>, limit: Int): List<Build> {
+    val buildsById = LinkedHashMap<Pair<String, String>, Build>()
+    buildLists.asList().flatten().forEach { build ->
+        val key = build.displayRepoPath.orEmpty() to build.sn
+        if (key.second.isNotBlank()) buildsById[key] = build
+    }
+    return buildsById.values
+        .sortedWith(compareByDescending<Build> { it.displayTime.orEmpty() }.thenByDescending { it.sn })
+        .take(limit)
 }
 
 /**

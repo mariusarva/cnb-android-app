@@ -40,6 +40,85 @@ class CNBApiRepositoryBuildTest {
     }
 
     @Test
+    fun recentBuildRefreshMergesBySnAndStopsAfterTheFirstKnownPage() = runBlocking {
+        val requestUrls = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                requestUrls += chain.request().url.toString()
+                val body = if (requestUrls.size == 1) {
+                    """{"total":2,"data":[{"sn":"old-1","title":"Old one"},{"sn":"old-2","title":"Old two"}]}"""
+                } else {
+                    """{"total":3,"data":[{"sn":"new-1","title":"New"},{"sn":"old-1","title":"Old one"},{"sn":"old-2","title":"Old two"}]}"""
+                }
+                jsonResponse(chain, body)
+            }
+            .build()
+        val repository = repository(client)
+
+        repository.getRecentBuilds("org/repo", limit = 100)
+        val refreshed = repository.getRecentBuilds("org/repo", limit = 100)
+
+        assertEquals(2, requestUrls.size)
+        assertTrue(requestUrls[1].contains("page=1&page_size=20"))
+        assertEquals(setOf("new-1", "old-1", "old-2"), refreshed.map { it.sn }.toSet())
+        assertEquals(refreshed, repository.getCachedRecentBuilds(listOf("org/repo")).builds)
+    }
+
+    @Test
+    fun clearingBuildCacheDropsTheCachedRecentBuildSnapshot() = runBlocking {
+        val requestCount = AtomicInteger()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                requestCount.incrementAndGet()
+                jsonResponse(chain, """{"total":1,"data":[{"sn":"build-1","title":"Cached"}]}""")
+            }
+            .build()
+        val repository = repository(client)
+
+        repository.getRecentBuilds("org/repo", limit = 100)
+        assertEquals(1, repository.getCachedRecentBuilds(listOf("org/repo")).builds.size)
+        repository.clearBuildCache()
+
+        assertTrue(repository.getCachedRecentBuilds(listOf("org/repo")).builds.isEmpty())
+        repository.getRecentBuilds("org/repo", limit = 100)
+        assertEquals(2, requestCount.get())
+    }
+
+    @Test
+    fun recentBuildRefreshPaginatesWhenEveryRecordOnThePageIsNew() = runBlocking {
+        val requestUrls = mutableListOf<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val requestUrl = chain.request().url.toString()
+                requestUrls += requestUrl
+                val page = chain.request().url.queryParameter("page")?.toIntOrNull() ?: 1
+                val body = when {
+                    requestUrls.size == 1 -> """{"total":1,"data":[{"sn":"known","title":"Known"}]}"""
+                    page == 1 -> {
+                        val newBuilds = (1..20).joinToString(",") { index ->
+                            """{"sn":"new-$index","title":"New $index"}"""
+                        }
+                        """{"total":21,"data":[$newBuilds]}"""
+                    }
+                    else -> """{"total":21,"data":[{"sn":"new-21","title":"New 21"},{"sn":"known","title":"Known"}]}"""
+                }
+                jsonResponse(chain, body)
+            }
+            .build()
+        val repository = repository(client)
+
+        repository.getRecentBuilds("org/repo", limit = 100)
+        val refreshed = repository.getRecentBuilds("org/repo", limit = 100)
+
+        assertEquals(3, requestUrls.size)
+        assertTrue(requestUrls[1].contains("page=1&page_size=20"))
+        assertTrue(requestUrls[2].contains("page=2&page_size=20"))
+        assertEquals(22, refreshed.size)
+        assertTrue(refreshed.any { it.sn == "new-21" })
+        assertTrue(refreshed.any { it.sn == "known" })
+    }
+
+    @Test
     fun recentBuildSummaryIsImmediatelyAvailableAndDetailsOnlyRequestStatus() = runBlocking {
         val requestUrls = mutableListOf<String>()
         val client = OkHttpClient.Builder()

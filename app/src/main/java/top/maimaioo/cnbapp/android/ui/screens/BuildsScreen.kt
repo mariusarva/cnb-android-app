@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,6 +31,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.navigation.NavController
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import top.maimaioo.cnbapp.android.data.model.Build
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
@@ -46,14 +50,23 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
     val loading by mainViewModel.buildsLoading.collectAsState()
     val error by mainViewModel.buildsError.collectAsState()
     val failures by mainViewModel.buildsFailures.collectAsState()
+    val updatedAt by mainViewModel.buildsUpdatedAt.collectAsState()
     var showFailures by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
+        mainViewModel.refreshBuilds()
         while (isActive) {
+            delay(BUILD_DISCOVERY_REFRESH_INTERVAL_MS)
             mainViewModel.refreshBuilds()
-            delay(BUILD_REFRESH_INTERVAL_MS)
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        while (isActive) {
+            delay(ACTIVE_BUILD_STATUS_REFRESH_INTERVAL_MS)
+            mainViewModel.refreshActiveBuildStatuses()
         }
     }
 
@@ -69,22 +82,35 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "最近构建",
-                        fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "最近构建",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        updatedAt?.let {
+                            Text(
+                                text = "数据更新于 ${formatBuildUpdateTime(it)}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = { mainViewModel.refreshBuilds() },
+                        enabled = !loading,
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "刷新构建")
+                    }
+                    IconButton(
                         onClick = {
                             mainViewModel.clearBuildCache()
                             coroutineScope.launch {
-                                snackbarHostState.showSnackbar("构建详情和日志缓存已清理")
+                                snackbarHostState.showSnackbar("缓存已清理，正在重新加载")
                             }
                         },
                     ) {
-                        Icon(Icons.Filled.DeleteSweep, contentDescription = null)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("清理缓存")
+                        Icon(Icons.Filled.DeleteSweep, contentDescription = "清理构建缓存")
                     }
                 }
             }
@@ -243,4 +269,8 @@ private fun buildKey(build: Build): String = listOf(
     build.sn,
 ).joinToString("/")
 
-private const val BUILD_REFRESH_INTERVAL_MS = 30_000L
+private fun formatBuildUpdateTime(timestampMillis: Long): String =
+    SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(timestampMillis))
+
+private const val BUILD_DISCOVERY_REFRESH_INTERVAL_MS = 60_000L
+private const val ACTIVE_BUILD_STATUS_REFRESH_INTERVAL_MS = 10_000L
