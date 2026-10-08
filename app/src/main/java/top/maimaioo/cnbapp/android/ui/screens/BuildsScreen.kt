@@ -129,16 +129,6 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
                     }
                 }
             }
-            if (loading) {
-                item {
-                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
-                    Text(
-                        text = "正在更新构建记录…",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
             error?.let { message ->
                 item {
                     BuildLoadingErrorCard(
