@@ -2,8 +2,10 @@ package top.maimaioo.cnbapp.android.network
 
 import okhttp3.Interceptor
 import okhttp3.Response
+import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.diagnostics.toSafeDiagnosticIdentifier
 
 /** 只记录请求摘要，不记录 query、headers 或 body。 */
 class DiagnosticInterceptor(
@@ -12,7 +14,17 @@ class DiagnosticInterceptor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
-        val endpoint = "${request.url.host}${request.url.encodedPath}"
+        val endpoint = if (
+            BuildConfig.CNB_ALPHA_API_DIAGNOSTICS && category == "cnb-api"
+        ) {
+            request.url.encodedPath
+                .substringAfter("/-/", missingDelimiterValue = "")
+                .takeIf(String::isNotBlank)
+                ?.let { "-/$it" }
+                ?: "cnb-api"
+        } else {
+            "${request.url.host}${request.url.encodedPath}"
+        }
         val startedAt = System.nanoTime()
         AppDiagnostics.record(category, "${request.method} $endpoint")
         return try {
@@ -20,7 +32,9 @@ class DiagnosticInterceptor(
             val elapsed = (System.nanoTime() - startedAt) / 1_000_000L
             val requestId = response.header("X-Request-ID")
                 ?: response.header("X-Trace-ID")
-            val requestIdSuffix = requestId?.takeIf(String::isNotBlank)?.let { " request_id=$it" }.orEmpty()
+            val requestIdSuffix = requestId.toSafeDiagnosticIdentifier()
+                ?.let { " request_id=$it" }
+                .orEmpty()
             AppDiagnostics.record(category, "HTTP ${response.code} (${elapsed}ms) $endpoint$requestIdSuffix")
             response
         } catch (error: Exception) {
@@ -33,4 +47,5 @@ class DiagnosticInterceptor(
             throw error
         }
     }
+
 }

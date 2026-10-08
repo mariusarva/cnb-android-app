@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material.icons.filled.Refresh
@@ -19,6 +20,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
@@ -33,6 +35,8 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListItem
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModelFactory
+import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestRepositoryFailure
+import top.maimaioo.cnbapp.android.ui.viewmodel.pullRequestFailureReason
 
 internal fun filterIssueLists(
     assignedOpen: List<Issue>,
@@ -248,6 +252,7 @@ private fun PullRequestListContent(
     var includeCreated by remember { mutableStateOf(false) }
     var includeOpen by remember { mutableStateOf(false) }
     var includeClosed by remember { mutableStateOf(false) }
+    var showFailureDetails by rememberSaveable { mutableStateOf(false) }
 
     val visiblePullRequests = filterPullRequestList(
         pullRequests = pullRequests,
@@ -309,6 +314,9 @@ private fun PullRequestListContent(
                             color = MaterialTheme.colorScheme.error,
                             fontSize = 13.sp,
                         )
+                        TextButton(onClick = { showFailureDetails = true }) {
+                            Text("详情")
+                        }
                         TextButton(
                             onClick = viewModel::retryFailedRepositories,
                             enabled = !loading && !loadingMore,
@@ -376,6 +384,79 @@ private fun PullRequestListContent(
                         } else {
                             TextButton(onClick = viewModel::loadMore) { Text("加载更多") }
                         }
+                    }
+                }
+            }
+        }
+
+        if (showFailureDetails) {
+            PullRequestFailuresDialog(
+                failures = failures,
+                onDismiss = { showFailureDetails = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun PullRequestFailuresDialog(
+    failures: List<PullRequestRepositoryFailure>,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth().fillMaxHeight(0.82f),
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp,
+        ) {
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("PR 加载失败", style = MaterialTheme.typography.titleLarge)
+                        Text(
+                            text = "${failures.size} 个仓库",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = onDismiss) { Text("关闭") }
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                LazyColumn(
+                    modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                ) {
+                    items(failures, key = PullRequestRepositoryFailure::repoPath) { failure ->
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
+                        ) {
+                            Text(
+                                text = failure.repoPath,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "第 ${failure.page} 页 · ${pullRequestFailureReason(failure)}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            failure.requestId?.let { requestId ->
+                                Spacer(modifier = Modifier.height(4.dp))
+                                SelectionContainer {
+                                    Text(
+                                        text = "请求 ID：$requestId",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
             }

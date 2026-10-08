@@ -18,10 +18,14 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import retrofit2.HttpException
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.PullRequest
 import top.maimaioo.cnbapp.android.data.model.Repo
+import top.maimaioo.cnbapp.android.diagnostics.toSafeDiagnosticIdentifier
+import top.maimaioo.cnbapp.android.repository.BuildLoadFailureKind
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
+import top.maimaioo.cnbapp.android.repository.toBuildLoadFailureKind
 
 /** 带仓库路径的 PR 条目，跨仓库列表和详情导航都以两者共同标识。 */
 data class PullRequestListItem(
@@ -35,6 +39,9 @@ data class PullRequestListItem(
 data class PullRequestRepositoryFailure(
     val repoPath: String,
     val page: Int,
+    val kind: BuildLoadFailureKind,
+    val statusCode: Int? = null,
+    val requestId: String? = null,
 )
 
 /** 跨仓库聚合 PR，限制并发并保留可单独重试的仓库失败状态。 */
@@ -63,7 +70,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     private val resultMutex = Mutex()
     private val requestSemaphore = Semaphore(PR_REQUEST_CONCURRENCY)
     private val repoPathsWithMore = linkedSetOf<String>()
-    private val failedPageByRepo = linkedMapOf<String, Int>()
+    private val failedPageByRepo = linkedMapOf<String, PullRequestRepositoryFailure>()
     private var repoPaths = emptyList<String>()
     private var currentPage = 0
     private var loaded = false
@@ -106,7 +113,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
 
     fun retryFailedRepositories() {
         if (_loading.value || _loadingMore.value || failedPageByRepo.isEmpty()) return
-        val requests = failedPageByRepo.map { (path, page) -> path to page }
+        val requests = failedPageByRepo.values.map { it.repoPath to it.page }
         viewModelScope.launch {
             _loadingMore.value = true
             try {
@@ -140,19 +147,21 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
         }
         requests.map { (repoPath, page) ->
             async(Dispatchers.IO) {
+                var fetchFailure: PullRequestRepositoryFailure? = null
                 val pulls = try {
                     requestSemaphore.withPermit {
                         repository.getPulls(repoPath, page = page, pageSize = PR_PAGE_SIZE)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    fetchFailure = error.toPullRequestRepositoryFailure(repoPath, page)
                     null
                 }
 
                 resultMutex.withLock {
                     if (pulls == null) {
-                        failedPageByRepo[repoPath] = page
+                        failedPageByRepo[repoPath] = checkNotNull(fetchFailure)
                     } else {
                         failedPageByRepo.remove(repoPath)
                         if (pulls.isEmpty()) {
@@ -169,8 +178,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         }
                     }
-                    _failedRepositories.value = failedPageByRepo
-                        .map { (path, failedPage) -> PullRequestRepositoryFailure(path, failedPage) }
+                    _failedRepositories.value = failedPageByRepo.values
                         .sortedBy(PullRequestRepositoryFailure::repoPath)
                     updateHasMore()
                 }
@@ -181,6 +189,41 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     private fun updateHasMore() {
         _hasMore.value = repoPathsWithMore.isNotEmpty() || failedPageByRepo.isNotEmpty()
     }
+}
+
+internal fun pullRequestFailureReason(failure: PullRequestRepositoryFailure): String =
+    when (failure.kind) {
+        BuildLoadFailureKind.HTTP -> when (failure.statusCode) {
+            401 -> "身份验证失败（HTTP 401）"
+            403 -> "没有访问该仓库的权限（HTTP 403）"
+            404 -> "仓库或接口不可用（HTTP 404）"
+            408 -> "请求超时（HTTP 408）"
+            429 -> "请求过于频繁（HTTP 429）"
+            in 500..599 -> "服务端错误（HTTP ${failure.statusCode}）"
+            null -> "HTTP 请求失败"
+            else -> "HTTP 请求失败（HTTP ${failure.statusCode}）"
+        }
+        BuildLoadFailureKind.NETWORK -> "网络连接失败"
+        BuildLoadFailureKind.TIMEOUT -> "请求超时"
+        BuildLoadFailureKind.RESPONSE -> "服务端响应无法解析"
+        BuildLoadFailureKind.UNKNOWN -> "未知错误"
+    }
+
+private fun Exception.toPullRequestRepositoryFailure(
+    repoPath: String,
+    page: Int,
+): PullRequestRepositoryFailure {
+    val httpException = this as? HttpException
+    val requestId = httpException?.response()?.headers()?.let { headers ->
+        headers["X-Request-ID"] ?: headers["X-Trace-ID"]
+    }.toSafeDiagnosticIdentifier()
+    return PullRequestRepositoryFailure(
+        repoPath = repoPath,
+        page = page,
+        kind = toBuildLoadFailureKind(),
+        statusCode = httpException?.code(),
+        requestId = requestId,
+    )
 }
 
 private fun Collection<PullRequestListItem>.sortedPullRequests(): List<PullRequestListItem> =

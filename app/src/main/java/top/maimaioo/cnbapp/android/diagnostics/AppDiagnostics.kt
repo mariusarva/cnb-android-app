@@ -13,6 +13,13 @@ enum class DiagnosticLevel {
     ERROR,
 }
 
+internal fun String?.toSafeDiagnosticIdentifier(): String? =
+    this?.takeIf { value ->
+        value.length in 1..128 && value.all { char ->
+            char.isLetterOrDigit() || char in "-_.:"
+        }
+    }
+
 data class DiagnosticEntry(
     val timestampMillis: Long,
     val level: DiagnosticLevel,
@@ -21,7 +28,7 @@ data class DiagnosticEntry(
 )
 
 /**
- * 仅用于 Debug 构建的进程内诊断缓冲区。
+ * Debug 可记录全部诊断；Alpha 仅记录 CNB API 请求摘要。
  *
  * 诊断内容必须是经过筛选的事件摘要，不允许把请求体、令牌、设备码或授权码写入这里。
  */
@@ -39,7 +46,9 @@ object AppDiagnostics {
         message: String,
         level: DiagnosticLevel = DiagnosticLevel.INFO,
     ) {
-        if (!BuildConfig.DEBUG) return
+        if (!BuildConfig.DEBUG &&
+            !(BuildConfig.CNB_ALPHA_API_DIAGNOSTICS && category == "cnb-api")
+        ) return
         val safeMessage = sanitize(message)
         val entry = DiagnosticEntry(
             timestampMillis = System.currentTimeMillis(),

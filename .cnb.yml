@@ -162,7 +162,7 @@ $:
             CNB_ENV_STAGE=cd-alpha-build
             . ./.cnb/resolve-build-env.sh
             . ./.cnb/release.env
-            ./.cnb/run-with-log-upload.sh ./gradlew assembleRelease -PCNB_VERSION_NAME="$CNB_VERSION_NAME" -PCNB_VERSION_CODE="$CNB_VERSION_CODE" --no-daemon --stacktrace
+            ./.cnb/run-with-log-upload.sh ./gradlew assembleRelease -PCNB_VERSION_NAME="$CNB_VERSION_NAME" -PCNB_VERSION_CODE="$CNB_VERSION_CODE" -PCNB_ALPHA_API_DIAGNOSTICS=true --no-daemon --stacktrace
         - name: verify-alpha-apk
           image: $ANDROID_BUILD_IMAGE
           script: |

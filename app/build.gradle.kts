@@ -83,6 +83,10 @@ if (cnbOAuthMode == "public_client") {
 
 logger.lifecycle("CNB OAuth build mode: $cnbOAuthMode")
 
+val alphaApiDiagnosticsEnabled = providers.gradleProperty("CNB_ALPHA_API_DIAGNOSTICS")
+    .map { value -> value.toBooleanStrict() }
+    .orElse(false)
+
 val rawCnbUpdateApiBaseUrl = providers.gradleProperty("CNB_UPDATE_API_BASE_URL")
     .orElse(providers.environmentVariable("CNB_UPDATE_API_BASE_URL"))
     .getOrElse("https://auth.maimaioo.top/")
@@ -238,6 +242,11 @@ android {
         buildConfigField("String", "CNB_WEB_BASE_URL", "\"https://cnb.cool\"")
         buildConfigField("String", "CNB_AUTH_SERVICE_BASE_URL", cnbAuthServiceBaseUrl.asBuildConfigString())
         buildConfigField("String", "CNB_UPDATE_API_BASE_URL", cnbUpdateApiBaseUrl.asBuildConfigString())
+        buildConfigField(
+            "boolean",
+            "CNB_ALPHA_API_DIAGNOSTICS",
+            (alphaApiDiagnosticsEnabled.get() && cnbUpdateChannel == "alpha").toString(),
+        )
         buildConfigField(
             "String",
             "CNB_UPDATE_DOWNLOAD_HOSTS",
