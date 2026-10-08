@@ -17,8 +17,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Note
+import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
+import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModelFactory
+import java.util.TimeZone
 
 /**
  * Issue 详情页：展示 Issue 内容与评论，可发表评论。
@@ -32,6 +35,7 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
 
     val issue by viewModel.issue.collectAsState()
     val comments by viewModel.comments.collectAsState()
+    val timeZone = rememberDeviceTimeZone()
 
     var commentText by remember { mutableStateOf("") }
 
@@ -116,18 +120,18 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
             }
 
             items(comments, key = { it.id }) { note ->
-                CommentCard(note)
+                CommentCard(note, timeZone)
             }
         }
     }
 }
 
 @Composable
-fun CommentCard(note: Note) {
+fun CommentCard(note: Note, timeZone: TimeZone = TimeZone.getDefault()) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
-                text = "@${note.author?.username ?: ""} · ${note.created_at ?: ""}",
+                text = "@${note.author?.username ?: ""} · ${formatBuildTimestamp(note.created_at, timeZone).orEmpty()}",
                 fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

@@ -23,7 +23,7 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
 
 /**
- * 任务 Tab：展示分配给我和我创建的 Issue（Open / Closed）。
+ * Issue Tab：展示分配给我和我创建的 Issue（Open / Closed）。
  */
 @Composable
 fun IssuesScreen(navController: NavController, authViewModel: AuthViewModel) {
@@ -62,7 +62,7 @@ fun IssuesScreen(navController: NavController, authViewModel: AuthViewModel) {
             if (issues.isEmpty()) {
                 item {
                     Text(
-                        text = "暂无任务",
+                        text = "暂无 Issue",
                         modifier = Modifier.padding(top = 32.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

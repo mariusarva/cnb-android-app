@@ -49,7 +49,7 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
     val context = LocalContext.current
 
     var selectedTab by remember { mutableStateOf(0) }
-    val tabs = listOf("概览", "提交", "分支", "任务", "PR")
+    val tabs = listOf("概览", "提交", "分支", "Issue", "PR")
 
     Scaffold(
         topBar = {
@@ -135,7 +135,7 @@ private fun SecretRepositoryNotice(
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "${repoPath.trim('/')} 是受保护的密钥仓库。为保护密钥，CNB App 无法读取仓库内容、分支、提交、任务或合并请求。",
+            text = "${repoPath.trim('/')} 是受保护的密钥仓库。为保护密钥，CNB App 无法读取仓库内容、分支、提交、Issue 或合并请求。",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(20.dp))

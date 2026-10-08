@@ -100,7 +100,7 @@ private data class DebugTab(
 private val debugTabs = listOf(
     DebugTab("home", "首页", Icons.Filled.Home, Icons.Outlined.Home),
     DebugTab("repos", "仓库", Icons.Filled.Folder, Icons.Outlined.Folder),
-    DebugTab("issues", "任务", Icons.Filled.CheckCircle, Icons.Outlined.CheckCircle),
+    DebugTab("issues", "Issue", Icons.Filled.CheckCircle, Icons.Outlined.CheckCircle),
     DebugTab("builds", "构建", Icons.Filled.Build, Icons.Outlined.Build),
     DebugTab("profile", "我的", Icons.Filled.Person, Icons.Outlined.Person),
 )

@@ -27,7 +27,7 @@ private data class BottomTab(
 private val tabs = listOf(
     BottomTab("home", "首页", Icons.Filled.Home, Icons.Outlined.Home),
     BottomTab("repos", "仓库", Icons.Filled.Folder, Icons.Outlined.Folder),
-    BottomTab("issues", "任务", Icons.Filled.CheckCircle, Icons.Outlined.CheckCircle),
+    BottomTab("issues", "Issue", Icons.Filled.CheckCircle, Icons.Outlined.CheckCircle),
     BottomTab("builds", "构建", Icons.Filled.Build, Icons.Outlined.Build),
     BottomTab("profile", "我的", Icons.Filled.Person, Icons.Outlined.Person)
 )

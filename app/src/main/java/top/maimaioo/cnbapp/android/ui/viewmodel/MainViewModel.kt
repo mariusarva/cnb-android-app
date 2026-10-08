@@ -151,7 +151,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _error.value = e.message ?: "加载任务失败"
+                _error.value = e.message ?: "加载 Issue 失败"
             }
         }
     }
