@@ -28,6 +28,13 @@ import top.maimaioo.cnbapp.android.repository.visibleBuildRepositoryPaths
  */
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
+    private data class IssueLists(
+        val assignedOpen: List<Issue>,
+        val assignedClosed: List<Issue>,
+        val createdOpen: List<Issue>,
+        val createdClosed: List<Issue>,
+    )
+
     private val repository: CNBApiRepository = (app as CNBApplication).apiRepository
     private val recentBuildsLoader = RecentBuildsLoader(repository::getRecentBuilds)
 
@@ -46,11 +53,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val allRepos: StateFlow<List<Repo>> = _allRepos
 
     // Issue Tab
-    private val _openIssues = MutableStateFlow<List<Issue>>(emptyList())
-    val openIssues: StateFlow<List<Issue>> = _openIssues
+    private val _assignedOpenIssues = MutableStateFlow<List<Issue>>(emptyList())
+    val assignedOpenIssues: StateFlow<List<Issue>> = _assignedOpenIssues
 
-    private val _closedIssues = MutableStateFlow<List<Issue>>(emptyList())
-    val closedIssues: StateFlow<List<Issue>> = _closedIssues
+    private val _assignedClosedIssues = MutableStateFlow<List<Issue>>(emptyList())
+    val assignedClosedIssues: StateFlow<List<Issue>> = _assignedClosedIssues
+
+    private val _createdOpenIssues = MutableStateFlow<List<Issue>>(emptyList())
+    val createdOpenIssues: StateFlow<List<Issue>> = _createdOpenIssues
+
+    private val _createdClosedIssues = MutableStateFlow<List<Issue>>(emptyList())
+    val createdClosedIssues: StateFlow<List<Issue>> = _createdClosedIssues
 
     // 构建 Tab
     private val _builds = MutableStateFlow<List<Build>>(emptyList())
@@ -93,16 +106,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val repos = async(Dispatchers.IO) { repository.getMyRepos() }
                     val groups = async(Dispatchers.IO) { repository.getMyGroups() }
                     val stared = async(Dispatchers.IO) { repository.getMyStaredRepos() }
-                    val openIssues = async(Dispatchers.IO) { repository.getMyIssues(state = "open") }
-                    val closedIssues = async(Dispatchers.IO) { repository.getMyIssues(state = "closed") }
+                    val issueLists = async { loadIssueLists() }
 
                     val repoList = repos.await()
                     _myRepos.value = repoList
                     _allRepos.value = repoList
                     _myGroups.value = groups.await()
                     _staredRepos.value = stared.await()
-                    _openIssues.value = openIssues.await()
-                    _closedIssues.value = closedIssues.await()
+                    updateIssueLists(issueLists.await())
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -146,14 +157,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshIssues() {
         viewModelScope.launch {
             try {
-                _openIssues.value = repository.getMyIssues(state = "open")
-                _closedIssues.value = repository.getMyIssues(state = "closed")
+                updateIssueLists(loadIssueLists())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 _error.value = e.message ?: "加载 Issue 失败"
             }
         }
+    }
+
+    private suspend fun loadIssueLists(): IssueLists = coroutineScope {
+        val assignedOpen = async(Dispatchers.IO) { repository.getMyAssignedIssues(state = "open") }
+        val assignedClosed = async(Dispatchers.IO) { repository.getMyAssignedIssues(state = "closed") }
+        val createdOpen = async(Dispatchers.IO) { repository.getMyCreatedIssues(state = "open") }
+        val createdClosed = async(Dispatchers.IO) { repository.getMyCreatedIssues(state = "closed") }
+        IssueLists(
+            assignedOpen = assignedOpen.await(),
+            assignedClosed = assignedClosed.await(),
+            createdOpen = createdOpen.await(),
+            createdClosed = createdClosed.await(),
+        )
+    }
+
+    private fun updateIssueLists(issues: IssueLists) {
+        _assignedOpenIssues.value = issues.assignedOpen
+        _assignedClosedIssues.value = issues.assignedClosed
+        _createdOpenIssues.value = issues.createdOpen
+        _createdClosedIssues.value = issues.createdClosed
     }
 
     fun refreshBuilds(retryFailedOnly: Boolean = false) {

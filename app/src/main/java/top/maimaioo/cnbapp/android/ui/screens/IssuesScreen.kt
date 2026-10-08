@@ -28,26 +28,54 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
 @Composable
 fun IssuesScreen(navController: NavController, authViewModel: AuthViewModel) {
     val mainViewModel: MainViewModel = viewModel()
-    val openIssues by mainViewModel.openIssues.collectAsState()
-    val closedIssues by mainViewModel.closedIssues.collectAsState()
+    val assignedOpenIssues by mainViewModel.assignedOpenIssues.collectAsState()
+    val assignedClosedIssues by mainViewModel.assignedClosedIssues.collectAsState()
+    val createdOpenIssues by mainViewModel.createdOpenIssues.collectAsState()
+    val createdClosedIssues by mainViewModel.createdClosedIssues.collectAsState()
+    var showAssigned by remember { mutableStateOf(true) }
     var showOpen by remember { mutableStateOf(true) }
 
+    val openIssues = if (showAssigned) assignedOpenIssues else createdOpenIssues
+    val closedIssues = if (showAssigned) assignedClosedIssues else createdClosedIssues
     val issues = if (showOpen) openIssues else closedIssues
+    val assignedCount = assignedOpenIssues.size + assignedClosedIssues.size
+    val createdCount = createdOpenIssues.size + createdClosedIssues.size
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Tab 切换
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             FilterChip(
+                modifier = Modifier.weight(1f),
+                selected = showAssigned,
+                onClick = { showAssigned = true },
+                label = { Text("分配给我 ($assignedCount)") }
+            )
+            FilterChip(
+                modifier = Modifier.weight(1f),
+                selected = !showAssigned,
+                onClick = { showAssigned = false },
+                label = { Text("我创建的 ($createdCount)") }
+            )
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            FilterChip(
+                modifier = Modifier.weight(1f),
                 selected = showOpen,
                 onClick = { showOpen = true },
                 label = { Text("开启 (${openIssues.size})") }
             )
             FilterChip(
+                modifier = Modifier.weight(1f),
                 selected = !showOpen,
                 onClick = { showOpen = false },
                 label = { Text("已关闭 (${closedIssues.size})") }
@@ -55,14 +83,14 @@ fun IssuesScreen(navController: NavController, authViewModel: AuthViewModel) {
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             if (issues.isEmpty()) {
                 item {
                     Text(
-                        text = "暂无 Issue",
+                        text = "没有符合筛选条件的 Issue",
                         modifier = Modifier.padding(top = 32.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

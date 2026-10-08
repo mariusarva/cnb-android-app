@@ -18,6 +18,41 @@ import java.util.concurrent.ConcurrentHashMap
 class CNBApiRepositoryIssueTest {
 
     @Test
+    fun sharedIssueRemainsInAssignedAndCreatedCategories() = runBlocking {
+        val filters = ConcurrentHashMap.newKeySet<String>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                filters += request.url.queryParameter("filter").orEmpty()
+                val body = """
+                    [{"id":1,"number":"1","title":"Shared","state":"open","repo":{"path":"group/a"}}]
+                """
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody(JSON_MEDIA_TYPE))
+                    .build()
+            }
+            .build()
+        val service = Retrofit.Builder()
+            .baseUrl("https://api.cnb.cool/")
+            .client(client)
+            .addConverterFactory(Json { ignoreUnknownKeys = true }.asConverterFactory(JSON_MEDIA_TYPE))
+            .build()
+            .create(CNBApiService::class.java)
+        val repository = CNBApiRepository(service)
+
+        val assigned = repository.getMyAssignedIssues(state = "open")
+        val created = repository.getMyCreatedIssues(state = "open")
+
+        assertEquals(setOf("assigned", "created"), filters)
+        assertEquals(listOf("group/a#1"), assigned.map { it.listIdentity })
+        assertEquals(listOf("group/a#1"), created.map { it.listIdentity })
+    }
+
+    @Test
     fun myIssuesCombinesAssignedAndCreatedDeduplicatesAndSortsAcrossRepositories() = runBlocking {
         val filters = ConcurrentHashMap.newKeySet<String>()
         val states = ConcurrentHashMap.newKeySet<String>()
