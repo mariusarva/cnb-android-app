@@ -50,6 +50,7 @@ data class Repo(
     val language: String? = null,
     val license: String? = null,
     val visibility: String? = null,
+    @SerialName("visibility_level") val visibilityLevel: String? = null,
     val default_branch: String? = null,
     val star_count: Int = 0,
     val fork_count: Int = 0,
@@ -63,8 +64,12 @@ data class Repo(
     val owner: User? = null,
     val created_at: String? = null,
     val updated_at: String? = null,
-    val last_activity: String? = null
-)
+    val last_activity: String? = null,
+) {
+    /** CNB 以 visibility_level=Secret 标识加密仓库，旧接口仅返回 visibility 时兼容读取。 */
+    val isSecretRepository: Boolean
+        get() = (visibilityLevel ?: visibility).equals("Secret", ignoreCase = true)
+}
 
 /** 跨仓库 Issue 列表中的仓库摘要。 */
 @Serializable
@@ -290,6 +295,15 @@ data class Build(
             ?: started_at_camel
             ?: created_at
             ?: created_at_camel
+
+    val displayCreatedAt: String?
+        get() = create_time ?: created_at ?: created_at_camel
+
+    val displayStartedAt: String?
+        get() = started_at ?: started_at_camel
+
+    val displayFinishedAt: String?
+        get() = finished_at ?: finished_at_camel
 
     val displayUrl: String?
         get() = build_log_url ?: build_log_url_snake ?: web_url

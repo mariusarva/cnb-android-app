@@ -8,6 +8,7 @@ import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.MediaType.Companion.toMediaType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
@@ -145,6 +146,38 @@ class CNBApiServiceTest {
     }
 
     @Test
+    fun repoListDecodesTheServerSecretVisibilityLevel() = runBlocking {
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(
+                        """[{"path":"org/shared-config","visibility_level":"Secret"}]"""
+                            .toResponseBody("application/json; charset=utf-8".toMediaType()),
+                    )
+                    .build()
+            }
+            .build()
+        val service = Retrofit.Builder()
+            .baseUrl("https://api.cnb.cool/")
+            .client(client)
+            .addConverterFactory(
+                Json { ignoreUnknownKeys = true }
+                    .asConverterFactory("application/json; charset=utf-8".toMediaType()),
+            )
+            .build()
+            .create(CNBApiService::class.java)
+
+        val repo = service.getMyRepos().single()
+
+        assertEquals("Secret", repo.visibilityLevel)
+        assertTrue(repo.isSecretRepository)
+    }
+
+    @Test
     fun buildLogsDecodeTheSwaggerDataWrapperAndCamelCaseFields() = runBlocking {
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
@@ -236,7 +269,7 @@ class CNBApiServiceTest {
     }
 
     @Test
-    fun buildStageLogUsesPipelineAndStagePath() = runBlocking {
+    fun buildStageLogUsesDocumentedBuildPipelineAndStagePath() = runBlocking {
         var requestUrl: String? = null
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
@@ -264,17 +297,28 @@ class CNBApiServiceTest {
             .create(CNBApiService::class.java)
 
         val log = service.getBuildStageLog(
-            repo = "org/repo",
-            pipeline = "pipeline-1",
-            stage = "stage-1",
+            repo = "org/team/repo",
             sn = "build-1",
-            status = "success",
+            pipelineId = "pipeline-1",
+            stageId = "stage-1",
         )
 
         assertEquals(
-            "https://api.cnb.cool/org/repo/-/build/logs/pipeline-1/stage/stage-1?sn=build-1&status=success",
+            "https://api.cnb.cool/org/team/repo/-/build/logs/stage/build-1/pipeline-1/stage-1",
             requestUrl,
         )
         assertEquals("BUILD SUCCESSFUL", log.content.single())
+
+        service.getBuildStageLog(
+            repo = "org/team/repo",
+            sn = "build-1",
+            pipelineId = "pipeline/1",
+            stageId = "stage #1",
+        )
+
+        assertEquals(
+            "https://api.cnb.cool/org/team/repo/-/build/logs/stage/build-1/pipeline%2F1/stage%20%231",
+            requestUrl,
+        )
     }
 }

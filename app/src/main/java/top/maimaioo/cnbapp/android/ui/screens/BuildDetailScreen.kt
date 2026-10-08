@@ -2,6 +2,9 @@ package top.maimaioo.cnbapp.android.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,19 +14,29 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -36,13 +49,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Build
+import top.maimaioo.cnbapp.android.ui.format.formatBuildDuration
+import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
+import top.maimaioo.cnbapp.android.ui.format.BuildLogSeverity
+import top.maimaioo.cnbapp.android.ui.format.classifyBuildLogLine
+import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
+import top.maimaioo.cnbapp.android.ui.format.stripBuildLogAnsi
 import top.maimaioo.cnbapp.android.ui.viewmodel.BuildDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.BuildDetailViewModelFactory
 
@@ -61,11 +83,17 @@ fun BuildDetailScreen(repoPath: String, sn: String, navController: NavController
     val stageLogLoading by viewModel.stageLogLoading.collectAsState()
     val stageLogErrors by viewModel.stageLogErrors.collectAsState()
     val context = LocalContext.current
+    val deviceTimeZone = rememberDeviceTimeZone()
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("构建详情") },
+                actions = {
+                    TextButton(onClick = { viewModel.load(repoPath, sn, forceRefresh = true) }, enabled = !loading) {
+                        Text("刷新")
+                    }
+                },
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -92,6 +120,7 @@ fun BuildDetailScreen(repoPath: String, sn: String, navController: NavController
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item {
+                    if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     if (!error.isNullOrBlank()) {
                         Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
                     }
@@ -102,6 +131,7 @@ fun BuildDetailScreen(repoPath: String, sn: String, navController: NavController
                         stageLogs = stageLogs,
                         stageLogLoading = stageLogLoading,
                         stageLogErrors = stageLogErrors,
+                        timeZone = deviceTimeZone,
                         onLoadStageLog = viewModel::loadStageLog,
                     ) { url ->
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -113,72 +143,128 @@ fun BuildDetailScreen(repoPath: String, sn: String, navController: NavController
 }
 
 @Composable
-private fun BuildDetailContent(
+internal fun BuildDetailContent(
     build: Build?,
     repoPath: String,
     sn: String,
     stageLogs: Map<String, top.maimaioo.cnbapp.android.data.model.BuildStageLog>,
     stageLogLoading: Set<String>,
     stageLogErrors: Map<String, String>,
+    timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
     onLoadStageLog: (String, String, String, String?) -> Unit,
     onOpenUrl: (String) -> Unit,
 ) {
     val actual = build ?: Build(sn = sn, repo_path = repoPath)
-    Text(actual.displayTitle, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleLarge)
-    Spacer(modifier = Modifier.height(4.dp))
-    BuildStatusDot(actual.status)
-    Spacer(modifier = Modifier.height(12.dp))
-    BuildDetailRow("仓库", actual.displayRepoPath ?: repoPath)
-    BuildDetailRow("构建编号", actual.sn.ifBlank { sn })
-    BuildDetailRow("状态", actual.status.ifBlank { "未知" })
-    BuildDetailRow("流水线", actual.displayPipelineName)
-    actual.displayBranch?.let { BuildDetailRow("分支", it) }
-    actual.displayCommitTitle.takeIf(String::isNotBlank)?.let { BuildDetailRow("提交", it) }
-    actual.displayTime?.let { BuildDetailRow("创建时间", it) }
-    actual.started_at?.let { BuildDetailRow("开始时间", it) }
-    actual.finished_at?.let { BuildDetailRow("结束时间", it) }
-    actual.displayDuration.takeIf { it > 0 }?.let {
-        BuildDetailRow("耗时", formatBuildDuration(it))
-    }
-    val triggerUser = actual.creator?.nickname?.ifBlank { actual.creator.username }
-        ?.takeIf(String::isNotBlank)
-        ?: actual.nickname?.takeIf(String::isNotBlank)
-    triggerUser?.let { BuildDetailRow("触发用户", it) }
-    val pipelineStatuses = actual.pipeline_statuses.values
-    if (pipelineStatuses.isNotEmpty()) {
-        Spacer(modifier = Modifier.height(8.dp))
-        Text("子流水线", fontWeight = FontWeight.SemiBold)
-        actual.pipeline_statuses.entries
-            .sortedBy { it.value.name }
-            .forEach { (pipelineKey, pipeline) ->
-                val pipelineId = pipeline.id.ifBlank { pipelineKey }
-                BuildPipelineStatusContent(
-                    pipelineId = pipelineId,
-                    pipeline = pipeline,
-                    stageLogs = stageLogs,
-                    stageLogLoading = stageLogLoading,
-                    stageLogErrors = stageLogErrors,
-                    onLoadStageLog = { stageId, status ->
-                        onLoadStageLog(repoPath, pipelineId, stageId, status)
-                    },
-                )
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        BuildDetailSummaryCard(actual, repoPath, sn)
+
+        Column {
+            Text("构建信息", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+            HorizontalDivider(modifier = Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            actual.displayPipelineName.takeIf(String::isNotBlank)?.let { BuildDetailRow("流水线", it) }
+            actual.displayBranch?.let { BuildDetailRow("分支", it) }
+            actual.displayCommitTitle.takeIf(String::isNotBlank)?.let { BuildDetailRow("提交", it) }
+            actual.displayCreatedAt?.let { BuildDetailRow("创建时间", formatBuildTimestamp(it, timeZone).orEmpty()) }
+            actual.displayStartedAt?.let { BuildDetailRow("开始时间", formatBuildTimestamp(it, timeZone).orEmpty()) }
+            actual.displayFinishedAt?.let { BuildDetailRow("结束时间", formatBuildTimestamp(it, timeZone).orEmpty()) }
+            actual.displayDuration.takeIf { it > 0 }?.let {
+                BuildDetailRow("耗时", formatBuildDuration(it))
             }
-    } else if (actual.pipelines.isNotEmpty()) {
-        Spacer(modifier = Modifier.height(8.dp))
-        Text("子流水线", fontWeight = FontWeight.SemiBold)
-        actual.pipelines.forEach { pipeline ->
-            BuildDetailRow(
-                pipeline.id.ifBlank { "流水线" },
-                listOfNotNull(pipeline.status, pipeline.create_time).joinToString(" · ").ifBlank { "未知" },
-            )
+            val triggerUser = actual.creator?.nickname?.ifBlank { actual.creator.username }
+                ?.takeIf(String::isNotBlank)
+                ?: actual.nickname?.takeIf(String::isNotBlank)
+            triggerUser?.let { BuildDetailRow("触发用户", it) }
+        }
+
+        val pipelineStatuses = actual.pipeline_statuses.values
+        if (pipelineStatuses.isNotEmpty()) {
+            Column {
+                Text("子流水线", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                HorizontalDivider(modifier = Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                actual.pipeline_statuses.entries
+                    .sortedBy { it.value.name }
+                    .forEachIndexed { index, (pipelineKey, pipeline) ->
+                        val pipelineId = pipeline.id.ifBlank { pipelineKey }
+                        BuildPipelineStatusContent(
+                            pipelineId = pipelineId,
+                            pipeline = pipeline,
+                            stageLogs = stageLogs,
+                            stageLogLoading = stageLogLoading,
+                            stageLogErrors = stageLogErrors,
+                            onLoadStageLog = { stageId, status ->
+                                onLoadStageLog(repoPath, pipelineId, stageId, status)
+                            },
+                        )
+                        if (index < actual.pipeline_statuses.size - 1) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        }
+                    }
+            }
+        } else if (actual.pipelines.isNotEmpty()) {
+            Column {
+                Text("子流水线", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                HorizontalDivider(modifier = Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                actual.pipelines.forEachIndexed { index, pipeline ->
+                    BuildDetailRow(
+                        pipeline.id.ifBlank { "流水线" },
+                        listOfNotNull(
+                            pipeline.status,
+                            pipeline.create_time?.let { formatBuildTimestamp(it, timeZone) },
+                        ).joinToString(" · ").ifBlank { "未知" },
+                    )
+                    if (index < actual.pipelines.lastIndex) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
+                }
+            }
+        }
+
+        actual.displayUrl?.takeIf(String::isNotBlank)?.let { url ->
+            Button(onClick = { onOpenUrl(url) }, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Filled.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.size(8.dp))
+                Text("打开构建日志")
+            }
         }
     }
-    actual.displayUrl?.takeIf(String::isNotBlank)?.let { url ->
-        Spacer(modifier = Modifier.height(8.dp))
-        Button(onClick = { onOpenUrl(url) }, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Filled.OpenInBrowser, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.size(8.dp))
-            Text("打开构建日志")
+}
+
+@Composable
+private fun BuildDetailSummaryCard(build: Build, repoPath: String, sn: String) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BuildStatusDot(build.status)
+                Spacer(modifier = Modifier.size(8.dp))
+                Text(
+                    build.status.ifBlank { "未知状态" },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    "构建 ${build.sn.ifBlank { sn }}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = build.displayTitle,
+                fontWeight = FontWeight.SemiBold,
+                style = MaterialTheme.typography.titleLarge,
+            )
+            Text(
+                text = build.displayRepoPath ?: repoPath,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
@@ -192,16 +278,35 @@ private fun BuildPipelineStatusContent(
     stageLogErrors: Map<String, String>,
     onLoadStageLog: (String, String?) -> Unit,
 ) {
-    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-        BuildDetailRow("名称", pipeline.name.ifBlank { pipeline.id.ifBlank { "未命名" } })
-        BuildDetailRow("状态", pipeline.status.ifBlank { "未知" })
-        pipeline.duration.takeIf { it > 0 }?.let {
-            BuildDetailRow("耗时", formatBuildDuration(it))
+    Column(modifier = Modifier.padding(vertical = 8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    pipeline.name.ifBlank { pipeline.id.ifBlank { "未命名" } },
+                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.titleSmall,
+                )
+                Text(
+                    pipeline.status.ifBlank { "未知状态" },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            pipeline.duration.takeIf { it > 0 }?.let {
+                Text(
+                    formatBuildDuration(it),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
         }
-        pipeline.stages.forEach { stage ->
+        pipeline.stages.forEachIndexed { index, stage ->
             val key = "$pipelineId/${stage.id}"
             var expanded by remember(key) { mutableStateOf(false) }
-            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(stage.name.ifBlank { stage.id }, fontWeight = FontWeight.Medium)
@@ -225,17 +330,122 @@ private fun BuildPipelineStatusContent(
                             modifier = Modifier.padding(8.dp).size(20.dp),
                             strokeWidth = 2.dp,
                         )
-                        stageLogErrors[key] != null -> Text(
-                            stageLogErrors[key].orEmpty(),
-                            color = MaterialTheme.colorScheme.error,
+                        stageLogErrors[key] != null -> BuildLogNotice(
+                            text = stageLogErrors[key].orEmpty(),
+                            isError = true,
                         )
                         stageLogs[key] != null -> {
                             val log = stageLogs.getValue(key)
-                            val content = log.content.joinToString("\n").trim()
+                            val hasLogContent = remember(log.content) {
+                                log.content.any { stripBuildLogAnsi(it).isNotBlank() }
+                            }
+                            if (!hasLogContent) {
+                                BuildLogNotice(
+                                    text = log.error.ifBlank { "该阶段没有日志输出" },
+                                    isError = false,
+                                )
+                            } else {
+                                BuildStageLogViewer(log.content, key)
+                            }
+                        }
+                    }
+                }
+            }
+            if (index < pipeline.stages.lastIndex) {
+                HorizontalDivider(
+                    modifier = Modifier.padding(start = 12.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BuildStageLogViewer(lines: List<String>, logKey: String) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = isSystemInDarkTheme()
+    val lineNumberWidth = maxOf(36, lines.size.toString().length.coerceAtLeast(3) * 8 + 12).dp
+
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        shape = RoundedCornerShape(8.dp),
+        color = colors.surfaceVariant,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("日志输出", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    "${lines.size} 行",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            HorizontalDivider(color = colors.outlineVariant)
+            SelectionContainer {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp),
+                ) {
+                    itemsIndexed(lines, key = { index, _ -> "$logKey/$index" }) { index, rawLine ->
+                        val line = remember(rawLine) { stripBuildLogAnsi(rawLine) }
+                        val severity = remember(rawLine) { classifyBuildLogLine(rawLine) }
+                        val accent = when (severity) {
+                            BuildLogSeverity.ERROR -> colors.error
+                            BuildLogSeverity.WARNING -> if (isDark) Color(0xFFFFB74D) else Color(0xFF9A5700)
+                            BuildLogSeverity.SUCCESS -> if (isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
+                            BuildLogSeverity.NORMAL -> colors.outlineVariant
+                        }
+                        val lineBackground = when (severity) {
+                            BuildLogSeverity.ERROR -> colors.errorContainer.copy(alpha = 0.24f)
+                            BuildLogSeverity.WARNING -> colors.tertiaryContainer.copy(alpha = 0.24f)
+                            BuildLogSeverity.SUCCESS -> colors.primaryContainer.copy(alpha = 0.18f)
+                            BuildLogSeverity.NORMAL -> Color.Transparent
+                        }
+                        val lineColor = when (severity) {
+                            BuildLogSeverity.ERROR -> colors.error
+                            BuildLogSeverity.WARNING -> accent
+                            BuildLogSeverity.SUCCESS -> accent
+                            BuildLogSeverity.NORMAL -> colors.onSurface
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                .background(lineBackground, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
                             Text(
-                                text = content.ifBlank { log.error.ifBlank { "该阶段没有日志输出" } },
-                                modifier = Modifier.fillMaxWidth().padding(8.dp),
-                                style = MaterialTheme.typography.bodySmall,
+                                text = (index + 1).toString().padStart(3, '0'),
+                                modifier = Modifier.width(lineNumberWidth).padding(top = 1.dp),
+                                color = colors.outline,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = 18.sp,
+                                ),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 3.dp, end = 8.dp)
+                                    .width(3.dp)
+                                    .height(12.dp)
+                                    .background(accent, RoundedCornerShape(2.dp)),
+                            )
+                            Text(
+                                text = line.ifEmpty { " " },
+                                modifier = Modifier.weight(1f),
+                                color = lineColor,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = 18.sp,
+                                ),
                             )
                         }
                     }
@@ -246,16 +456,36 @@ private fun BuildPipelineStatusContent(
 }
 
 @Composable
-private fun BuildDetailRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-        Text(label, modifier = Modifier.weight(0.28f), color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(value, modifier = Modifier.weight(0.72f))
+private fun BuildLogNotice(text: String, isError: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        shape = RoundedCornerShape(8.dp),
+        color = if (isError) colors.errorContainer else colors.surfaceVariant,
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(12.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (isError) colors.onErrorContainer else colors.onSurfaceVariant,
+        )
     }
 }
 
-private fun formatBuildDuration(durationMillis: Long): String {
-    val seconds = durationMillis / 1_000L
-    return if (seconds < 60) "${seconds}s" else "${seconds / 60}m ${seconds % 60}s"
+@Composable
+private fun BuildDetailRow(label: String, value: String) {
+    Column {
+        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+            Text(
+                label,
+                modifier = Modifier.weight(0.32f),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(value, modifier = Modifier.weight(0.68f), style = MaterialTheme.typography.bodyMedium)
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
 }
 
 @Composable

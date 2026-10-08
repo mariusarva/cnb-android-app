@@ -1,15 +1,20 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import android.content.Intent
+import android.net.Uri
+import java.net.URLEncoder
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -18,6 +23,7 @@ import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.data.model.Commit
 import top.maimaioo.cnbapp.android.data.model.Issue
 import top.maimaioo.cnbapp.android.data.model.PullRequest
+import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.RepoDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.RepoDetailViewModelFactory
@@ -27,9 +33,9 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.RepoDetailViewModelFactory
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RepoDetailScreen(repoPath: String, navController: NavController) {
+fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navController: NavController) {
     val viewModel: RepoDetailViewModel = viewModel(factory = RepoDetailViewModelFactory(app()))
-    LaunchedEffect(repoPath) { viewModel.load(repoPath) }
+    LaunchedEffect(repoPath, isSecretRepository) { viewModel.load(repoPath, isSecretRepository) }
 
     val repo by viewModel.repo.collectAsState()
     val branches by viewModel.branches.collectAsState()
@@ -38,6 +44,9 @@ fun RepoDetailScreen(repoPath: String, navController: NavController) {
     val issues by viewModel.issues.collectAsState()
     val pulls by viewModel.pulls.collectAsState()
     val loading by viewModel.loading.collectAsState()
+    // 直接根据路由判断，避免首帧先闪过普通仓库 Tab；ViewModel 仍会再次校验并拦截请求。
+    val secretRepository = isSecretRepository
+    val context = LocalContext.current
 
     var selectedTab by remember { mutableStateOf(0) }
     val tabs = listOf("概览", "提交", "分支", "任务", "PR")
@@ -59,39 +68,93 @@ fun RepoDetailScreen(repoPath: String, navController: NavController) {
             )
         }
     ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
-            // Tab 栏
-            TabRow(selectedTabIndex = selectedTab) {
-                tabs.forEachIndexed { index, tab ->
-                    Tab(
-                        selected = selectedTab == index,
-                        onClick = { selectedTab = index },
-                        text = { Text(tab) }
+        if (secretRepository) {
+            SecretRepositoryNotice(
+                repoPath = repoPath,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                onOpenInBrowser = {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(secretRepositoryWebUrl(repoPath))),
                     )
+                },
+                onBack = { navController.popBackStack() },
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+            ) {
+                // Tab 栏
+                TabRow(selectedTabIndex = selectedTab) {
+                    tabs.forEachIndexed { index, tab ->
+                        Tab(
+                            selected = selectedTab == index,
+                            onClick = { selectedTab = index },
+                            text = { Text(tab) }
+                        )
+                    }
                 }
-            }
 
-            if (loading && repo == null) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator()
+                if (loading && repo == null) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                } else {
+                    when (selectedTab) {
+                        0 -> OverviewTab(repo, repoPath, navController)
+                        1 -> CommitsTab(commits)
+                        2 -> BranchesTab(branches, tags)
+                        3 -> IssuesTab(issues, repoPath, navController)
+                        4 -> PullsTab(pulls, repoPath, navController)
+                    }
                 }
-                return@Column
-            }
-
-            when (selectedTab) {
-                0 -> OverviewTab(repo, repoPath, navController)
-                1 -> CommitsTab(commits)
-                2 -> BranchesTab(branches, tags)
-                3 -> IssuesTab(issues, repoPath, navController)
-                4 -> PullsTab(pulls, repoPath, navController)
             }
         }
     }
 }
+
+@Composable
+private fun SecretRepositoryNotice(
+    repoPath: String,
+    modifier: Modifier = Modifier,
+    onOpenInBrowser: () -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(
+        modifier = modifier.padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = "该仓库仅支持网页访问",
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold,
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Text(
+            text = "${repoPath.trim('/')} 是受保护的密钥仓库。为保护密钥，CNB App 无法读取仓库内容、分支、提交、任务或合并请求。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(20.dp))
+        Button(onClick = onOpenInBrowser, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Filled.OpenInBrowser, contentDescription = null)
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("在浏览器中打开")
+        }
+        TextButton(onClick = onBack) {
+            Text("返回")
+        }
+    }
+}
+
+internal fun secretRepositoryWebUrl(repoPath: String): String =
+    "${BuildConfig.CNB_WEB_BASE_URL.trimEnd('/')}/${repoPath.trim('/').split('/', '\\').joinToString("/") { encodeWebPathSegment(it) }}"
+
+private fun encodeWebPathSegment(value: String): String =
+    URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
 
 // ============ 概览 ============
 @Composable

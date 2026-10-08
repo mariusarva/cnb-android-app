@@ -14,6 +14,7 @@ class BuildModelTest {
         assertEquals("Android", camelCase.displayTitle)
         assertEquals("main", camelCase.displayBranch)
         assertEquals("2026-09-22", camelCase.displayTime)
+        assertEquals("2026-09-22", camelCase.displayCreatedAt)
         assertEquals(1200L, camelCase.displayDuration)
 
         val snakeCase = Json.decodeFromString<Build>(
@@ -22,7 +23,19 @@ class BuildModelTest {
         assertEquals("Android", snakeCase.displayTitle)
         assertEquals("dev", snakeCase.displayBranch)
         assertEquals("2026-09-23", snakeCase.displayTime)
+        assertEquals("2026-09-23", snakeCase.displayCreatedAt)
         assertEquals("fix", snakeCase.displayCommitTitle)
+    }
+
+    @Test
+    fun exposesCreatedStartedAndFinishedTimesWithoutMixingTheirMeanings() {
+        val build = Json.decodeFromString<Build>(
+            """{"sn":"3","createTime":"created","startedAt":"started","finishedAt":"finished"}"""
+        )
+
+        assertEquals("created", build.displayCreatedAt)
+        assertEquals("started", build.displayStartedAt)
+        assertEquals("finished", build.displayFinishedAt)
     }
 
     @Test

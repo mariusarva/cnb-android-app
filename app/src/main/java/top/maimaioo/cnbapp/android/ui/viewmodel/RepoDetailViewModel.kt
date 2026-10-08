@@ -45,11 +45,25 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
 
+    private val _secretRepository = MutableStateFlow(false)
+    /** 密钥仓库只允许在网页访问，App 不应请求其详情接口。 */
+    val secretRepository: StateFlow<Boolean> = _secretRepository
+
     private var currentRepoPath: String? = null
 
-    fun load(repoPath: String) {
-        if (currentRepoPath == repoPath && _repo.value != null) return
+    fun load(repoPath: String, isSecretRepository: Boolean = false) {
+        if (currentRepoPath == repoPath &&
+            _secretRepository.value == isSecretRepository &&
+            (_repo.value != null || _secretRepository.value)
+        ) return
         currentRepoPath = repoPath
+        _secretRepository.value = isSecretRepository
+        clearLoadedData()
+        if (!repoDetailRequestsAllowed(_secretRepository.value)) {
+            _loading.value = false
+            _error.value = null
+            return
+        }
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
@@ -88,7 +102,19 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
     fun clearError() {
         _error.value = null
     }
+
+    private fun clearLoadedData() {
+        _repo.value = null
+        _branches.value = emptyList()
+        _tags.value = emptyList()
+        _commits.value = emptyList()
+        _issues.value = emptyList()
+        _pulls.value = emptyList()
+    }
 }
+
+/** Secret 仓库的内容 API 不应从 App 中请求。 */
+internal fun repoDetailRequestsAllowed(isSecretRepository: Boolean): Boolean = !isSecretRepository
 
 class RepoDetailViewModelFactory(
     private val app: CNBApplication

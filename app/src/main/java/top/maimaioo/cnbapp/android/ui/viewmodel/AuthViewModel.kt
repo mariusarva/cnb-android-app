@@ -8,6 +8,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.serialization.SerializationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -23,6 +25,7 @@ import top.maimaioo.cnbapp.android.auth.OAuthHttpException
 import top.maimaioo.cnbapp.android.auth.OAuthManager
 import top.maimaioo.cnbapp.android.auth.openDeviceVerificationPage
 import top.maimaioo.cnbapp.android.data.model.User
+import top.maimaioo.cnbapp.android.data.local.UserProfileCache
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
@@ -41,11 +44,12 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     private val cnbApp = app as CNBApplication
     private val oauthManager: OAuthManager = cnbApp.oauthManager
     private val repository: CNBApiRepository = cnbApp.apiRepository
+    private val profileCache = UserProfileCache(cnbApp.tokenStore)
 
     private val _isLoggedIn = MutableStateFlow(cnbApp.tokenStore.isLoggedIn)
     val isLoggedIn: StateFlow<Boolean> = _isLoggedIn
 
-    private val _currentUser = MutableStateFlow<User?>(null)
+    private val _currentUser = MutableStateFlow(profileCache.cachedUser())
     val currentUser: StateFlow<User?> = _currentUser
 
     private val _loading = MutableStateFlow(false)
@@ -64,35 +68,48 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     private var pollingJob: Job? = null
     private var authorizationJob: Job? = null
     private var pendingAuthorization: DeviceAuthorization? = null
+    private var profileJob: Job? = null
+    private var profileRequestVersion = 0L
 
     init {
-        if (_isLoggedIn.value) loadCurrentUser()
-        viewModelScope.launch {
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             cnbApp.tokenStore.sessionInvalidated.collect {
-                _isLoggedIn.value = false
-                _currentUser.value = null
-                _error.value = "登录状态已失效，请重新授权登录。"
+                // 旧会话的通知可能在重新登录后才到达，不能清掉新账号。
+                handleSessionInvalidation()
             }
         }
+        handleSessionInvalidation()
+        if (_isLoggedIn.value) loadCurrentUser()
+    }
+
+    private fun handleSessionInvalidation() {
+        if (!_isLoggedIn.value || cnbApp.tokenStore.isLoggedIn) return
+        repository.clearSessionCache()
+        clearProfile()
+        _isLoggedIn.value = false
+        _error.value = "登录状态已失效，请重新授权登录。"
     }
 
     fun loadCurrentUser() {
         if (!_isLoggedIn.value || _loading.value) return
-        viewModelScope.launch {
-            _loading.value = true
-            _error.value = null
+        val requestVersion = ++profileRequestVersion
+        _loading.value = true
+        _error.value = null
+        profileJob = viewModelScope.launch {
             try {
-                val currentUser = repository.getCurrentUser()
+                val currentUser = profileCache.refresh { repository.getCurrentUser() } ?: return@launch
+                if (requestVersion != profileRequestVersion || !_isLoggedIn.value) return@launch
                 _currentUser.value = currentUser
                 AppDiagnostics.record(
                     "profile",
                     "用户 ${currentUser.username} avatar=${imageReferenceSummary(currentUser.avatar)}",
                 )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
+                if (requestVersion != profileRequestVersion) return@launch
                 if (!cnbApp.tokenStore.isLoggedIn) {
-                    _isLoggedIn.value = false
-                    _currentUser.value = null
-                    _error.value = "登录状态已失效，请重新授权登录。"
+                    handleSessionInvalidation()
                 } else {
                     _error.value = when (error) {
                         is HttpException -> AuthErrorMessages.currentUserHttpError(
@@ -106,9 +123,18 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             } finally {
-                _loading.value = false
+                if (requestVersion == profileRequestVersion) _loading.value = false
             }
         }
+    }
+
+    private fun clearProfile() {
+        profileRequestVersion += 1
+        profileJob?.cancel()
+        profileJob = null
+        profileCache.clear()
+        _currentUser.value = null
+        _loading.value = false
     }
 
     /**
@@ -122,6 +148,8 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
             val authorization = try {
                 // requestDeviceAuthorization 使用 OkHttp 同步请求，不能在主线程执行。
                 withContextIo { oauthManager.requestDeviceAuthorization() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (configurationError: OAuthConfigurationException) {
                 AppDiagnostics.record(
                     "oauth-ui",
@@ -185,6 +213,8 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                 delay(waitMillis)
                 val result = try {
                     withContextIo { oauthManager.pollDeviceToken(authorization) }
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
                 } catch (_: IOException) {
                     // 短暂断网只延迟下一轮，整体轮询仍受 expires_in 限制。
                     waitMillis = (waitMillis * 2L).coerceAtMost(MAX_POLL_INTERVAL_MILLIS)
@@ -212,6 +242,8 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 when (result) {
                     is DeviceTokenResult.Authorized -> {
+                        clearProfile()
+                        repository.clearSessionCache()
                         oauthManager.persistToken(result.token)
                         pendingAuthorization = null
                         _deviceAuthorization.value = null
@@ -280,22 +312,29 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logout() {
+        if (!_isLoggedIn.value) return
+        repository.clearSessionCache()
+        clearProfile()
+        _isLoggedIn.value = false
+        _error.value = null
+        _loading.value = true
+        val requestVersion = profileRequestVersion
         viewModelScope.launch {
             val authorization = pendingAuthorization
             authorizationJob?.cancel()
             authorizationJob = null
             pollingJob?.cancel()
+            pollingJob = null
             pendingAuthorization = null
+            _deviceAuthorization.value = null
+            _isAuthorizing.value = false
             try {
                 if (authorization != null) {
                     withContextIo { oauthManager.cancelDeviceAuthorization(authorization) }
                 }
                 oauthManager.revoke()
             } finally {
-                _deviceAuthorization.value = null
-                _isLoggedIn.value = false
-                _currentUser.value = null
-                _error.value = null
+                if (requestVersion == profileRequestVersion) _loading.value = false
             }
         }
     }
@@ -307,6 +346,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         authorizationJob?.cancel()
         pollingJob?.cancel()
+        profileJob?.cancel()
         super.onCleared()
     }
 

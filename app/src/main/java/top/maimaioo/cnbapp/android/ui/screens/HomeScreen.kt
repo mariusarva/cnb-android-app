@@ -95,7 +95,7 @@ fun HomeScreen(navController: NavController, authViewModel: AuthViewModel) {
         }
         items(myRepos) { repo ->
             RepoCard(repo) {
-                navController.navigate(Routes.repoDetail(repo.path))
+                navController.navigate(Routes.repoDetail(repo.path, repo.isSecretRepository))
             }
         }
     }

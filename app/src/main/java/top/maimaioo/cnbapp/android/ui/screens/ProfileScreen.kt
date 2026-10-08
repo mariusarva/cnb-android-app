@@ -16,6 +16,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
+import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.components.CnbAvatar
@@ -88,6 +89,27 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
             }
         }
 
+        if (isLoggedIn && user != null) {
+            if (loading) {
+                Text(
+                    text = "正在刷新资料…",
+                    modifier = Modifier.padding(top = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (error != null) {
+                Text(
+                    text = "${error} 当前显示上次保存的资料。",
+                    modifier = Modifier.padding(top = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                TextButton(onClick = authViewModel::loadCurrentUser) {
+                    Text("重试刷新资料")
+                }
+            }
+        }
+
         if (!user?.bio.isNullOrBlank()) {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
@@ -129,7 +151,7 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("CNB 第三方非官方客户端", fontWeight = FontWeight.Medium)
                 Text(
-                    text = "本软件为第三方开发的非官方客户端，与 CNB 官方无关。\n版本 1.0.0 · 使用 CNB Open API",
+                    text = "本软件为第三方开发的非官方客户端，与 CNB 官方无关。\n版本 ${BuildConfig.VERSION_NAME} · 使用 CNB Open API",
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
