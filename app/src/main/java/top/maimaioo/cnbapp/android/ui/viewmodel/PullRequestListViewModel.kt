@@ -170,10 +170,12 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                         failedPageByRepo[repoPath] = checkNotNull(fetchFailure)
                     } else {
                         failedPageByRepo.remove(repoPath)
-                        if (pulls.isEmpty()) {
+                        if (pulls.size < PR_PAGE_SIZE) {
                             repoPathsWithMore.remove(repoPath)
                         } else {
                             repoPathsWithMore.add(repoPath)
+                        }
+                        if (pulls.isNotEmpty()) {
                             _pullRequests.update { existing ->
                                 val byIdentity = existing.associateByTo(linkedMapOf()) { it.identity }
                                 pulls.forEach { pull ->

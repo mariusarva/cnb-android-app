@@ -5,6 +5,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import kotlinx.coroutines.flow.distinctUntilChanged
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Issue
 import top.maimaioo.cnbapp.android.data.model.listIdentity
@@ -249,6 +251,7 @@ private fun PullRequestListContent(
     val error by viewModel.error.collectAsState()
     val failures by viewModel.failedRepositories.collectAsState()
     val timeZone = rememberDeviceTimeZone()
+    val listState = rememberLazyListState()
     var includeCreated by remember { mutableStateOf(false) }
     var includeOpen by remember { mutableStateOf(false) }
     var includeClosed by remember { mutableStateOf(false) }
@@ -261,6 +264,19 @@ private fun PullRequestListContent(
         includeOpen = includeOpen,
         includeClosed = includeClosed,
     )
+
+    val canLoadMore = hasMore && !loading && !loadingMore && failures.isEmpty()
+    LaunchedEffect(listState, canLoadMore, visiblePullRequests.size) {
+        snapshotFlow {
+            val layout = listState.layoutInfo
+            val lastVisibleIndex = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+            layout.totalItemsCount > 0 && lastVisibleIndex >= layout.totalItemsCount - PR_PREFETCH_DISTANCE
+        }
+            .distinctUntilChanged()
+            .collect { isNearEnd ->
+                if (isNearEnd && canLoadMore) viewModel.loadMore()
+            }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -299,6 +315,7 @@ private fun PullRequestListContent(
 
         LazyColumn(
             modifier = Modifier.weight(1f),
+            state = listState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -367,7 +384,7 @@ private fun PullRequestListContent(
                 )
             }
 
-            if (hasMore || loadingMore) {
+            if (loadingMore || (hasMore && failures.isNotEmpty())) {
                 item(key = "pull-request-pagination") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -379,10 +396,8 @@ private fun PullRequestListContent(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp,
                             )
-                        } else if (failures.isNotEmpty()) {
-                            Text("重试失败仓库后可继续加载", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         } else {
-                            TextButton(onClick = viewModel::loadMore) { Text("加载更多") }
+                            Text("重试失败仓库后可继续加载", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -397,6 +412,8 @@ private fun PullRequestListContent(
         }
     }
 }
+
+private const val PR_PREFETCH_DISTANCE = 4
 
 @Composable
 private fun PullRequestFailuresDialog(
