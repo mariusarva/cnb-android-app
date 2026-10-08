@@ -12,7 +12,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
-private const val CACHE_TTL_MILLIS = 24 * 60 * 60 * 1_000L
+internal const val HOLIDAY_CALENDAR_CACHE_TTL_MILLIS = 7L * 24 * 60 * 60 * 1_000
 
 internal class ChinaHolidayCalendarRepository(
     context: Context,
@@ -93,7 +93,7 @@ internal fun holidayCalendarCacheIsFresh(
     currentYear: Int,
 ): Boolean = refreshedAtMillis > 0 &&
     nowMillis >= refreshedAtMillis &&
-    nowMillis - refreshedAtMillis < CACHE_TTL_MILLIS &&
+    nowMillis - refreshedAtMillis < HOLIDAY_CALENDAR_CACHE_TTL_MILLIS &&
     refreshedYear == currentYear
 
 internal fun parseChinaHolidayCalendar(ics: String): Set<Int> {

@@ -7,9 +7,23 @@ import org.junit.Test
 
 class ChinaHolidayCalendarRepositoryTest {
     @Test
-    fun cacheExpiresAfterOneDayAndOnYearChange() {
-        assertTrue(holidayCalendarCacheIsFresh(1_000L, 86_400_999L, 2026, 2026))
-        assertFalse(holidayCalendarCacheIsFresh(1_000L, 86_401_000L, 2026, 2026))
+    fun cacheExpiresAfterSevenDaysAndOnYearChange() {
+        assertTrue(
+            holidayCalendarCacheIsFresh(
+                refreshedAtMillis = 1_000L,
+                nowMillis = 1_000L + HOLIDAY_CALENDAR_CACHE_TTL_MILLIS - 1,
+                refreshedYear = 2026,
+                currentYear = 2026,
+            ),
+        )
+        assertFalse(
+            holidayCalendarCacheIsFresh(
+                refreshedAtMillis = 1_000L,
+                nowMillis = 1_000L + HOLIDAY_CALENDAR_CACHE_TTL_MILLIS,
+                refreshedYear = 2026,
+                currentYear = 2026,
+            ),
+        )
         assertFalse(holidayCalendarCacheIsFresh(1_000L, 2_000L, 2026, 2027))
     }
 
