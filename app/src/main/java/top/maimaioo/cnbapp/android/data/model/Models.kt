@@ -100,6 +100,10 @@ data class Issue(
     val is_pull: Boolean = false
 )
 
+/** 跨仓库 Issue 列表按仓库路径和编号区分条目。 */
+val Issue.listIdentity: String
+    get() = repo?.path?.takeIf(String::isNotBlank)?.let { "$it#$number" } ?: "issue:$id"
+
 /** 标签 */
 @Serializable
 data class Label(

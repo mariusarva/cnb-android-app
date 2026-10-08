@@ -31,6 +31,7 @@ interface CNBApiService {
     @GET("user/issues")
     suspend fun getMyIssues(
         @Query("state") state: String? = null,
+        @Query("filter") filter: String = "assigned",
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
     ): List<Issue>

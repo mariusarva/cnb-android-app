@@ -65,8 +65,15 @@ class CNBApiRepository(private val api: CNBApiService) {
         }
     }
 
-    suspend fun getMyIssues(state: String? = null): List<Issue> =
-        withContext(Dispatchers.IO) { api.getMyIssues(state = state) }
+    suspend fun getMyIssues(state: String? = null): List<Issue> = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val assigned = async { api.getMyIssues(state = state, filter = "assigned") }
+            val created = async { api.getMyIssues(state = state, filter = "created") }
+            (assigned.await() + created.await())
+                .distinctBy { it.listIdentity }
+                .sortedByDescending { it.created_at.orEmpty() }
+        }
+    }
 
     suspend fun getMyStaredRepos(): List<Repo> = withContext(Dispatchers.IO) {
         loadAllPages { page, pageSize -> api.getMyStaredRepos(page = page, pageSize = pageSize) }

@@ -7,7 +7,7 @@
 - 🔐 **CNB 授权登录**：支持 AuthService Broker 与 CNB public client 两种显式 OAuth 2.0 Device Authorization Grant 模式
 - 🏠 **首页**：欢迎卡片、我的组织、最近仓库
 - 📦 **仓库**：仓库列表、仓库详情、代码浏览（目录树 + 文件内容）、分支、Tag
-- 🗂 **任务 Issue**：我创建的 Issue（开启/已关闭）、Issue 详情、发表评论
+- 🗂 **任务 Issue**：分配给我和我创建的 Issue（开启/已关闭）、仓库归属、Issue 详情、发表评论
 - 🔀 **Pull Request**：PR 列表、PR 详情、提交记录、文件变更
 - 🏗 **流水线构建**：最近构建记录、构建状态
 - 🔎 **搜索**：搜索公开仓库

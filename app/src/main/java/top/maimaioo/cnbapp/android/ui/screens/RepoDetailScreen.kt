@@ -260,7 +260,7 @@ private fun IssuesTab(issues: List<Issue>, repoPath: String, navController: NavC
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(issues, key = { it.number }) { issue ->
-            IssueRow(issue) {
+            IssueRow(issue, showRepository = false) {
                 issue.number.toIntOrNull()?.let { number ->
                     navController.navigate(Routes.issueDetail(repoPath, number))
                 }

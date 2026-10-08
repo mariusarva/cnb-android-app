@@ -17,12 +17,13 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.data.model.Issue
+import top.maimaioo.cnbapp.android.data.model.listIdentity
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
 
 /**
- * 任务 Tab：展示我创建的 Issue（Open / Closed）。
+ * 任务 Tab：展示分配给我和我创建的 Issue（Open / Closed）。
  */
 @Composable
 fun IssuesScreen(navController: NavController, authViewModel: AuthViewModel) {
@@ -67,7 +68,7 @@ fun IssuesScreen(navController: NavController, authViewModel: AuthViewModel) {
                     )
                 }
             }
-            items(issues, key = { it.number }) { issue ->
+            items(issues, key = { it.listIdentity }) { issue ->
                 IssueRow(issue) {
                     val repoPath = issue.repo?.path.orEmpty()
                     val number = issue.number.toIntOrNull()
@@ -81,7 +82,7 @@ fun IssuesScreen(navController: NavController, authViewModel: AuthViewModel) {
 }
 
 @Composable
-fun IssueRow(issue: Issue, onClick: () -> Unit = {}) {
+fun IssueRow(issue: Issue, showRepository: Boolean = true, onClick: () -> Unit = {}) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -97,9 +98,19 @@ fun IssueRow(issue: Issue, onClick: () -> Unit = {}) {
                 tint = if (issue.state == "open") Color(0xFF00A862) else Color.Gray
             )
             Spacer(modifier = Modifier.width(12.dp))
-            Column {
+            Column(modifier = Modifier.weight(1f)) {
                 Text(issue.title, fontWeight = FontWeight.Medium)
                 Spacer(modifier = Modifier.height(4.dp))
+                val repository = issue.repo?.path?.takeIf(String::isNotBlank)
+                    ?: issue.repo?.name.orEmpty()
+                if (showRepository && repository.isNotBlank()) {
+                    Text(
+                        text = repository,
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                }
                 Text(
                     text = "#${issue.number} · ${issue.state} · ${issue.comments} 评论",
                     fontSize = 12.sp,
