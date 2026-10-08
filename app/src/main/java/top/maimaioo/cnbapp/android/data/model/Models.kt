@@ -296,6 +296,15 @@ data class Build(
             ?: created_at
             ?: created_at_camel
 
+    val displayCreatedAt: String?
+        get() = create_time ?: created_at ?: created_at_camel
+
+    val displayStartedAt: String?
+        get() = started_at ?: started_at_camel
+
+    val displayFinishedAt: String?
+        get() = finished_at ?: finished_at_camel
+
     val displayUrl: String?
         get() = build_log_url ?: build_log_url_snake ?: web_url
 

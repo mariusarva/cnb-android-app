@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Close
@@ -41,6 +42,9 @@ import java.util.Date
 import java.util.Locale
 import top.maimaioo.cnbapp.android.data.model.Build
 import top.maimaioo.cnbapp.android.repository.BuildLoadFailure
+import top.maimaioo.cnbapp.android.ui.format.formatBuildDuration
+import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
+import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
@@ -57,6 +61,7 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
     val error by mainViewModel.buildsError.collectAsState()
     val failures by mainViewModel.buildsFailures.collectAsState()
     val updatedAt by mainViewModel.buildsUpdatedAt.collectAsState()
+    val deviceTimeZone = rememberDeviceTimeZone()
     var showFailures by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
@@ -151,7 +156,7 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
                 }
             }
             items(builds, key = { buildKey(it) }) { build ->
-                BuildCard(build) {
+                BuildCard(build, timeZone = deviceTimeZone) {
                     val repoPath = build.displayRepoPath
                     if (!repoPath.isNullOrBlank() && build.sn.isNotBlank()) {
                         navController.navigate(Routes.buildDetail(repoPath, build.sn))
@@ -297,59 +302,86 @@ internal fun BuildFailuresDialog(
 }
 
 @Composable
-fun BuildCard(build: Build, onClick: () -> Unit = {}) {
+fun BuildCard(
+    build: Build,
+    timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
+    onClick: () -> Unit = {},
+) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
+        shape = RoundedCornerShape(8.dp),
     ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            BuildStatusDot(build.status)
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                BuildStatusDot(build.status)
+                Spacer(modifier = Modifier.width(10.dp))
                 Text(
                     text = build.displayTitle,
-                    fontWeight = FontWeight.Medium
+                    modifier = Modifier.weight(1f),
+                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
                 )
-                Text(
-                    text = listOfNotNull(
-                        build.displayRepoPath,
-                        build.sn.takeIf(String::isNotBlank),
-                        build.displayBranch,
-                    ).joinToString(" · "),
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                Icon(
+                    Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = "查看构建详情",
+                    modifier = Modifier.padding(start = 8.dp).size(18.dp),
                 )
-                if (build.displayCommitTitle.isNotBlank()) {
+            }
+            Text(
+                text = listOfNotNull(
+                    build.displayRepoPath,
+                    build.sn.takeIf(String::isNotBlank),
+                    build.displayBranch,
+                ).joinToString(" · "),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+            )
+            build.displayCommitTitle
+                .takeIf { it.isNotBlank() && it != build.displayTitle }
+                ?.let { commitTitle ->
                     Text(
-                        text = build.displayCommitTitle,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        text = commitTitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
                     )
                 }
-                build.displayTime?.let { time ->
-                    Text(
-                        text = "开始于 $time",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                if (build.displayDuration > 0) {
-                    Text(
-                        text = "耗时 ${formatBuildDuration(build.displayDuration)}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+            val startedAt = build.displayStartedAt
+            val timestamp = startedAt ?: build.displayCreatedAt ?: build.displayFinishedAt
+            val timestampLabel = when {
+                startedAt != null -> "开始于"
+                build.displayCreatedAt != null -> "创建于"
+                build.displayFinishedAt != null -> "结束于"
+                else -> null
+            }
+            if (timestamp != null || build.displayDuration > 0) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (timestamp != null) {
+                        Text(
+                            text = "${timestampLabel.orEmpty()} ${formatBuildTimestamp(timestamp, timeZone).orEmpty()}",
+                            modifier = Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
+                    if (build.displayDuration > 0) {
+                        Text(
+                            text = "耗时 ${formatBuildDuration(build.displayDuration)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
-            Icon(
-                Icons.AutoMirrored.Filled.ArrowForward,
-                contentDescription = "查看构建详情",
-                modifier = Modifier.size(18.dp),
-            )
         }
     }
 }
@@ -367,15 +399,6 @@ fun BuildStatusDot(status: String?) {
             .size(12.dp)
             .background(color, CircleShape)
     )
-}
-
-private fun formatBuildDuration(durationMillis: Long): String {
-    val seconds = durationMillis / 1_000L
-    return if (seconds < 60) {
-        "${seconds}s"
-    } else {
-        "${seconds / 60}m ${seconds % 60}s"
-    }
 }
 
 private fun buildKey(build: Build): String = listOf(
