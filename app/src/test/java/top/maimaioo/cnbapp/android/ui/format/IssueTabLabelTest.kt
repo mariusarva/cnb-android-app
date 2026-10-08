@@ -28,6 +28,14 @@ class IssueTabLabelTest {
         assertEquals("宜休", issueTabLabelAt(instant, shanghai))
     }
 
+    @Test
+    fun usesDatesLoadedFromTheSubscriptionForFutureYears() {
+        assertEquals(
+            "宜休",
+            issueTabLabelAt(date(2027, Calendar.JANUARY, 1), shanghai, setOf(20270101)),
+        )
+    }
+
     private fun date(year: Int, month: Int, day: Int): Long =
         GregorianCalendar(shanghai).apply {
             set(year, month, day, 12, 0, 0)
