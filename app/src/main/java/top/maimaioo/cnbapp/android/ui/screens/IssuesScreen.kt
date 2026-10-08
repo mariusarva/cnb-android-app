@@ -1,9 +1,11 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material3.*
@@ -22,6 +24,47 @@ import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
 
+internal fun filterIssueLists(
+    assignedOpen: List<Issue>,
+    assignedClosed: List<Issue>,
+    createdOpen: List<Issue>,
+    createdClosed: List<Issue>,
+    includeAssigned: Boolean,
+    includeCreated: Boolean,
+    includeOpen: Boolean,
+    includeClosed: Boolean,
+): List<Issue> {
+    val allCategories = !includeAssigned && !includeCreated
+    val allStates = !includeOpen && !includeClosed
+    val candidates = buildList {
+        if (allCategories || includeAssigned) {
+            addAll(assignedOpen)
+            addAll(assignedClosed)
+        }
+        if (allCategories || includeCreated) {
+            addAll(createdOpen)
+            addAll(createdClosed)
+        }
+    }
+
+    return candidates
+        .filter { issue ->
+            allStates ||
+                (includeOpen && issue.state.equals("open", ignoreCase = true)) ||
+                (includeClosed && issue.state.equals("closed", ignoreCase = true))
+        }
+        .distinctBy { it.listIdentity }
+        .sortedWith(
+            compareBy<Issue> {
+                when {
+                    it.state.equals("open", ignoreCase = true) -> 0
+                    it.state.equals("closed", ignoreCase = true) -> 1
+                    else -> 2
+                }
+            }.thenByDescending { it.created_at.orEmpty() },
+        )
+}
+
 /**
  * Issue Tab：展示分配给我和我创建的 Issue（Open / Closed）。
  */
@@ -32,53 +75,50 @@ fun IssuesScreen(navController: NavController, authViewModel: AuthViewModel) {
     val assignedClosedIssues by mainViewModel.assignedClosedIssues.collectAsState()
     val createdOpenIssues by mainViewModel.createdOpenIssues.collectAsState()
     val createdClosedIssues by mainViewModel.createdClosedIssues.collectAsState()
-    var showAssigned by remember { mutableStateOf(true) }
-    var showOpen by remember { mutableStateOf(true) }
+    var includeAssigned by remember { mutableStateOf(false) }
+    var includeCreated by remember { mutableStateOf(false) }
+    var includeOpen by remember { mutableStateOf(false) }
+    var includeClosed by remember { mutableStateOf(false) }
 
-    val openIssues = if (showAssigned) assignedOpenIssues else createdOpenIssues
-    val closedIssues = if (showAssigned) assignedClosedIssues else createdClosedIssues
-    val issues = if (showOpen) openIssues else closedIssues
-    val assignedCount = assignedOpenIssues.size + assignedClosedIssues.size
-    val createdCount = createdOpenIssues.size + createdClosedIssues.size
+    val issues = filterIssueLists(
+        assignedOpen = assignedOpenIssues,
+        assignedClosed = assignedClosedIssues,
+        createdOpen = createdOpenIssues,
+        createdClosed = createdClosedIssues,
+        includeAssigned = includeAssigned,
+        includeCreated = includeCreated,
+        includeOpen = includeOpen,
+        includeClosed = includeClosed,
+    )
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             FilterChip(
-                modifier = Modifier.weight(1f),
-                selected = showAssigned,
-                onClick = { showAssigned = true },
-                label = { Text("分配给我 ($assignedCount)") }
+                selected = includeAssigned,
+                onClick = { includeAssigned = !includeAssigned },
+                label = { Text("分配给我", maxLines = 1) },
             )
             FilterChip(
-                modifier = Modifier.weight(1f),
-                selected = !showAssigned,
-                onClick = { showAssigned = false },
-                label = { Text("我创建的 ($createdCount)") }
-            )
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FilterChip(
-                modifier = Modifier.weight(1f),
-                selected = showOpen,
-                onClick = { showOpen = true },
-                label = { Text("开启 (${openIssues.size})") }
+                selected = includeCreated,
+                onClick = { includeCreated = !includeCreated },
+                label = { Text("我创建的", maxLines = 1) },
             )
             FilterChip(
-                modifier = Modifier.weight(1f),
-                selected = !showOpen,
-                onClick = { showOpen = false },
-                label = { Text("已关闭 (${closedIssues.size})") }
+                selected = includeOpen,
+                onClick = { includeOpen = !includeOpen },
+                label = { Text("开启", maxLines = 1) },
+            )
+            FilterChip(
+                selected = includeClosed,
+                onClick = { includeClosed = !includeClosed },
+                label = { Text("关闭", maxLines = 1) },
             )
         }
 
