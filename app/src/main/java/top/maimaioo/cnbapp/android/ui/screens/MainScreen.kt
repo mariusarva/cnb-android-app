@@ -14,6 +14,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavController
+import top.maimaioo.cnbapp.android.ui.format.rememberIssueTabLabel
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 
 /** 底部导航 Tab 定义 */
@@ -24,10 +25,10 @@ private data class BottomTab(
     val unselectedIcon: ImageVector
 )
 
-private val tabs = listOf(
+private fun mainTabs(issueLabel: String) = listOf(
     BottomTab("home", "首页", Icons.Filled.Home, Icons.Outlined.Home),
     BottomTab("repos", "仓库", Icons.Filled.Folder, Icons.Outlined.Folder),
-    BottomTab("issues", "Issue", Icons.Filled.CheckCircle, Icons.Outlined.CheckCircle),
+    BottomTab("issues", issueLabel, Icons.Filled.CheckCircle, Icons.Outlined.CheckCircle),
     BottomTab("builds", "构建", Icons.Filled.Build, Icons.Outlined.Build),
     BottomTab("profile", "我的", Icons.Filled.Person, Icons.Outlined.Person)
 )
@@ -41,6 +42,7 @@ fun MainScreen(
     navController: NavController,
     authViewModel: AuthViewModel
 ) {
+    val tabs = mainTabs(rememberIssueTabLabel())
     var selectedTab by remember { mutableStateOf(tabs[0].route) }
 
     Scaffold(
