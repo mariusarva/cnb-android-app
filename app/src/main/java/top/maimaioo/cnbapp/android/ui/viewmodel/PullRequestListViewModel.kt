@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -19,6 +20,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import retrofit2.HttpException
+import java.text.SimpleDateFormat
+import java.util.Locale
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.PullRequest
 import top.maimaioo.cnbapp.android.data.model.Repo
@@ -69,8 +72,11 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
 
     private val resultMutex = Mutex()
     private val requestSemaphore = Semaphore(PR_REQUEST_CONCURRENCY)
+    private val requestScheduleMutex = Mutex()
     private val repoPathsWithMore = linkedSetOf<String>()
     private val failedPageByRepo = linkedMapOf<String, PullRequestRepositoryFailure>()
+    private var nextRequestAtMillis = 0L
+    private var requestIntervalMillis = PR_REQUEST_INTERVAL_MILLIS
     private var repoPaths = emptyList<String>()
     private var currentPage = 0
     private var loaded = false
@@ -150,7 +156,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                 var fetchFailure: PullRequestRepositoryFailure? = null
                 val pulls = try {
                     requestSemaphore.withPermit {
-                        repository.getPulls(repoPath, page = page, pageSize = PR_PAGE_SIZE)
+                        getPullsWithRateLimitHandling(repoPath, page)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -184,6 +190,52 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }.awaitAll()
+    }
+
+    private suspend fun getPullsWithRateLimitHandling(
+        repoPath: String,
+        page: Int,
+    ): List<PullRequest> {
+        var retriedAfterRateLimit = false
+        while (true) {
+            awaitRequestWindow()
+            try {
+                return repository.getPulls(repoPath, page = page, pageSize = PR_PAGE_SIZE)
+            } catch (error: HttpException) {
+                if (error.code() != HTTP_TOO_MANY_REQUESTS) throw error
+
+                val retryAfterMillis = error.retryAfterMillis()
+                deferRequests(retryAfterMillis)
+                if (retriedAfterRateLimit) throw error
+                retriedAfterRateLimit = true
+            }
+        }
+    }
+
+    /** 排开跨仓库请求；429 后所有尚未发出的 PR 请求都等待服务端给出的冷却时间。 */
+    private suspend fun awaitRequestWindow() {
+        while (true) {
+            val waitMillis = requestScheduleMutex.withLock {
+                val now = System.nanoTime() / NANOS_PER_MILLISECOND
+                val remaining = nextRequestAtMillis - now
+                if (remaining <= 0L) {
+                    nextRequestAtMillis = now + requestIntervalMillis
+                    0L
+                } else {
+                    remaining
+                }
+            }
+            if (waitMillis <= 0L) return
+            delay(waitMillis)
+        }
+    }
+
+    private suspend fun deferRequests(delayMillis: Long) {
+        requestScheduleMutex.withLock {
+            val now = System.nanoTime() / NANOS_PER_MILLISECOND
+            nextRequestAtMillis = maxOf(nextRequestAtMillis, now + delayMillis)
+            requestIntervalMillis = maxOf(requestIntervalMillis, RATE_LIMITED_REQUEST_INTERVAL_MILLIS)
+        }
     }
 
     private fun updateHasMore() {
@@ -246,4 +298,29 @@ class PullRequestListViewModelFactory(
 }
 
 private const val PR_PAGE_SIZE = 20
-private const val PR_REQUEST_CONCURRENCY = 4
+private const val PR_REQUEST_CONCURRENCY = 2
+private const val PR_REQUEST_INTERVAL_MILLIS = 300L
+private const val RATE_LIMITED_REQUEST_INTERVAL_MILLIS = 1_000L
+private const val DEFAULT_RATE_LIMIT_RETRY_MILLIS = 5_000L
+private const val MAX_AUTOMATIC_RETRY_AFTER_MILLIS = 120_000L
+private const val HTTP_TOO_MANY_REQUESTS = 429
+private const val NANOS_PER_MILLISECOND = 1_000_000L
+
+private fun HttpException.retryAfterMillis(): Long {
+    val retryAfter = response()?.headers()?.get("Retry-After")?.trim()
+    val requestedDelay = retryAfter?.toLongOrNull()?.let { seconds ->
+        seconds.coerceAtLeast(0L).saturatedMultiply(1_000L)
+    } ?: retryAfter?.let(::parseHttpDateDelayMillis)
+
+    return (requestedDelay ?: DEFAULT_RATE_LIMIT_RETRY_MILLIS)
+        .coerceIn(1L, MAX_AUTOMATIC_RETRY_AFTER_MILLIS)
+}
+
+private fun parseHttpDateDelayMillis(value: String): Long? = runCatching {
+    val formatter = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US)
+    formatter.isLenient = false
+    formatter.parse(value)?.time?.minus(System.currentTimeMillis())
+}.getOrNull()
+
+private fun Long.saturatedMultiply(multiplier: Long): Long =
+    if (this > Long.MAX_VALUE / multiplier) Long.MAX_VALUE else this * multiplier
