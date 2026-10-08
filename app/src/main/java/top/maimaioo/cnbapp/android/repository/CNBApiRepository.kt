@@ -171,8 +171,14 @@ class CNBApiRepository(private val api: CNBApiService) {
     suspend fun getLabels(repoPath: String): List<Label> =
         withContext(Dispatchers.IO) { api.getLabels(repoPath) }
 
-    suspend fun getPulls(repoPath: String, state: String? = null): List<PullRequest> =
-        withContext(Dispatchers.IO) { api.getPulls(repoPath, state = state) }
+    suspend fun getPulls(
+        repoPath: String,
+        state: String? = null,
+        page: Int = 1,
+        pageSize: Int = 20,
+    ): List<PullRequest> = withContext(Dispatchers.IO) {
+        api.getPulls(repoPath, state = state, page = page, pageSize = pageSize)
+    }
 
     suspend fun getPull(repoPath: String, number: Int): PullRequest =
         withContext(Dispatchers.IO) { api.getPull(repoPath, number) }

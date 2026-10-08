@@ -8,21 +8,31 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Circle
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
+import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Issue
 import top.maimaioo.cnbapp.android.data.model.listIdentity
+import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
+import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
+import top.maimaioo.cnbapp.android.ui.format.rememberIssueTabLabel
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListItem
+import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModelFactory
 
 internal fun filterIssueLists(
     assignedOpen: List<Issue>,
@@ -65,12 +75,85 @@ internal fun filterIssueLists(
         )
 }
 
-/**
- * Issue Tab：展示分配给我和我创建的 Issue（Open / Closed）。
- */
+internal fun filterPullRequestList(
+    pullRequests: List<PullRequestListItem>,
+    currentUsername: String,
+    includeCreated: Boolean,
+    includeOpen: Boolean,
+    includeClosed: Boolean,
+): List<PullRequestListItem> {
+    val allStates = !includeOpen && !includeClosed
+    return pullRequests
+        .filter { item ->
+            val pull = item.pullRequest
+            val isOpen = pull.state.equals("open", ignoreCase = true) &&
+                !pull.merged && !pull.state.equals("merged", ignoreCase = true)
+            val isClosed = pull.merged || pull.state.equals("merged", ignoreCase = true) ||
+                pull.state.equals("closed", ignoreCase = true)
+            val matchesAuthor = !includeCreated ||
+                (currentUsername.isNotBlank() &&
+                    pull.author?.username?.equals(currentUsername, ignoreCase = true) == true)
+            val matchesState = allStates || (includeOpen && isOpen) || (includeClosed && isClosed)
+            matchesAuthor && matchesState
+        }
+        .distinctBy(PullRequestListItem::identity)
+        .sortedWith(
+            compareBy<PullRequestListItem> {
+                when {
+                    it.pullRequest.merged || it.pullRequest.state.equals("merged", ignoreCase = true) -> 1
+                    it.pullRequest.state.equals("open", ignoreCase = true) -> 0
+                    else -> 2
+                }
+            }.thenByDescending {
+                it.pullRequest.updated_at ?: it.pullRequest.created_at.orEmpty()
+            },
+        )
+}
+
+/** 协作页：在 Issue 与 Pull Request 之间切换。 */
 @Composable
-fun IssuesScreen(navController: NavController, authViewModel: AuthViewModel) {
+fun CollaborationScreen(navController: NavController, authViewModel: AuthViewModel) {
     val mainViewModel: MainViewModel = viewModel()
+    val app = LocalContext.current.applicationContext as CNBApplication
+    val pullRequestViewModel: PullRequestListViewModel = viewModel(
+        factory = PullRequestListViewModelFactory(app),
+    )
+    val currentUser by authViewModel.currentUser.collectAsState()
+    val issueLabel = rememberIssueTabLabel()
+    var selectedSection by rememberSaveable { mutableIntStateOf(0) }
+
+    LaunchedEffect(selectedSection) {
+        if (selectedSection == 1) pullRequestViewModel.loadIfNeeded()
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        TabRow(selectedTabIndex = selectedSection) {
+            Tab(
+                selected = selectedSection == 0,
+                onClick = { selectedSection = 0 },
+                text = { Text(issueLabel) },
+            )
+            Tab(
+                selected = selectedSection == 1,
+                onClick = { selectedSection = 1 },
+                text = { Text("PR") },
+            )
+        }
+
+        if (selectedSection == 0) {
+            IssueListContent(mainViewModel, navController)
+        } else {
+            PullRequestListContent(
+                viewModel = pullRequestViewModel,
+                currentUsername = currentUser?.username.orEmpty(),
+                navController = navController,
+            )
+        }
+    }
+}
+
+@Composable
+private fun IssueListContent(mainViewModel: MainViewModel, navController: NavController) {
     val assignedOpenIssues by mainViewModel.assignedOpenIssues.collectAsState()
     val assignedClosedIssues by mainViewModel.assignedClosedIssues.collectAsState()
     val createdOpenIssues by mainViewModel.createdOpenIssues.collectAsState()
@@ -125,14 +208,14 @@ fun IssuesScreen(navController: NavController, authViewModel: AuthViewModel) {
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (issues.isEmpty()) {
                 item {
                     Text(
                         text = "没有符合筛选条件的 Issue",
                         modifier = Modifier.padding(top = 32.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
@@ -150,11 +233,176 @@ fun IssuesScreen(navController: NavController, authViewModel: AuthViewModel) {
 }
 
 @Composable
-fun IssueRow(issue: Issue, showRepository: Boolean = true, onClick: () -> Unit = {}) {
+private fun PullRequestListContent(
+    viewModel: PullRequestListViewModel,
+    currentUsername: String,
+    navController: NavController,
+) {
+    val pullRequests by viewModel.pullRequests.collectAsState()
+    val loading by viewModel.loading.collectAsState()
+    val loadingMore by viewModel.loadingMore.collectAsState()
+    val hasMore by viewModel.hasMore.collectAsState()
+    val error by viewModel.error.collectAsState()
+    val failures by viewModel.failedRepositories.collectAsState()
+    val timeZone = rememberDeviceTimeZone()
+    var includeCreated by remember { mutableStateOf(false) }
+    var includeOpen by remember { mutableStateOf(false) }
+    var includeClosed by remember { mutableStateOf(false) }
+
+    val visiblePullRequests = filterPullRequestList(
+        pullRequests = pullRequests,
+        currentUsername = currentUsername,
+        includeCreated = includeCreated,
+        includeOpen = includeOpen,
+        includeClosed = includeClosed,
+    )
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = includeCreated,
+                    onClick = { includeCreated = !includeCreated },
+                    label = { Text("我创建的", maxLines = 1) },
+                )
+                FilterChip(
+                    selected = includeOpen,
+                    onClick = { includeOpen = !includeOpen },
+                    label = { Text("开启", maxLines = 1) },
+                )
+                FilterChip(
+                    selected = includeClosed,
+                    onClick = { includeClosed = !includeClosed },
+                    label = { Text("关闭", maxLines = 1) },
+                )
+            }
+            IconButton(onClick = viewModel::refresh, enabled = !loading && !loadingMore) {
+                Icon(Icons.Filled.Refresh, contentDescription = "刷新 PR")
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (failures.isNotEmpty()) {
+                item(key = "pull-request-failures") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${failures.size} 个仓库加载失败",
+                            modifier = Modifier.weight(1f),
+                            color = MaterialTheme.colorScheme.error,
+                            fontSize = 13.sp,
+                        )
+                        TextButton(
+                            onClick = viewModel::retryFailedRepositories,
+                            enabled = !loading && !loadingMore,
+                        ) {
+                            Text("重试")
+                        }
+                    }
+                }
+            }
+
+            if (loading && pullRequests.isEmpty()) {
+                item(key = "pull-request-loading") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+            } else if (error != null && pullRequests.isEmpty()) {
+                item(key = "pull-request-error") {
+                    Column(modifier = Modifier.padding(top = 24.dp)) {
+                        Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
+                        TextButton(onClick = viewModel::refresh) { Text("重试") }
+                    }
+                }
+            } else if (visiblePullRequests.isEmpty()) {
+                item(key = "pull-request-empty") {
+                    Text(
+                        text = if (pullRequests.isEmpty()) "没有 Pull Request" else "没有符合筛选条件的 PR",
+                        modifier = Modifier.padding(top = 24.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+
+            items(visiblePullRequests, key = PullRequestListItem::identity) { item ->
+                PullRequestRow(
+                    item = item,
+                    timeZone = timeZone,
+                    onClick = {
+                        item.pullRequest.number.toIntOrNull()?.let { number ->
+                            navController.navigate(Routes.pullRequestDetail(item.repoPath, number))
+                        }
+                    },
+                )
+            }
+
+            if (hasMore || loadingMore) {
+                item(key = "pull-request-pagination") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (loadingMore) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        } else if (failures.isNotEmpty()) {
+                            Text("重试失败仓库后可继续加载", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else {
+                            TextButton(onClick = viewModel::loadMore) { Text("加载更多") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PullRequestRow(
+    item: PullRequestListItem,
+    timeZone: java.util.TimeZone,
+    onClick: () -> Unit,
+) {
+    val pullRequest = item.pullRequest
+    val isOpen = pullRequest.state.equals("open", ignoreCase = true) &&
+        !pullRequest.merged && !pullRequest.state.equals("merged", ignoreCase = true)
+    val isMerged = pullRequest.merged || pullRequest.state.equals("merged", ignoreCase = true)
+    val stateLabel = when {
+        isMerged -> "已合并"
+        isOpen -> "开启"
+        else -> "已关闭"
+    }
+
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(onClick = onClick),
     ) {
         Row(modifier = Modifier.padding(12.dp)) {
             Icon(
@@ -163,7 +411,58 @@ fun IssueRow(issue: Issue, showRepository: Boolean = true, onClick: () -> Unit =
                 modifier = Modifier
                     .padding(top = 4.dp)
                     .size(12.dp),
-                tint = if (issue.state == "open") Color(0xFF00A862) else Color.Gray
+                tint = when {
+                    isOpen -> Color(0xFF00A862)
+                    isMerged -> MaterialTheme.colorScheme.tertiary
+                    else -> Color.Gray
+                },
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(pullRequest.title, fontWeight = FontWeight.Medium)
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = item.repoPath,
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "#${pullRequest.number} · $stateLabel · ${pullRequest.source_branch ?: pullRequest.head?.ref.orEmpty()} → ${pullRequest.target_branch ?: pullRequest.base?.ref.orEmpty()}",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                val updatedAt = formatBuildTimestamp(pullRequest.updated_at ?: pullRequest.created_at, timeZone)
+                val author = pullRequest.author?.username.orEmpty()
+                if (!updatedAt.isNullOrBlank() || author.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = listOfNotNull(author.takeIf(String::isNotBlank)?.let { "@$it" }, updatedAt)
+                            .joinToString(" · "),
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun IssueRow(issue: Issue, showRepository: Boolean = true, onClick: () -> Unit = {}) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+    ) {
+        Row(modifier = Modifier.padding(12.dp)) {
+            Icon(
+                imageVector = Icons.Filled.Circle,
+                contentDescription = null,
+                modifier = Modifier
+                    .padding(top = 4.dp)
+                    .size(12.dp),
+                tint = if (issue.state == "open") Color(0xFF00A862) else Color.Gray,
             )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -175,14 +474,14 @@ fun IssueRow(issue: Issue, showRepository: Boolean = true, onClick: () -> Unit =
                     Text(
                         text = repository,
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                 }
                 Text(
                     text = "#${issue.number} · ${issue.state} · ${issue.comments} 评论",
                     fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

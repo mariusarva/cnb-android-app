@@ -4,8 +4,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.*
@@ -14,7 +14,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavController
-import top.maimaioo.cnbapp.android.ui.format.rememberIssueTabLabel
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 
 /** 底部导航 Tab 定义 */
@@ -25,10 +24,10 @@ private data class BottomTab(
     val unselectedIcon: ImageVector
 )
 
-private fun mainTabs(issueLabel: String) = listOf(
+private fun mainTabs() = listOf(
     BottomTab("home", "首页", Icons.Filled.Home, Icons.Outlined.Home),
     BottomTab("repos", "仓库", Icons.Filled.Folder, Icons.Outlined.Folder),
-    BottomTab("issues", issueLabel, Icons.Filled.CheckCircle, Icons.Outlined.CheckCircle),
+    BottomTab("issues", "协作", Icons.Filled.Forum, Icons.Outlined.Forum),
     BottomTab("builds", "构建", Icons.Filled.Build, Icons.Outlined.Build),
     BottomTab("profile", "我的", Icons.Filled.Person, Icons.Outlined.Person)
 )
@@ -42,7 +41,7 @@ fun MainScreen(
     navController: NavController,
     authViewModel: AuthViewModel
 ) {
-    val tabs = mainTabs(rememberIssueTabLabel())
+    val tabs = mainTabs()
     var selectedTab by remember { mutableStateOf(tabs[0].route) }
 
     Scaffold(
@@ -82,7 +81,7 @@ fun MainScreen(
             when (selectedTab) {
                 "home" -> HomeScreen(navController, authViewModel)
                 "repos" -> ReposScreen(navController, authViewModel)
-                "issues" -> IssuesScreen(navController, authViewModel)
+                "issues" -> CollaborationScreen(navController, authViewModel)
                 "builds" -> BuildsScreen(navController, authViewModel)
                 "profile" -> ProfileScreen(navController, authViewModel)
             }
