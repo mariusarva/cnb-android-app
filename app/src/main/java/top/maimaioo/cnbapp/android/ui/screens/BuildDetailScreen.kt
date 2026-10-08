@@ -2,6 +2,9 @@ package top.maimaioo.cnbapp.android.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,9 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.OpenInBrowser
@@ -31,6 +36,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -43,16 +49,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Build
 import top.maimaioo.cnbapp.android.ui.format.formatBuildDuration
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
+import top.maimaioo.cnbapp.android.ui.format.BuildLogSeverity
+import top.maimaioo.cnbapp.android.ui.format.classifyBuildLogLine
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
+import top.maimaioo.cnbapp.android.ui.format.stripBuildLogAnsi
 import top.maimaioo.cnbapp.android.ui.viewmodel.BuildDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.BuildDetailViewModelFactory
 
@@ -318,36 +330,22 @@ private fun BuildPipelineStatusContent(
                             modifier = Modifier.padding(8.dp).size(20.dp),
                             strokeWidth = 2.dp,
                         )
-                        stageLogErrors[key] != null -> Text(
-                            stageLogErrors[key].orEmpty(),
-                            color = MaterialTheme.colorScheme.error,
+                        stageLogErrors[key] != null -> BuildLogNotice(
+                            text = stageLogErrors[key].orEmpty(),
+                            isError = true,
                         )
                         stageLogs[key] != null -> {
                             val log = stageLogs.getValue(key)
                             val hasLogContent = remember(log.content) {
-                                log.content.any(String::isNotBlank)
+                                log.content.any { stripBuildLogAnsi(it).isNotBlank() }
                             }
                             if (!hasLogContent) {
-                                Text(
+                                BuildLogNotice(
                                     text = log.error.ifBlank { "该阶段没有日志输出" },
-                                    modifier = Modifier.fillMaxWidth().padding(8.dp),
-                                    style = MaterialTheme.typography.bodySmall,
+                                    isError = false,
                                 )
                             } else {
-                                LazyColumn(
-                                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
-                                ) {
-                                    itemsIndexed(
-                                        items = log.content,
-                                        key = { index, _ -> "$key/$index" },
-                                    ) { _, line ->
-                                        Text(
-                                            text = line,
-                                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-                                            style = MaterialTheme.typography.bodySmall,
-                                        )
-                                    }
-                                }
+                                BuildStageLogViewer(log.content, key)
                             }
                         }
                     }
@@ -360,6 +358,117 @@ private fun BuildPipelineStatusContent(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun BuildStageLogViewer(lines: List<String>, logKey: String) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = isSystemInDarkTheme()
+    val lineNumberWidth = maxOf(36, lines.size.toString().length.coerceAtLeast(3) * 8 + 12).dp
+
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        shape = RoundedCornerShape(8.dp),
+        color = colors.surfaceVariant,
+        border = BorderStroke(1.dp, colors.outlineVariant),
+    ) {
+        Column {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("日志输出", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    "${lines.size} 行",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            HorizontalDivider(color = colors.outlineVariant)
+            SelectionContainer {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 360.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp),
+                ) {
+                    itemsIndexed(lines, key = { index, _ -> "$logKey/$index" }) { index, rawLine ->
+                        val line = remember(rawLine) { stripBuildLogAnsi(rawLine) }
+                        val severity = remember(rawLine) { classifyBuildLogLine(rawLine) }
+                        val accent = when (severity) {
+                            BuildLogSeverity.ERROR -> colors.error
+                            BuildLogSeverity.WARNING -> if (isDark) Color(0xFFFFB74D) else Color(0xFF9A5700)
+                            BuildLogSeverity.SUCCESS -> if (isDark) Color(0xFF81C784) else Color(0xFF2E7D32)
+                            BuildLogSeverity.NORMAL -> colors.outlineVariant
+                        }
+                        val lineBackground = when (severity) {
+                            BuildLogSeverity.ERROR -> colors.errorContainer.copy(alpha = 0.24f)
+                            BuildLogSeverity.WARNING -> colors.tertiaryContainer.copy(alpha = 0.24f)
+                            BuildLogSeverity.SUCCESS -> colors.primaryContainer.copy(alpha = 0.18f)
+                            BuildLogSeverity.NORMAL -> Color.Transparent
+                        }
+                        val lineColor = when (severity) {
+                            BuildLogSeverity.ERROR -> colors.error
+                            BuildLogSeverity.WARNING -> accent
+                            BuildLogSeverity.SUCCESS -> accent
+                            BuildLogSeverity.NORMAL -> colors.onSurface
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                                .background(lineBackground, RoundedCornerShape(4.dp))
+                                .padding(horizontal = 6.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Text(
+                                text = (index + 1).toString().padStart(3, '0'),
+                                modifier = Modifier.width(lineNumberWidth).padding(top = 1.dp),
+                                color = colors.outline,
+                                style = MaterialTheme.typography.labelSmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = 18.sp,
+                                ),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .padding(top = 3.dp, end = 8.dp)
+                                    .width(3.dp)
+                                    .height(12.dp)
+                                    .background(accent, RoundedCornerShape(2.dp)),
+                            )
+                            Text(
+                                text = line.ifEmpty { " " },
+                                modifier = Modifier.weight(1f),
+                                color = lineColor,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    lineHeight = 18.sp,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BuildLogNotice(text: String, isError: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+        shape = RoundedCornerShape(8.dp),
+        color = if (isError) colors.errorContainer else colors.surfaceVariant,
+    ) {
+        Text(
+            text = text,
+            modifier = Modifier.padding(12.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (isError) colors.onErrorContainer else colors.onSurfaceVariant,
+        )
     }
 }
 
