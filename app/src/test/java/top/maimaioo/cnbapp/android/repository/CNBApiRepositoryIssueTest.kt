@@ -33,11 +33,13 @@ class CNBApiRepositoryIssueTest {
                           {"id":1,"number":"1","title":"Shared","state":"open","created_at":"2026-01-01T00:00:00Z","repo":{"path":"group/a"}},
                           {"id":2,"number":"1","title":"Other repository","state":"open","created_at":"2026-03-01T00:00:00Z","repo":{"path":"group/b"}}
                         ]
+                    """
                     "created" -> """
                         [
                           {"id":1,"number":"1","title":"Duplicate","state":"open","created_at":"2026-01-01T00:00:00Z","repo":{"path":"group/a"}},
                           {"id":3,"number":"2","title":"Created","state":"open","created_at":"2026-02-01T00:00:00Z","repo":{"path":"group/a"}}
                         ]
+                    """
                     else -> "[]"
                 }
                 Response.Builder()
