@@ -5,8 +5,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -16,12 +19,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Commit
+import top.maimaioo.cnbapp.android.data.model.Note
 import top.maimaioo.cnbapp.android.network.ChangedFile
+import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestDetailViewModelFactory
 
 /**
- * PR 详情页：PR 概览、提交、文件变更。
+ * PR 详情页：PR 概览、提交、文件变更和评论。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -33,10 +38,21 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
     val pr by viewModel.pr.collectAsState()
     val commits by viewModel.commits.collectAsState()
     val files by viewModel.files.collectAsState()
+    val comments by viewModel.comments.collectAsState()
     val loading by viewModel.loading.collectAsState()
+    val commentsLoading by viewModel.commentsLoading.collectAsState()
+    val submittingComment by viewModel.submittingComment.collectAsState()
+    val commentsError by viewModel.commentsError.collectAsState()
+    val commentSubmissionError by viewModel.commentSubmissionError.collectAsState()
+    val timeZone = rememberDeviceTimeZone()
 
     var selectedTab by remember { mutableStateOf(0) }
-    val tabs = listOf("概览", "提交", "文件")
+    var commentText by rememberSaveable { mutableStateOf("") }
+    val tabs = listOf("概览", "提交", "文件", "评论")
+
+    LaunchedEffect(repoPath, number, selectedTab) {
+        if (selectedTab == PR_COMMENTS_TAB_INDEX) viewModel.loadComments(repoPath, number)
+    }
 
     Scaffold(
         topBar = {
@@ -53,6 +69,45 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
                     navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
                 )
             )
+        },
+        bottomBar = {
+            if (selectedTab == PR_COMMENTS_TAB_INDEX) {
+                Surface(color = MaterialTheme.colorScheme.surface) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = commentText,
+                            onValueChange = {
+                                commentText = it
+                                viewModel.clearCommentSubmissionError()
+                            },
+                            modifier = Modifier.weight(1f),
+                            enabled = !submittingComment,
+                            placeholder = { Text("写下你的评论") },
+                            maxLines = 4,
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        IconButton(
+                            onClick = {
+                                viewModel.addComment(repoPath, number, commentText) {
+                                    commentText = ""
+                                }
+                            },
+                            enabled = commentText.isNotBlank() && !commentsLoading && !submittingComment,
+                        ) {
+                            if (submittingComment) {
+                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送评论")
+                            }
+                        }
+                    }
+                }
+            }
         }
     ) { padding ->
         Column(
@@ -81,7 +136,80 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
                 0 -> PROverview(pr)
                 1 -> PRCommits(commits)
                 2 -> PRFiles(files)
+                PR_COMMENTS_TAB_INDEX -> PRComments(
+                    comments = comments,
+                    loading = commentsLoading,
+                    error = commentsError,
+                    submissionError = commentSubmissionError,
+                    timeZone = timeZone,
+                    canRefresh = !submittingComment,
+                    onRetry = { viewModel.loadComments(repoPath, number, force = true) },
+                )
             }
+        }
+    }
+}
+
+private const val PR_COMMENTS_TAB_INDEX = 3
+
+@Composable
+private fun PRComments(
+    comments: List<Note>,
+    loading: Boolean,
+    error: String?,
+    submissionError: String?,
+    timeZone: java.util.TimeZone,
+    canRefresh: Boolean,
+    onRetry: () -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "pr-comments-header") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "评论 (${comments.size})",
+                    modifier = Modifier.weight(1f),
+                    fontWeight = FontWeight.Medium,
+                )
+                IconButton(onClick = onRetry, enabled = !loading && canRefresh) {
+                    Icon(Icons.Filled.Refresh, contentDescription = "刷新评论")
+                }
+            }
+        }
+
+        if (submissionError != null) {
+            item(key = "pr-comment-submit-error") {
+                Text(submissionError, color = MaterialTheme.colorScheme.error)
+            }
+        }
+
+        if (loading && comments.isEmpty()) {
+            item(key = "pr-comments-loading") {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+        } else if (error != null) {
+            item(key = "pr-comments-error") {
+                Column {
+                    Text(error, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = onRetry, enabled = !loading && canRefresh) { Text("重试") }
+                }
+            }
+        } else if (comments.isEmpty()) {
+            item(key = "pr-comments-empty") {
+                Text("暂无评论", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        items(comments, key = { it.id }) { note ->
+            CommentCard(note, timeZone)
         }
     }
 }
