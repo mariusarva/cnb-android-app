@@ -5,7 +5,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,6 +21,7 @@ import top.maimaioo.cnbapp.android.data.model.Commit
 import top.maimaioo.cnbapp.android.data.model.Note
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
+import top.maimaioo.cnbapp.android.ui.components.CommentComposer
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestDetailViewModelFactory
 
@@ -72,41 +72,20 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
         },
         bottomBar = {
             if (selectedTab == PR_COMMENTS_TAB_INDEX) {
-                Surface(color = MaterialTheme.colorScheme.surface) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        OutlinedTextField(
-                            value = commentText,
-                            onValueChange = {
-                                commentText = it
-                                viewModel.clearCommentSubmissionError()
-                            },
-                            modifier = Modifier.weight(1f),
-                            enabled = !submittingComment,
-                            placeholder = { Text("写下你的评论") },
-                            maxLines = 4,
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        IconButton(
-                            onClick = {
-                                viewModel.addComment(repoPath, number, commentText) {
-                                    commentText = ""
-                                }
-                            },
-                            enabled = commentText.isNotBlank() && !commentsLoading && !submittingComment,
-                        ) {
-                            if (submittingComment) {
-                                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "发送评论")
-                            }
+                CommentComposer(
+                    value = commentText,
+                    onValueChange = {
+                        commentText = it
+                        viewModel.clearCommentSubmissionError()
+                    },
+                    onSend = {
+                        viewModel.addComment(repoPath, number, commentText) {
+                            commentText = ""
                         }
-                    }
-                }
+                    },
+                    enabled = !commentsLoading,
+                    sending = submittingComment,
+                )
             }
         }
     ) { padding ->

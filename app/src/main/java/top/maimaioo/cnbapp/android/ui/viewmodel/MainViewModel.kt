@@ -65,6 +65,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _createdClosedIssues = MutableStateFlow<List<Issue>>(emptyList())
     val createdClosedIssues: StateFlow<List<Issue>> = _createdClosedIssues
 
+    private val _issuesRefreshing = MutableStateFlow(false)
+    val issuesRefreshing: StateFlow<Boolean> = _issuesRefreshing
+
+    private val _issuesError = MutableStateFlow<String?>(null)
+    val issuesError: StateFlow<String?> = _issuesError
+
     // 构建 Tab
     private val _builds = MutableStateFlow<List<Build>>(emptyList())
     val builds: StateFlow<List<Build>> = _builds
@@ -91,6 +97,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var buildRefreshGeneration = 0L
     private var activeStatusRefreshJob: Job? = null
     private var activeStatusRefreshGeneration = 0L
+    private var issueRefreshJob: Job? = null
 
     init {
         refreshAll()
@@ -155,13 +162,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshIssues() {
-        viewModelScope.launch {
+        if (_loading.value || issueRefreshJob?.isActive == true) return
+        issueRefreshJob = viewModelScope.launch {
+            _issuesRefreshing.value = true
+            _issuesError.value = null
             try {
                 updateIssueLists(loadIssueLists())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _error.value = e.message ?: "加载 Issue 失败"
+                _issuesError.value = e.message ?: "加载 Issue 失败"
+            } finally {
+                _issuesRefreshing.value = false
+                issueRefreshJob = null
             }
         }
     }
@@ -184,6 +197,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _assignedClosedIssues.value = issues.assignedClosed
         _createdOpenIssues.value = issues.createdOpen
         _createdClosedIssues.value = issues.createdClosed
+        _issuesError.value = null
     }
 
     fun refreshBuilds(retryFailedOnly: Boolean = false) {

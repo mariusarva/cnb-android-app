@@ -23,6 +23,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation.NavController
 import kotlinx.coroutines.flow.distinctUntilChanged
 import top.maimaioo.cnbapp.android.CNBApplication
@@ -131,7 +133,14 @@ fun CollaborationScreen(navController: NavController, authViewModel: AuthViewMod
     var selectedSection by rememberSaveable { mutableIntStateOf(0) }
 
     LaunchedEffect(selectedSection, currentUser?.username) {
-        if (selectedSection == 1) pullRequestViewModel.loadIfNeeded(currentUser?.username.orEmpty())
+        if (selectedSection == 0) {
+            mainViewModel.refreshIssues()
+        } else {
+            pullRequestViewModel.loadIfNeeded(currentUser?.username.orEmpty())
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (selectedSection == 0) mainViewModel.refreshIssues()
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -166,6 +175,8 @@ private fun IssueListContent(mainViewModel: MainViewModel, navController: NavCon
     val assignedClosedIssues by mainViewModel.assignedClosedIssues.collectAsState()
     val createdOpenIssues by mainViewModel.createdOpenIssues.collectAsState()
     val createdClosedIssues by mainViewModel.createdClosedIssues.collectAsState()
+    val issuesRefreshing by mainViewModel.issuesRefreshing.collectAsState()
+    val issuesError by mainViewModel.issuesError.collectAsState()
     var includeAssigned by remember { mutableStateOf(false) }
     var includeCreated by remember { mutableStateOf(false) }
     var includeOpen by remember { mutableStateOf(false) }
@@ -186,31 +197,47 @@ private fun IssueListContent(mainViewModel: MainViewModel, navController: NavCon
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                .padding(start = 8.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            FilterChip(
-                selected = includeAssigned,
-                onClick = { includeAssigned = !includeAssigned },
-                label = { Text("分配给我", maxLines = 1) },
-            )
-            FilterChip(
-                selected = includeCreated,
-                onClick = { includeCreated = !includeCreated },
-                label = { Text("我创建的", maxLines = 1) },
-            )
-            FilterChip(
-                selected = includeOpen,
-                onClick = { includeOpen = !includeOpen },
-                label = { Text("开启", maxLines = 1) },
-            )
-            FilterChip(
-                selected = includeClosed,
-                onClick = { includeClosed = !includeClosed },
-                label = { Text("关闭", maxLines = 1) },
-            )
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FilterChip(
+                    selected = includeAssigned,
+                    onClick = { includeAssigned = !includeAssigned },
+                    label = { Text("分配给我", maxLines = 1) },
+                )
+                FilterChip(
+                    selected = includeCreated,
+                    onClick = { includeCreated = !includeCreated },
+                    label = { Text("我创建的", maxLines = 1) },
+                )
+                FilterChip(
+                    selected = includeOpen,
+                    onClick = { includeOpen = !includeOpen },
+                    label = { Text("开启", maxLines = 1) },
+                )
+                FilterChip(
+                    selected = includeClosed,
+                    onClick = { includeClosed = !includeClosed },
+                    label = { Text("关闭", maxLines = 1) },
+                )
+            }
+            IconButton(
+                onClick = mainViewModel::refreshIssues,
+                enabled = !issuesRefreshing,
+            ) {
+                if (issuesRefreshing) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Filled.Refresh, contentDescription = "刷新 Issue")
+                }
+            }
         }
 
         LazyColumn(
@@ -218,7 +245,28 @@ private fun IssueListContent(mainViewModel: MainViewModel, navController: NavCon
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (issues.isEmpty()) {
+            if (issuesError != null && issues.isEmpty()) {
+                item {
+                    Column(modifier = Modifier.padding(top = 24.dp)) {
+                        Text(issuesError.orEmpty(), color = MaterialTheme.colorScheme.error)
+                        TextButton(
+                            onClick = mainViewModel::refreshIssues,
+                            enabled = !issuesRefreshing,
+                        ) { Text("重试") }
+                    }
+                }
+            } else if (issuesRefreshing && issues.isEmpty()) {
+                item {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 32.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator()
+                    }
+                }
+            } else if (issues.isEmpty()) {
                 item {
                     Text(
                         text = "没有符合筛选条件的 Issue",
