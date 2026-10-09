@@ -7,9 +7,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -37,7 +39,9 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
     val comments by viewModel.comments.collectAsState()
     val timeZone = rememberDeviceTimeZone()
 
-    var commentText by remember { mutableStateOf("") }
+    var commentText by rememberSaveable(repoPath, number, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue())
+    }
 
     Scaffold(
         topBar = {
@@ -60,9 +64,9 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
                 value = commentText,
                 onValueChange = { commentText = it },
                 onSend = {
-                    if (commentText.isNotBlank()) {
-                        viewModel.addComment(repoPath, number, commentText) {
-                            commentText = ""
+                    if (commentText.text.isNotBlank()) {
+                        viewModel.addComment(repoPath, number, commentText.text) {
+                            commentText = TextFieldValue()
                         }
                     }
                 },

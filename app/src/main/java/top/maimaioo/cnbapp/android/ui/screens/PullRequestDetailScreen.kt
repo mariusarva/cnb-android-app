@@ -12,6 +12,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -47,7 +48,9 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
     val timeZone = rememberDeviceTimeZone()
 
     var selectedTab by remember { mutableStateOf(0) }
-    var commentText by rememberSaveable { mutableStateOf("") }
+    var commentText by rememberSaveable(repoPath, number, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue())
+    }
     val tabs = listOf("概览", "提交", "文件", "评论")
 
     LaunchedEffect(repoPath, number, selectedTab) {
@@ -79,8 +82,8 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
                         viewModel.clearCommentSubmissionError()
                     },
                     onSend = {
-                        viewModel.addComment(repoPath, number, commentText) {
-                            commentText = ""
+                        viewModel.addComment(repoPath, number, commentText.text) {
+                            commentText = TextFieldValue()
                         }
                     },
                     enabled = !commentsLoading,
