@@ -12,7 +12,10 @@ class CommentMentionsTest {
     @Test
     fun codeBuddyModelMentionUsesCnbNpcSyntax() {
         val inserted = insertCommentMention(
-            TextFieldValue("请处理 @CodeBuddy"),
+            TextFieldValue(
+                text = "请处理 @CodeBuddy",
+                selection = TextRange("请处理 @CodeBuddy".length),
+            ),
             "npc/CodeBuddy(glm-5.3)",
         )
 
