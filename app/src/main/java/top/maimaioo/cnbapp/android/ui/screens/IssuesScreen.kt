@@ -38,6 +38,7 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListItem
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModelFactory
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestRepositoryFailure
+import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestScope
 import top.maimaioo.cnbapp.android.ui.viewmodel.pullRequestFailureReason
 
 internal fun filterIssueLists(
@@ -83,11 +84,12 @@ internal fun filterIssueLists(
 
 internal fun filterPullRequestList(
     pullRequests: List<PullRequestListItem>,
-    currentUsername: String,
+    includeAssigned: Boolean,
     includeCreated: Boolean,
     includeOpen: Boolean,
     includeClosed: Boolean,
 ): List<PullRequestListItem> {
+    val allCategories = !includeAssigned && !includeCreated
     val allStates = !includeOpen && !includeClosed
     return pullRequests
         .filter { item ->
@@ -96,11 +98,11 @@ internal fun filterPullRequestList(
                 !pull.merged && !pull.state.equals("merged", ignoreCase = true)
             val isClosed = pull.merged || pull.state.equals("merged", ignoreCase = true) ||
                 pull.state.equals("closed", ignoreCase = true)
-            val matchesAuthor = !includeCreated ||
-                (currentUsername.isNotBlank() &&
-                    pull.author?.username?.equals(currentUsername, ignoreCase = true) == true)
+            val matchesCategory = (allCategories && item.matchingScopes.isNotEmpty()) ||
+                (includeCreated && PullRequestScope.CREATED in item.matchingScopes) ||
+                (includeAssigned && PullRequestScope.ASSIGNED in item.matchingScopes)
             val matchesState = allStates || (includeOpen && isOpen) || (includeClosed && isClosed)
-            matchesAuthor && matchesState
+            matchesCategory && matchesState
         }
         .distinctBy(PullRequestListItem::identity)
         .sortedWith(
@@ -128,8 +130,8 @@ fun CollaborationScreen(navController: NavController, authViewModel: AuthViewMod
     val issueLabel = rememberIssueTabLabel()
     var selectedSection by rememberSaveable { mutableIntStateOf(0) }
 
-    LaunchedEffect(selectedSection) {
-        if (selectedSection == 1) pullRequestViewModel.loadIfNeeded()
+    LaunchedEffect(selectedSection, currentUser?.username) {
+        if (selectedSection == 1) pullRequestViewModel.loadIfNeeded(currentUser?.username.orEmpty())
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -252,6 +254,7 @@ private fun PullRequestListContent(
     val failures by viewModel.failedRepositories.collectAsState()
     val timeZone = rememberDeviceTimeZone()
     val listState = rememberLazyListState()
+    var includeAssigned by remember { mutableStateOf(false) }
     var includeCreated by remember { mutableStateOf(false) }
     var includeOpen by remember { mutableStateOf(false) }
     var includeClosed by remember { mutableStateOf(false) }
@@ -259,7 +262,7 @@ private fun PullRequestListContent(
 
     val visiblePullRequests = filterPullRequestList(
         pullRequests = pullRequests,
-        currentUsername = currentUsername,
+        includeAssigned = includeAssigned,
         includeCreated = includeCreated,
         includeOpen = includeOpen,
         includeClosed = includeClosed,
@@ -293,6 +296,11 @@ private fun PullRequestListContent(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 FilterChip(
+                    selected = includeAssigned,
+                    onClick = { includeAssigned = !includeAssigned },
+                    label = { Text("分配给我", maxLines = 1) },
+                )
+                FilterChip(
                     selected = includeCreated,
                     onClick = { includeCreated = !includeCreated },
                     label = { Text("我创建的", maxLines = 1) },
@@ -308,7 +316,10 @@ private fun PullRequestListContent(
                     label = { Text("关闭", maxLines = 1) },
                 )
             }
-            IconButton(onClick = viewModel::refresh, enabled = !loading && !loadingMore) {
+            IconButton(
+                onClick = { viewModel.refresh(currentUsername) },
+                enabled = currentUsername.isNotBlank() && !loading && !loadingMore,
+            ) {
                 Icon(Icons.Filled.Refresh, contentDescription = "刷新 PR")
             }
         }
@@ -326,7 +337,7 @@ private fun PullRequestListContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "${failures.size} 个仓库加载失败",
+                            text = "${failures.size} 项 PR 请求加载失败",
                             modifier = Modifier.weight(1f),
                             color = MaterialTheme.colorScheme.error,
                             fontSize = 13.sp,
@@ -359,13 +370,17 @@ private fun PullRequestListContent(
                 item(key = "pull-request-error") {
                     Column(modifier = Modifier.padding(top = 24.dp)) {
                         Text(error.orEmpty(), color = MaterialTheme.colorScheme.error)
-                        TextButton(onClick = viewModel::refresh) { Text("重试") }
+                        TextButton(onClick = { viewModel.refresh(currentUsername) }) { Text("重试") }
                     }
                 }
             } else if (visiblePullRequests.isEmpty()) {
                 item(key = "pull-request-empty") {
                     Text(
-                        text = if (pullRequests.isEmpty()) "没有 Pull Request" else "没有符合筛选条件的 PR",
+                        text = when {
+                            currentUsername.isBlank() -> "正在获取用户信息"
+                            pullRequests.isEmpty() -> "没有 Pull Request"
+                            else -> "没有符合筛选条件的 PR"
+                        },
                         modifier = Modifier.padding(top = 24.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -435,7 +450,7 @@ private fun PullRequestFailuresDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("PR 加载失败", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            text = "${failures.size} 个仓库",
+                            text = "${failures.size} 项请求",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -447,7 +462,7 @@ private fun PullRequestFailuresDialog(
                     modifier = Modifier.weight(1f),
                     contentPadding = PaddingValues(vertical = 4.dp),
                 ) {
-                    items(failures, key = PullRequestRepositoryFailure::repoPath) { failure ->
+                    items(failures, key = PullRequestRepositoryFailure::identity) { failure ->
                         Column(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
                         ) {
@@ -458,7 +473,7 @@ private fun PullRequestFailuresDialog(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "第 ${failure.page} 页 · ${pullRequestFailureReason(failure)}",
+                                text = "${failure.scope.label} · 第 ${failure.page} 页 · ${pullRequestFailureReason(failure)}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

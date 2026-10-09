@@ -177,6 +177,8 @@ interface CNBApiService {
     suspend fun getPulls(
         @Path(value = "repo", encoded = true) repo: String,
         @Query("state") state: String? = null,
+        @Query("authors") authors: String? = null,
+        @Query("assignees") assignees: String? = null,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
     ): List<PullRequest>

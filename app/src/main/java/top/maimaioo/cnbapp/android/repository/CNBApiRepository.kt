@@ -174,10 +174,19 @@ class CNBApiRepository(private val api: CNBApiService) {
     suspend fun getPulls(
         repoPath: String,
         state: String? = null,
+        authors: String? = null,
+        assignees: String? = null,
         page: Int = 1,
         pageSize: Int = 20,
     ): List<PullRequest> = withContext(Dispatchers.IO) {
-        api.getPulls(repoPath, state = state, page = page, pageSize = pageSize)
+        api.getPulls(
+            repoPath,
+            state = state,
+            authors = authors,
+            assignees = assignees,
+            page = page,
+            pageSize = pageSize,
+        )
     }
 
     suspend fun getPull(repoPath: String, number: Int): PullRequest =

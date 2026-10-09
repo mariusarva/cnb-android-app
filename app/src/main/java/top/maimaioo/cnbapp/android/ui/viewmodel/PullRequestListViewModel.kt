@@ -34,18 +34,32 @@ import top.maimaioo.cnbapp.android.repository.toBuildLoadFailureKind
 data class PullRequestListItem(
     val repoPath: String,
     val pullRequest: PullRequest,
+    val matchingScopes: Set<PullRequestScope> = emptySet(),
 ) {
     val identity: String get() = "$repoPath#${pullRequest.number}"
 }
 
-/** 记录失败仓库及失败页，重试时不重复请求已成功的仓库。 */
+enum class PullRequestScope(val label: String) {
+    CREATED("我创建的"),
+    ASSIGNED("分配给我"),
+}
+
+private data class PullRequestQuery(
+    val repoPath: String,
+    val scope: PullRequestScope,
+)
+
+/** 记录失败的仓库归属查询及页码，重试时不重复请求已成功的查询。 */
 data class PullRequestRepositoryFailure(
     val repoPath: String,
+    val scope: PullRequestScope,
     val page: Int,
     val kind: BuildLoadFailureKind,
     val statusCode: Int? = null,
     val requestId: String? = null,
-)
+) {
+    val identity: String get() = "$repoPath#${scope.name}"
+}
 
 /** 跨仓库聚合 PR，限制并发并保留可单独重试的仓库失败状态。 */
 class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
@@ -73,39 +87,43 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     private val resultMutex = Mutex()
     private val requestSemaphore = Semaphore(PR_REQUEST_CONCURRENCY)
     private val requestScheduleMutex = Mutex()
-    private val repoPathsWithMore = linkedSetOf<String>()
-    private val failedPageByRepo = linkedMapOf<String, PullRequestRepositoryFailure>()
+    private val queriesWithMore = linkedSetOf<PullRequestQuery>()
+    private val nextPageByQuery = linkedMapOf<PullRequestQuery, Int>()
+    private val failedPageByQuery = linkedMapOf<PullRequestQuery, PullRequestRepositoryFailure>()
     private var nextRequestAtMillis = 0L
     private var requestIntervalMillis = PR_REQUEST_INTERVAL_MILLIS
-    private var repoPaths = emptyList<String>()
-    private var currentPage = 0
+    private var currentUsername = ""
     private var loaded = false
 
-    fun loadIfNeeded() {
-        if (loaded || _loading.value || _loadingMore.value) return
-        refresh()
+    fun loadIfNeeded(username: String) {
+        if (username.isBlank() || _loading.value || _loadingMore.value) return
+        if (loaded && currentUsername.equals(username, ignoreCase = true)) return
+        refresh(username)
     }
 
-    fun refresh() {
-        if (_loading.value || _loadingMore.value) return
+    fun refresh(username: String) {
+        if (username.isBlank() || _loading.value || _loadingMore.value) return
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
             _pullRequests.value = emptyList()
             _failedRepositories.value = emptyList()
             _hasMore.value = false
-            failedPageByRepo.clear()
-            repoPathsWithMore.clear()
-            currentPage = 0
+            failedPageByQuery.clear()
+            queriesWithMore.clear()
+            nextPageByQuery.clear()
             loaded = false
+            currentUsername = username
             try {
-                repoPaths = repository.getMyRepos()
+                val repoPaths = repository.getMyRepos()
                     .filterNot(Repo::isSecretRepository)
                     .map(Repo::path)
                     .filter(String::isNotBlank)
                     .distinct()
-                currentPage = 1
-                fetchPage(repoPaths.map { it to currentPage })
+                val queries = repoPaths.flatMap { repoPath ->
+                    PullRequestScope.values().map { scope -> PullRequestQuery(repoPath, scope) }
+                }
+                fetchPage(queries.associateWith { 1 }, username)
                 loaded = true
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -118,12 +136,14 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun retryFailedRepositories() {
-        if (_loading.value || _loadingMore.value || failedPageByRepo.isEmpty()) return
-        val requests = failedPageByRepo.values.map { it.repoPath to it.page }
+        if (_loading.value || _loadingMore.value || failedPageByQuery.isEmpty()) return
+        val requests = failedPageByQuery.values.associate { failure ->
+            PullRequestQuery(failure.repoPath, failure.scope) to failure.page
+        }
         viewModelScope.launch {
             _loadingMore.value = true
             try {
-                fetchPage(requests)
+                fetchPage(requests, currentUsername)
             } finally {
                 _loadingMore.value = false
             }
@@ -131,63 +151,73 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadMore() {
-        if (_loading.value || _loadingMore.value || failedPageByRepo.isNotEmpty()) return
-        val paths = repoPathsWithMore.toList()
-        if (paths.isEmpty()) return
-        val page = currentPage + 1
-        currentPage = page
+        if (_loading.value || _loadingMore.value || failedPageByQuery.isNotEmpty()) return
+        val requests = queriesWithMore.associateWith { query -> nextPageByQuery.getValue(query) }
+        if (requests.isEmpty()) return
         viewModelScope.launch {
             _loadingMore.value = true
             try {
-                fetchPage(paths.map { it to page })
+                fetchPage(requests, currentUsername)
             } finally {
                 _loadingMore.value = false
             }
         }
     }
 
-    private suspend fun fetchPage(requests: List<Pair<String, Int>>) = coroutineScope {
+    private suspend fun fetchPage(
+        requests: Map<PullRequestQuery, Int>,
+        username: String,
+    ) = coroutineScope {
         if (requests.isEmpty()) {
             updateHasMore()
             return@coroutineScope
         }
-        requests.map { (repoPath, page) ->
+        requests.map { (query, page) ->
             async(Dispatchers.IO) {
                 var fetchFailure: PullRequestRepositoryFailure? = null
                 val pulls = try {
                     requestSemaphore.withPermit {
-                        getPullsWithRateLimitHandling(repoPath, page)
+                        getPullsWithRateLimitHandling(query, page, username)
                     }
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    fetchFailure = error.toPullRequestRepositoryFailure(repoPath, page)
+                    fetchFailure = error.toPullRequestRepositoryFailure(query, page)
                     null
                 }
 
                 resultMutex.withLock {
                     if (pulls == null) {
-                        failedPageByRepo[repoPath] = checkNotNull(fetchFailure)
+                        failedPageByQuery[query] = checkNotNull(fetchFailure)
                     } else {
-                        failedPageByRepo.remove(repoPath)
+                        failedPageByQuery.remove(query)
                         if (pulls.size < PR_PAGE_SIZE) {
-                            repoPathsWithMore.remove(repoPath)
+                            queriesWithMore.remove(query)
+                            nextPageByQuery.remove(query)
                         } else {
-                            repoPathsWithMore.add(repoPath)
+                            queriesWithMore.add(query)
+                            nextPageByQuery[query] = page + 1
                         }
                         if (pulls.isNotEmpty()) {
                             _pullRequests.update { existing ->
                                 val byIdentity = existing.associateByTo(linkedMapOf()) { it.identity }
                                 pulls.forEach { pull ->
-                                    val item = PullRequestListItem(repoPath, pull)
-                                    byIdentity[item.identity] = item
+                                    val item = PullRequestListItem(query.repoPath, pull, setOf(query.scope))
+                                    val existingItem = byIdentity[item.identity]
+                                    byIdentity[item.identity] = existingItem?.copy(
+                                        pullRequest = pull,
+                                        matchingScopes = existingItem.matchingScopes + query.scope,
+                                    ) ?: item
                                 }
                                 byIdentity.values.sortedPullRequests()
                             }
                         }
                     }
-                    _failedRepositories.value = failedPageByRepo.values
-                        .sortedBy(PullRequestRepositoryFailure::repoPath)
+                    _failedRepositories.value = failedPageByQuery.values
+                        .sortedWith(
+                            compareBy<PullRequestRepositoryFailure> { it.repoPath }
+                                .thenBy { it.scope.ordinal },
+                        )
                     updateHasMore()
                 }
             }
@@ -195,14 +225,21 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun getPullsWithRateLimitHandling(
-        repoPath: String,
+        query: PullRequestQuery,
         page: Int,
+        username: String,
     ): List<PullRequest> {
         var retriedAfterRateLimit = false
         while (true) {
             awaitRequestWindow()
             try {
-                return repository.getPulls(repoPath, page = page, pageSize = PR_PAGE_SIZE)
+                return repository.getPulls(
+                    query.repoPath,
+                    authors = username.takeIf { query.scope == PullRequestScope.CREATED },
+                    assignees = username.takeIf { query.scope == PullRequestScope.ASSIGNED },
+                    page = page,
+                    pageSize = PR_PAGE_SIZE,
+                )
             } catch (error: HttpException) {
                 if (error.code() != HTTP_TOO_MANY_REQUESTS) throw error
 
@@ -241,7 +278,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun updateHasMore() {
-        _hasMore.value = repoPathsWithMore.isNotEmpty() || failedPageByRepo.isNotEmpty()
+        _hasMore.value = queriesWithMore.isNotEmpty() || failedPageByQuery.isNotEmpty()
     }
 }
 
@@ -264,7 +301,7 @@ internal fun pullRequestFailureReason(failure: PullRequestRepositoryFailure): St
     }
 
 private fun Exception.toPullRequestRepositoryFailure(
-    repoPath: String,
+    query: PullRequestQuery,
     page: Int,
 ): PullRequestRepositoryFailure {
     val httpException = this as? HttpException
@@ -272,7 +309,8 @@ private fun Exception.toPullRequestRepositoryFailure(
         headers["X-Request-ID"] ?: headers["X-Trace-ID"]
     }.toSafeDiagnosticIdentifier()
     return PullRequestRepositoryFailure(
-        repoPath = repoPath,
+        repoPath = query.repoPath,
+        scope = query.scope,
         page = page,
         kind = toBuildLoadFailureKind(),
         statusCode = httpException?.code(),
