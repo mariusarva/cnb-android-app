@@ -21,6 +21,8 @@ data class CommentMentionCandidate(
     val source: String = "关注",
     val isUser: Boolean = false,
     val avatarUrl: String? = null,
+    val avatarUsername: String? = null,
+    val avatarGroupPath: String? = null,
 )
 
 /** 系统 NPC 无需 Star 即可使用，其他候选从账号 Star 列表获取。 */
@@ -29,8 +31,11 @@ val DefaultCommentMentionCandidates = listOf(
         handle = "CodeBuddy",
         subtitle = "系统 NPC",
         source = "默认",
+        avatarGroupPath = "npc",
     ),
-) + DefaultNpcRepositoryPaths.map { CommentMentionCandidate(it, source = "默认") }
+) + DefaultNpcRepositoryPaths.map {
+    CommentMentionCandidate(it, source = "默认", avatarGroupPath = it.substringBeforeLast('/'))
+}
 
 /** 保留系统和默认仓库入口，其余候选由当前账号关注的 NPC 仓库补充。 */
 fun commentMentionCandidates(entries: List<NpcRepositoryEntry>): List<CommentMentionCandidate> {
@@ -42,10 +47,23 @@ fun commentMentionCandidates(entries: List<NpcRepositoryEntry>): List<CommentMen
             roles = entry.roles,
             defaultRole = entry.defaultRole,
             source = default?.source ?: "关注",
+            avatarUrl = entry.avatarUrl,
+            avatarUsername = entry.avatarUsername,
+            avatarGroupPath = entry.avatarGroupPath ?: default?.avatarGroupPath,
         )
     }
+    val codeBuddyRepository = dynamic.find { it.handle.equals("npc/CodeBuddy", ignoreCase = true) }
     return DefaultCommentMentionCandidates.map { default ->
-        dynamic.find { it.handle.equals(default.handle, ignoreCase = true) } ?: default
+        dynamic.find { it.handle.equals(default.handle, ignoreCase = true) }
+            ?: if (default.handle.equals("CodeBuddy", ignoreCase = true) && codeBuddyRepository != null) {
+                default.copy(
+                    avatarUrl = codeBuddyRepository.avatarUrl,
+                    avatarUsername = codeBuddyRepository.avatarUsername,
+                    avatarGroupPath = codeBuddyRepository.avatarGroupPath ?: default.avatarGroupPath,
+                )
+            } else {
+                default
+            }
     } + dynamic.filterNot { candidate ->
         DefaultCommentMentionCandidates.any { it.handle.equals(candidate.handle, ignoreCase = true) }
     }

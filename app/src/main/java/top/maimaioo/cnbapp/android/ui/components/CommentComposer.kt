@@ -182,17 +182,20 @@ fun CommentComposer(
                                     trailingIcon = {
                                         Text(match.source, style = MaterialTheme.typography.labelSmall)
                                     },
-                                    leadingIcon = if (match.isUser) {
-                                        {
-                                            CnbAvatar(
-                                                avatarUrl = cnbUserAvatarUrl(match.handle) ?: match.avatarUrl,
-                                                identityPath = null,
-                                                displayName = match.displayName,
-                                                modifier = Modifier.size(28.dp),
-                                                useLogoFallback = false,
-                                            )
-                                        }
-                                    } else null,
+                                    leadingIcon = {
+                                        CnbAvatar(
+                                            avatarUrl = if (match.isUser || match.avatarUsername != null) {
+                                                cnbUserAvatarUrl(match.avatarUsername ?: match.handle)
+                                                    ?: match.avatarUrl
+                                            } else {
+                                                match.avatarUrl
+                                            },
+                                            identityPath = if (match.isUser) null else match.avatarGroupPath,
+                                            displayName = match.displayName,
+                                            modifier = Modifier.size(28.dp),
+                                            useLogoFallback = !match.isUser,
+                                        )
+                                    },
                                     onClick = {
                                         if (!match.isUser && match.targetHandle.contains('/')) {
                                             roleCandidateHandle = match.handle

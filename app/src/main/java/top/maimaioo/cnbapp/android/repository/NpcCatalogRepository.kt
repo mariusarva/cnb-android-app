@@ -139,6 +139,10 @@ class NpcCatalogRepository(private val api: CNBApiService) {
                                 description = repo.description,
                                 roles = cached?.roles.orEmpty(),
                                 defaultRole = cached?.defaultRole,
+                                avatarUrl = repo.group?.avatar ?: repo.owner?.avatar ?: cached?.avatarUrl,
+                                avatarUsername = repo.owner?.username?.takeIf { repo.group == null }
+                                    ?: cached?.avatarUsername,
+                                avatarGroupPath = repo.group?.path ?: cached?.avatarGroupPath,
                             )
                         }
                     }
