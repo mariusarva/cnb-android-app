@@ -129,6 +129,7 @@ fun CommentComposer(
                         if (candidate != null) {
                             DropdownMenuItem(
                                 text = { Text(candidate.defaultRole?.let { "默认角色：$it" } ?: "使用默认角色") },
+                                leadingIcon = { CommentMentionAvatar(candidate) },
                                 onClick = {
                                     onValueChange(insertCommentMention(value, candidate.handle))
                                     roleCandidateHandle = null
@@ -145,6 +146,7 @@ fun CommentComposer(
                                             }
                                         }
                                     },
+                                    leadingIcon = { CommentMentionAvatar(candidate) },
                                     onClick = {
                                         onValueChange(
                                             insertCommentMention(
@@ -182,20 +184,7 @@ fun CommentComposer(
                                     trailingIcon = {
                                         Text(match.source, style = MaterialTheme.typography.labelSmall)
                                     },
-                                    leadingIcon = {
-                                        CnbAvatar(
-                                            avatarUrl = if (match.isUser || match.avatarUsername != null) {
-                                                cnbUserAvatarUrl(match.avatarUsername ?: match.handle)
-                                                    ?: match.avatarUrl
-                                            } else {
-                                                match.avatarUrl
-                                            },
-                                            identityPath = if (match.isUser) null else match.avatarGroupPath,
-                                            displayName = match.displayName,
-                                            modifier = Modifier.size(28.dp),
-                                            useLogoFallback = !match.isUser,
-                                        )
-                                    },
+                                    leadingIcon = { CommentMentionAvatar(match) },
                                     onClick = {
                                         if (!match.isUser && match.targetHandle.contains('/')) {
                                             roleCandidateHandle = match.handle
@@ -259,4 +248,16 @@ fun CommentComposer(
             }
         }
     }
+}
+
+@Composable
+private fun CommentMentionAvatar(candidate: CommentMentionCandidate) {
+    val username = if (candidate.isUser) candidate.handle else candidate.avatarUsername
+    CnbAvatar(
+        avatarUrl = username?.let { cnbUserAvatarUrl(it) } ?: candidate.avatarUrl,
+        identityPath = if (candidate.isUser) null else candidate.avatarGroupPath,
+        displayName = candidate.displayName,
+        modifier = Modifier.size(28.dp),
+        useLogoFallback = !candidate.isUser,
+    )
 }

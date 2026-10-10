@@ -142,7 +142,9 @@ class NpcCatalogRepository(private val api: CNBApiService) {
                                 avatarUrl = repo.group?.avatar ?: repo.owner?.avatar ?: cached?.avatarUrl,
                                 avatarUsername = repo.owner?.username?.takeIf { repo.group == null }
                                     ?: cached?.avatarUsername,
-                                avatarGroupPath = repo.group?.path ?: cached?.avatarGroupPath,
+                                avatarGroupPath = repo.group?.path?.takeIf(String::isNotBlank)
+                                    ?: cached?.avatarGroupPath
+                                    ?: repo.path.substringBeforeLast('/').takeIf { repo.owner == null },
                             )
                         }
                     }
