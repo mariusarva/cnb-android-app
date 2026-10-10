@@ -185,7 +185,7 @@ fun CommentComposer(
                                     leadingIcon = if (match.isUser) {
                                         {
                                             CnbAvatar(
-                                                avatarUrl = match.avatarUrl ?: cnbUserAvatarUrl(match.handle),
+                                                avatarUrl = cnbUserAvatarUrl(match.handle) ?: match.avatarUrl,
                                                 identityPath = null,
                                                 displayName = match.displayName,
                                                 modifier = Modifier.size(28.dp),

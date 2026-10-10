@@ -27,6 +27,7 @@ import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
 import top.maimaioo.cnbapp.android.ui.mentions.commentMentionCandidates
+import top.maimaioo.cnbapp.android.ui.mentions.combineCommentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.mentions.userCommentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.viewmodel.UserMentionsViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.UserMentionsViewModelFactory
@@ -63,7 +64,9 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
             },
         )
     }
-    val mentionCandidates = remember(userCandidates, npcCandidates) { userCandidates + npcCandidates }
+    val mentionCandidates = remember(userCandidates, npcCandidates) {
+        combineCommentMentionCandidates(userCandidates, npcCandidates)
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(repoPath, number) { viewModel.load(repoPath, number) }
     LaunchedEffect(Unit) { userMentionsViewModel.loadCurrentUser() }

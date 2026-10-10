@@ -23,6 +23,7 @@ import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
 import top.maimaioo.cnbapp.android.ui.mentions.commentMentionCandidates
+import top.maimaioo.cnbapp.android.ui.mentions.combineCommentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.mentions.userCommentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.viewmodel.NpcMentionsViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.NpcMentionsViewModelFactory
@@ -59,7 +60,9 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
             },
         )
     }
-    val mentionCandidates = remember(userCandidates, npcCandidates) { userCandidates + npcCandidates }
+    val mentionCandidates = remember(userCandidates, npcCandidates) {
+        combineCommentMentionCandidates(userCandidates, npcCandidates)
+    }
     LaunchedEffect(Unit) { userMentionsViewModel.loadCurrentUser() }
     LaunchedEffect(repoPath, number) { viewModel.load(repoPath, number) }
 

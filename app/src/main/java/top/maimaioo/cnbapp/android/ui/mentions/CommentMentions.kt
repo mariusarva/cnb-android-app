@@ -59,12 +59,27 @@ fun userCommentMentionCandidates(users: List<User>): List<CommentMentionCandidat
         val name = user.nickname.ifBlank { user.name }.ifBlank { user.username }
         CommentMentionCandidate(
             handle = user.username,
-            displayName = "$name (${user.username})",
+            displayName = if (name.equals(user.username, ignoreCase = true)) {
+                user.username
+            } else {
+                "$name (${user.username})"
+            },
             source = "用户",
             isUser = true,
             avatarUrl = user.avatar,
         )
     }
+
+/** NPC 与同名用户使用相同的 @ 语法时，候选只保留 NPC，避免把 NPC 误选成普通用户。 */
+fun combineCommentMentionCandidates(
+    users: List<CommentMentionCandidate>,
+    npcs: List<CommentMentionCandidate>,
+): List<CommentMentionCandidate> {
+    val npcHandles = npcs.flatMap { listOf(it.handle, it.targetHandle) }
+        .map { it.lowercase(Locale.ROOT) }
+        .toSet()
+    return users.filterNot { it.handle.lowercase(Locale.ROOT) in npcHandles } + npcs
+}
 
 /** 正在编辑的提及范围，替换时保留其前后的正文。 */
 data class CommentMentionQuery(val handle: String, val start: Int, val end: Int)
