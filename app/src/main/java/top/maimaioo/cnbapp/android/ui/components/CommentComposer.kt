@@ -127,15 +127,6 @@ fun CommentComposer(
                         }
                         val candidate = roleCandidate
                         if (candidate != null) {
-                            DropdownMenuItem(
-                                text = { Text(candidate.defaultRole?.let { "默认角色：$it" } ?: "使用默认角色") },
-                                leadingIcon = { CommentMentionAvatar(candidate) },
-                                onClick = {
-                                    onValueChange(insertCommentMention(value, candidate.handle))
-                                    roleCandidateHandle = null
-                                    focusRequester.requestFocus()
-                                },
-                            )
                             candidate.roles.forEach { role ->
                                 DropdownMenuItem(
                                     text = {
