@@ -1,0 +1,347 @@
+package top.maimaioo.cnbapp.android.repository
+
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import org.yaml.snakeyaml.LoaderOptions
+import org.yaml.snakeyaml.Yaml
+import org.yaml.snakeyaml.constructor.SafeConstructor
+import retrofit2.HttpException
+import top.maimaioo.cnbapp.android.data.model.DefaultNpcRepositoryPaths
+import top.maimaioo.cnbapp.android.data.model.NpcCatalogState
+import top.maimaioo.cnbapp.android.data.model.NpcRepositoryEntry
+import top.maimaioo.cnbapp.android.data.model.NpcRole
+import top.maimaioo.cnbapp.android.network.CNBApiService
+
+/** 收藏目录与 NPC 配置共用串行请求节奏，避免打开评论输入框时集中请求触发限流。 */
+class NpcCatalogRepository(private val api: CNBApiService) {
+    private val lock = Any()
+    private val mutableState = MutableStateFlow(NpcCatalogState(entries = defaultEntries()))
+    val state: StateFlow<NpcCatalogState> = mutableState.asStateFlow()
+    private var generation = 0L
+    private var loadingJob: Job? = null
+    private var lastAttemptAt: Long? = null
+    private var lastSuccessAt: Long? = null
+    private var retryAfterAt = 0L
+    private var nextRequestAt = 0L
+
+    /** 成功目录保留 30 分钟；显式刷新也受最小间隔和服务端 Retry-After 约束。 */
+    suspend fun load(force: Boolean = false) = withContext(Dispatchers.IO) {
+        val currentJob = currentCoroutineContext()[Job]
+        val requestGeneration = synchronized(lock) {
+            val now = monotonicMillis()
+            if (mutableState.value.loading) return@withContext
+            if (now < retryAfterAt) {
+                if (force && mutableState.value.error == null) {
+                    mutableState.value = mutableState.value.copy(error = "NPC 请求暂不可用，请稍后刷新")
+                }
+                return@withContext
+            }
+            if (lastAttemptAt?.let { now - it < MIN_REFRESH_INTERVAL_MILLIS } == true) {
+                if (force) {
+                    mutableState.value = mutableState.value.copy(error = "NPC 列表刚刚同步过，请 30 秒后再刷新")
+                }
+                return@withContext
+            }
+            if (!force && lastSuccessAt?.let { now - it < CACHE_TTL_MILLIS } == true) {
+                return@withContext
+            }
+            lastAttemptAt = now
+            // 新一轮会逐步发布结果，取消后不能把未完成的目录当成上一轮成功缓存。
+            lastSuccessAt = null
+            loadingJob = currentJob
+            mutableState.value = mutableState.value.copy(loading = true, error = null)
+            generation
+        }
+
+        try {
+            loadCatalog(requestGeneration)
+        } finally {
+            // clear() 后的新会话可能已开始另一轮加载，旧请求不能改写其状态。
+            synchronized(lock) {
+                if (generation == requestGeneration && loadingJob === currentJob) {
+                    mutableState.value = mutableState.value.copy(loading = false)
+                    loadingJob = null
+                }
+            }
+        }
+    }
+
+    /** 登出或切换账号时取消在途请求，连同缓存、失败退避与候选内容一起清空。 */
+    fun clear() {
+        val oldJob = synchronized(lock) {
+            generation++
+            val previousJob = loadingJob
+            loadingJob = null
+            lastAttemptAt = null
+            lastSuccessAt = null
+            retryAfterAt = 0L
+            nextRequestAt = 0L
+            mutableState.value = NpcCatalogState(entries = defaultEntries())
+            previousJob
+        }
+        oldJob?.cancel()
+    }
+
+    private suspend fun loadCatalog(requestGeneration: Long) {
+        val previous = synchronized(lock) {
+            ensureCurrent(requestGeneration)
+            mutableState.value.entries.associateBy { it.path.catalogKey() }
+        }
+        val entries = linkedMapOf<String, NpcRepositoryEntry>()
+        defaultEntries().forEach { entry ->
+            entries[entry.path.catalogKey()] = previous[entry.path.catalogKey()] ?: entry
+        }
+        val hiddenPaths = mutableSetOf<String>()
+        val problems = CatalogProblems()
+
+        fun keepPreviousEntries() {
+            previous.forEach { (key, entry) ->
+                if (key !in hiddenPaths) entries.putIfAbsent(key, entry)
+            }
+        }
+
+        try {
+            try {
+                var previousPagePaths: List<String>? = null
+                var completed = false
+                for (page in 1..MAX_PAGE_COUNT) {
+                    val repos = request(requestGeneration) {
+                        api.getStarredNpcRepos(page = page, pageSize = PAGE_SIZE)
+                    }
+                    if (repos.isEmpty()) {
+                        completed = true
+                        break
+                    }
+                    val pagePaths = repos.map { it.path }
+                    if (pagePaths == previousPagePaths) break
+                    previousPagePaths = pagePaths
+                    repos.forEach { repo ->
+                        val path = repo.path.validRepositoryPath() ?: return@forEach
+                        val key = path.catalogKey()
+                        if (repo.visibilityLevel.equals("Secret", ignoreCase = true)) {
+                            hiddenPaths += key
+                            entries.remove(key)
+                        } else if (key !in hiddenPaths) {
+                            val cached = previous[key]
+                            entries[key] = NpcRepositoryEntry(
+                                path = entries[key]?.path ?: path,
+                                description = repo.description,
+                                roles = cached?.roles.orEmpty(),
+                                defaultRole = cached?.defaultRole,
+                            )
+                        }
+                    }
+                    // 先让刚发现的 NPC 可直接 @，角色配置随后逐个补齐。
+                    publish(requestGeneration, entries.values.toList(), problems)
+                }
+                if (!completed) {
+                    problems.starredUnavailable = true
+                    keepPreviousEntries()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (limited: CatalogRateLimited) {
+                keepPreviousEntries()
+                throw limited
+            } catch (error: HttpException) {
+                problems.starredUnavailable = true
+                problems.authorizationRequired = error.code() == 401 || error.code() == 403
+                keepPreviousEntries()
+            } catch (_: Exception) {
+                problems.starredUnavailable = true
+                keepPreviousEntries()
+            }
+            publish(requestGeneration, entries.values.toList(), problems)
+
+            for ((key, entry) in entries.toMap()) {
+                currentCoroutineContext().ensureActive()
+                val updated = try {
+                    readRepositoryConfiguration(requestGeneration, entry)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (limited: CatalogRateLimited) {
+                    throw limited
+                } catch (error: HttpException) {
+                    if (error.code() == 404) problems.missingConfigurations++
+                    else problems.failedConfigurations++
+                    entry.copy(roles = emptyList(), defaultRole = null)
+                } catch (_: Exception) {
+                    problems.failedConfigurations++
+                    entry.copy(roles = emptyList(), defaultRole = null)
+                }
+                entries[key] = updated
+                publish(requestGeneration, entries.values.toList(), problems)
+            }
+
+            synchronized(lock) {
+                ensureCurrent(requestGeneration)
+                if (!problems.starredUnavailable && problems.failedConfigurations == 0) {
+                    lastSuccessAt = monotonicMillis()
+                } else {
+                    lastSuccessAt = null
+                    retryAfterAt = maxOf(retryAfterAt, monotonicMillis() + FAILURE_RETRY_MILLIS)
+                }
+            }
+        } catch (_: CatalogRateLimited) {
+            problems.rateLimited = true
+            publish(requestGeneration, entries.values.toList(), problems)
+            synchronized(lock) {
+                ensureCurrent(requestGeneration)
+                lastSuccessAt = null
+            }
+        }
+    }
+
+    private suspend fun readRepositoryConfiguration(
+        requestGeneration: Long,
+        entry: NpcRepositoryEntry,
+    ): NpcRepositoryEntry {
+        val response = request(requestGeneration) {
+            // 省略 ref，让服务端按仓库默认分支解析，支持非 main 的 NPC 仓库。
+            api.getContentsAtPath(entry.path, ".cnb/settings.yml")
+        }
+        require(response.size <= MAX_CONFIG_BYTES)
+        val encoded = requireNotNull(response.content)
+        require(encoded.length <= MAX_ENCODED_CONFIG_CHARS)
+        val source = if (response.encoding.equals("base64", ignoreCase = true)) {
+            decodeBase64Utf8(encoded)
+        } else {
+            encoded
+        }
+        require(source.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES)
+        val options = LoaderOptions().apply {
+            codePointLimit = MAX_CONFIG_BYTES
+            maxAliasesForCollections = 30
+            nestingDepthLimit = 30
+            isAllowDuplicateKeys = false
+        }
+        // 仅加载 YAML 标准值，禁止通过仓库配置构造任意 Java 对象。
+        val root = Yaml(SafeConstructor(options)).load<Any?>(source) as? Map<*, *>
+        val npc = root?.get("npc") as? Map<*, *>
+        val roles = (npc?.get("roles") as? List<*>)
+            .orEmpty()
+            .mapNotNull { value ->
+                val role = value as? Map<*, *> ?: return@mapNotNull null
+                val name = (role["name"] as? String)?.validRoleName() ?: return@mapNotNull null
+                NpcRole(name, (role["slogan"] as? String)?.trim()?.takeIf(String::isNotEmpty))
+            }
+            .distinctBy(NpcRole::name)
+        val defaultRole = (npc?.get("defaultRole") as? String)?.validRoleName()
+            ?.takeIf { name -> roles.any { it.name == name } }
+        return entry.copy(roles = roles, defaultRole = defaultRole)
+    }
+
+    private suspend fun <T> request(requestGeneration: Long, action: suspend () -> T): T {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val waitMillis = synchronized(lock) {
+                ensureCurrent(requestGeneration)
+                val now = monotonicMillis()
+                val wait = (nextRequestAt - now).coerceAtLeast(0)
+                if (wait == 0L) nextRequestAt = now + REQUEST_INTERVAL_MILLIS
+                wait
+            }
+            if (waitMillis == 0L) break
+            delay(waitMillis)
+        }
+        return try {
+            action()
+        } catch (error: HttpException) {
+            if (error.code() != 429) throw error
+            val retryMillis = retryAfterMillis(error.response()?.headers()?.get("Retry-After"))
+            synchronized(lock) {
+                ensureCurrent(requestGeneration)
+                val now = monotonicMillis()
+                retryAfterAt = if (retryMillis > Long.MAX_VALUE - now) Long.MAX_VALUE
+                else maxOf(retryAfterAt, now + retryMillis)
+            }
+            throw CatalogRateLimited()
+        }
+    }
+
+    private fun publish(
+        requestGeneration: Long,
+        entries: List<NpcRepositoryEntry>,
+        problems: CatalogProblems,
+    ) = synchronized(lock) {
+        ensureCurrent(requestGeneration)
+        mutableState.value = NpcCatalogState(entries, loading = true, error = problems.message())
+    }
+
+    private fun ensureCurrent(requestGeneration: Long) {
+        if (generation != requestGeneration) throw CancellationException("NPC 会话已切换")
+    }
+}
+
+private class CatalogRateLimited : Exception()
+
+private class CatalogProblems {
+    var starredUnavailable = false
+    var authorizationRequired = false
+    var missingConfigurations = 0
+    var failedConfigurations = 0
+    var rateLimited = false
+
+    fun message(): String? = buildList {
+        if (authorizationRequired) {
+            add("暂不能读取已 Star 的 NPC，请重新登录并确认已授权读取 Star 仓库")
+        } else if (starredUnavailable) {
+            add("已 Star 的 NPC 暂未完整同步")
+        }
+        if (failedConfigurations > 0) add("部分 NPC 的角色配置暂不可读，仍可直接 @ 仓库")
+        if (missingConfigurations > 0) add("部分 NPC 未公开角色配置，可直接 @ 仓库")
+        if (rateLimited) add("NPC 请求已限流，请稍后刷新")
+    }.takeIf { it.isNotEmpty() }?.joinToString("；")
+}
+
+private fun defaultEntries() = DefaultNpcRepositoryPaths.map { NpcRepositoryEntry(path = it) }
+
+private fun String.catalogKey() = lowercase(Locale.ROOT)
+
+private fun String.validRepositoryPath(): String? = trim().trim('/').takeIf { path ->
+    path.split('/').let { segments ->
+        segments.size >= 2 && segments.all { it.isNotEmpty() && it != "." && it != ".." }
+    } && path.none { it.isWhitespace() || it.isISOControl() || it in "?#%@()\\" }
+}
+
+private fun String.validRoleName(): String? = trim().takeIf { name ->
+    name.isNotEmpty() && name.length <= 128 && name.none { it.isISOControl() || it in "()@" }
+}
+
+private fun monotonicMillis() = System.nanoTime() / 1_000_000L
+
+private fun retryAfterMillis(value: String?): Long {
+    value?.trim()?.toLongOrNull()?.takeIf { it >= 0 }?.let { seconds ->
+        return seconds.coerceAtMost(Long.MAX_VALUE / 1_000L) * 1_000L
+    }
+    val date = value?.let {
+        runCatching {
+            SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).apply {
+                timeZone = TimeZone.getTimeZone("GMT")
+                isLenient = false
+            }.parse(it)
+        }.getOrNull()
+    }
+    return date?.let { (it.time - System.currentTimeMillis()).coerceAtLeast(0L) }
+        ?: FAILURE_RETRY_MILLIS
+}
+
+private const val PAGE_SIZE = 100
+private const val MAX_PAGE_COUNT = 1_000
+private const val CACHE_TTL_MILLIS = 30L * 60 * 1_000
+private const val MIN_REFRESH_INTERVAL_MILLIS = 30_000L
+private const val FAILURE_RETRY_MILLIS = 60_000L
+private const val REQUEST_INTERVAL_MILLIS = 500L
+private const val MAX_CONFIG_BYTES = 256 * 1_024
+private const val MAX_ENCODED_CONFIG_CHARS = 512 * 1_024

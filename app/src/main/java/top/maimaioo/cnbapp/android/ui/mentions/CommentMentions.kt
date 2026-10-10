@@ -2,47 +2,55 @@ package top.maimaioo.cnbapp.android.ui.mentions
 
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
+import top.maimaioo.cnbapp.android.data.model.NpcRepositoryEntry
+import top.maimaioo.cnbapp.android.data.model.NpcRole
+import top.maimaioo.cnbapp.android.data.model.DefaultNpcRepositoryPaths
 
 /** NPC 提及候选，handle 会原样写入评论正文。 */
 data class CommentMentionCandidate(
     val handle: String,
     val displayName: String = handle,
     val subtitle: String? = null,
-    /** 实际写入评论的 NPC 路径；系统 CodeBuddy 需要完整路径才能指定模型。 */
+    /** 角色提及使用所属仓库的完整路径。 */
     val targetHandle: String = handle,
-    /** 该 NPC 支持的模型；为空表示直接插入 targetHandle。 */
-    val models: List<String> = emptyList(),
+    /** 角色来自仓库配置；CodeBuddy 的角色名对应模型名。 */
+    val roles: List<NpcRole> = emptyList(),
+    val defaultRole: String? = null,
+    val source: String = "关注",
 )
 
-val CodeBuddyModels = listOf(
-    "deepseek-v4.1-flash",
-    "glm-5.3",
-    "glm-5.3-flash",
-    "glm-5.3-flashx",
-    "kimi-k3",
-    "hy4-preview",
-)
-
-/** CNB 评论页常用的 NPC 提及入口。 */
+/** 系统 NPC 无需 Star 即可使用，其他候选从账号 Star 列表获取。 */
 val DefaultCommentMentionCandidates = listOf(
     CommentMentionCandidate(
         handle = "CodeBuddy",
-        displayName = "CodeBuddy",
-        subtitle = "选择模型后以 @npc/CodeBuddy(模型) 呼唤",
-        targetHandle = "npc/CodeBuddy",
-        models = CodeBuddyModels,
+        subtitle = "系统 NPC",
+        source = "默认",
     ),
-    CommentMentionCandidate("npc/CodeBuddy", subtitle = "使用默认模型"),
-    CommentMentionCandidate("npc/hok"),
-    CommentMentionCandidate("npc/image"),
-    CommentMentionCandidate("npc/create-npc"),
-    CommentMentionCandidate("npc/office"),
-)
+) + DefaultNpcRepositoryPaths.map { CommentMentionCandidate(it, source = "默认") }
+
+/** 保留系统和默认仓库入口，其余候选由当前账号关注的 NPC 仓库补充。 */
+fun commentMentionCandidates(entries: List<NpcRepositoryEntry>): List<CommentMentionCandidate> {
+    val dynamic = entries.map { entry ->
+        val default = DefaultCommentMentionCandidates.find { it.handle.equals(entry.path, ignoreCase = true) }
+        CommentMentionCandidate(
+            handle = entry.path,
+            subtitle = entry.description?.takeIf(String::isNotBlank),
+            roles = entry.roles,
+            defaultRole = entry.defaultRole,
+            source = default?.source ?: "关注",
+        )
+    }
+    return DefaultCommentMentionCandidates.map { default ->
+        dynamic.find { it.handle.equals(default.handle, ignoreCase = true) } ?: default
+    } + dynamic.filterNot { candidate ->
+        DefaultCommentMentionCandidates.any { it.handle.equals(candidate.handle, ignoreCase = true) }
+    }
+}
 
 /** 正在编辑的提及范围，替换时保留其前后的正文。 */
 data class CommentMentionQuery(val handle: String, val start: Int, val end: Int)
 
-private val mentionPattern = Regex("(?:^|\\s)@([A-Za-z0-9_./-]*)$")
+private val mentionPattern = Regex("(?:^|\\s)@([^\\s@()]*)$")
 
 /** 只在完整光标处识别提及；中文组词或选择文字时不展示、改写候选。 */
 fun commentMentionQuery(value: TextFieldValue): CommentMentionQuery? {

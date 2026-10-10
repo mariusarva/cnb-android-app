@@ -4,7 +4,6 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertNotNull
 import org.junit.Test
 
 class CommentMentionsTest {
@@ -33,11 +32,4 @@ class CommentMentionsTest {
         assertNull(commentMentionQuery(composing))
     }
 
-    @Test
-    fun codeBuddyCandidateListsConfiguredModels() {
-        val candidate = DefaultCommentMentionCandidates.first()
-
-        assertNotNull(candidate.models.find { it == "glm-5.3-flashx" })
-        assertEquals("npc/CodeBuddy", candidate.targetHandle)
-    }
 }

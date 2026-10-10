@@ -328,6 +328,7 @@ dependencies {
 
     // 序列化
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.1")
+    implementation("org.yaml:snakeyaml:2.3")
 
     // 协程
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")

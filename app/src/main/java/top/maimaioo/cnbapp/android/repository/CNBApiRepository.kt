@@ -18,6 +18,8 @@ import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
  */
 class CNBApiRepository(private val api: CNBApiService) {
 
+    val npcCatalog = NpcCatalogRepository(api)
+
     private val currentUserRequest = CachedRequest<User>(ACCOUNT_CACHE_TTL_NANOS)
     private val reposRequest = CachedRequest<List<Repo>>(ACCOUNT_CACHE_TTL_NANOS)
     private val recentBuildsCache = BoundedExpiringCache<String, CachedRepoBuilds>(MAX_CACHED_BUILD_REPOSITORIES)
@@ -396,6 +398,7 @@ class CNBApiRepository(private val api: CNBApiService) {
     fun clearSessionCache() {
         currentUserRequest.clear()
         reposRequest.clear()
+        npcCatalog.clear()
         clearBuildCache()
     }
 

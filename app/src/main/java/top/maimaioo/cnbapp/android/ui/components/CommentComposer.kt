@@ -1,6 +1,5 @@
 package top.maimaioo.cnbapp.android.ui.components
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,7 +14,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -26,7 +27,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,66 +55,111 @@ fun CommentComposer(
     enabled: Boolean = true,
     sending: Boolean = false,
     candidates: List<CommentMentionCandidate> = DefaultCommentMentionCandidates,
+    candidatesLoading: Boolean = false,
+    candidatesError: String? = null,
+    onMentionRequested: () -> Unit = {},
+    onRefreshCandidates: () -> Unit = {},
 ) {
     val query = commentMentionQuery(value)
     val focusRequester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     var dismissed by remember(value) { mutableStateOf(false) }
-    var modelCandidate by remember(value) { mutableStateOf<CommentMentionCandidate?>(null) }
+    var roleCandidateHandle by remember(value) { mutableStateOf<String?>(null) }
+    val roleCandidate = candidates.find { it.handle == roleCandidateHandle }
+    val candidatesScrollState = key(roleCandidateHandle) { rememberScrollState() }
     val matches = remember(query, candidates) {
         if (query == null) emptyList() else candidates.filter { candidate ->
-            candidate.handle.startsWith(query.handle, ignoreCase = true) ||
-                candidate.displayName.startsWith(query.handle, ignoreCase = true)
+            candidate.handle.contains(query.handle, ignoreCase = true) ||
+                candidate.displayName.contains(query.handle, ignoreCase = true) ||
+                candidate.roles.any { it.name.contains(query.handle, ignoreCase = true) }
         }
+    }
+    val showCandidates = focused && enabled && !sending && !dismissed && query != null
+    LaunchedEffect(showCandidates) {
+        if (showCandidates) onMentionRequested()
     }
 
     Surface(modifier = modifier, color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.navigationBarsPadding().imePadding()) {
             // 候选使用同一窗口内的普通布局，避免 Popup 抢走输入框焦点和输入法连接。
-            if (focused && enabled && !sending && !dismissed && matches.isNotEmpty()) {
+            if (showCandidates) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = 16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (roleCandidate != null) {
+                            IconButton(onClick = { roleCandidateHandle = null }) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回 NPC 列表")
+                            }
+                        }
                         Text(
-                            text = modelCandidate?.let { "选择 ${it.displayName} 模型" } ?: "呼唤 NPC",
+                            text = roleCandidate?.displayName ?: "呼唤 NPC",
                             style = MaterialTheme.typography.labelLarge,
+                            modifier = Modifier.weight(1f),
                         )
+                        IconButton(onClick = onRefreshCandidates, enabled = !candidatesLoading) {
+                            Icon(Icons.Default.Refresh, contentDescription = "刷新关注的 NPC")
+                        }
                         IconButton(onClick = { dismissed = true }) {
                             Icon(Icons.Default.Close, contentDescription = "关闭 NPC 候选")
                         }
                     }
                     Column(
-                        modifier = Modifier.heightIn(max = 180.dp).verticalScroll(rememberScrollState()),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp)
+                            .verticalScroll(candidatesScrollState),
                     ) {
-                        val candidate = modelCandidate
+                        if (candidatesLoading) {
+                            Text("正在同步 NPC…", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
+                        }
+                        candidatesError?.let { message ->
+                            Text(
+                                text = message,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        val candidate = roleCandidate
                         if (candidate != null) {
                             DropdownMenuItem(
-                                text = { Text("默认模型（@${candidate.handle}）") },
+                                text = { Text(candidate.defaultRole?.let { "默认角色：$it" } ?: "使用默认角色") },
                                 onClick = {
                                     onValueChange(insertCommentMention(value, candidate.handle))
-                                    modelCandidate = null
+                                    roleCandidateHandle = null
                                     focusRequester.requestFocus()
                                 },
                             )
-                            candidate.models.forEach { model ->
+                            candidate.roles.forEach { role ->
                                 DropdownMenuItem(
-                                    text = { Text(model) },
+                                    text = {
+                                        Column {
+                                            Text(role.name)
+                                            role.slogan?.takeIf(String::isNotBlank)?.let {
+                                                Text(it, style = MaterialTheme.typography.bodySmall)
+                                            }
+                                        }
+                                    },
                                     onClick = {
                                         onValueChange(
                                             insertCommentMention(
                                                 value,
-                                                "${candidate.targetHandle}($model)",
+                                                "${candidate.targetHandle}(${role.name})",
                                             ),
                                         )
-                                        modelCandidate = null
+                                        roleCandidateHandle = null
                                         focusRequester.requestFocus()
                                     },
                                 )
                             }
                         } else {
+                            if (matches.isEmpty() && !candidatesLoading) {
+                                Text(
+                                    "没有匹配的 NPC，可在 CNB Star NPC 仓库后刷新",
+                                    modifier = Modifier.padding(16.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                             matches.forEach { match ->
                                 DropdownMenuItem(
                                     text = {
@@ -126,9 +174,12 @@ fun CommentComposer(
                                             }
                                         }
                                     },
+                                    trailingIcon = {
+                                        Text(match.source, style = MaterialTheme.typography.labelSmall)
+                                    },
                                     onClick = {
-                                        if (match.models.isNotEmpty()) {
-                                            modelCandidate = match
+                                        if (match.targetHandle.contains('/')) {
+                                            roleCandidateHandle = match.handle
                                         } else {
                                             onValueChange(insertCommentMention(value, match.targetHandle))
                                             focusRequester.requestFocus()

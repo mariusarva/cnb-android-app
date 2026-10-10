@@ -22,6 +22,9 @@ import top.maimaioo.cnbapp.android.data.model.Note
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
+import top.maimaioo.cnbapp.android.ui.mentions.commentMentionCandidates
+import top.maimaioo.cnbapp.android.ui.viewmodel.NpcMentionsViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.NpcMentionsViewModelFactory
 import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModelFactory
 
@@ -33,6 +36,9 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModelFactory
 fun IssueDetailScreen(repoPath: String, number: Int, navController: NavController) {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as CNBApplication
     val viewModel: IssueDetailViewModel = viewModel(factory = IssueDetailViewModelFactory(app))
+    val npcViewModel: NpcMentionsViewModel = viewModel(factory = NpcMentionsViewModelFactory(app.apiRepository.npcCatalog))
+    val npcState by npcViewModel.state.collectAsState()
+    val npcCandidates = remember(npcState.entries) { commentMentionCandidates(npcState.entries) }
     LaunchedEffect(repoPath, number) { viewModel.load(repoPath, number) }
 
     val issue by viewModel.issue.collectAsState()
@@ -61,6 +67,11 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
         },
         bottomBar = {
             CommentComposer(
+                candidates = npcCandidates,
+                candidatesLoading = npcState.loading,
+                candidatesError = npcState.error,
+                onMentionRequested = { npcViewModel.load() },
+                onRefreshCandidates = { npcViewModel.load(force = true) },
                 value = commentText,
                 onValueChange = { commentText = it },
                 onSend = {

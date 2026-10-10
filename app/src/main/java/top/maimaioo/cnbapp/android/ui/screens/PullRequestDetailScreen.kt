@@ -23,6 +23,9 @@ import top.maimaioo.cnbapp.android.data.model.Note
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
+import top.maimaioo.cnbapp.android.ui.mentions.commentMentionCandidates
+import top.maimaioo.cnbapp.android.ui.viewmodel.NpcMentionsViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.NpcMentionsViewModelFactory
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestDetailViewModelFactory
 
@@ -34,6 +37,9 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestDetailViewModelFactor
 fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavController) {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as CNBApplication
     val viewModel: PullRequestDetailViewModel = viewModel(factory = PullRequestDetailViewModelFactory(app))
+    val npcViewModel: NpcMentionsViewModel = viewModel(factory = NpcMentionsViewModelFactory(app.apiRepository.npcCatalog))
+    val npcState by npcViewModel.state.collectAsState()
+    val npcCandidates = remember(npcState.entries) { commentMentionCandidates(npcState.entries) }
     LaunchedEffect(repoPath, number) { viewModel.load(repoPath, number) }
 
     val pr by viewModel.pr.collectAsState()
@@ -76,6 +82,11 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
         bottomBar = {
             if (selectedTab == PR_COMMENTS_TAB_INDEX) {
                 CommentComposer(
+                    candidates = npcCandidates,
+                    candidatesLoading = npcState.loading,
+                    candidatesError = npcState.error,
+                    onMentionRequested = { npcViewModel.load() },
+                    onRefreshCandidates = { npcViewModel.load(force = true) },
                     value = commentText,
                     onValueChange = {
                         commentText = it

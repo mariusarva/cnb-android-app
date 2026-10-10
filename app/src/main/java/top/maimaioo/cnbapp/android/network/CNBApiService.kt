@@ -42,6 +42,14 @@ interface CNBApiService {
         @Query("page_size") pageSize: Int = 20
     ): List<Repo>
 
+    /** CNB 以 NPC 标记筛选用户已 Star 的 NPC 仓库。 */
+    @GET("user/stared-repos")
+    suspend fun getStarredNpcRepos(
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 100,
+        @Query("flags") flags: String = "NPC",
+    ): List<NpcStarredRepo>
+
     @GET("users/{username}")
     suspend fun getUser(@Path("username") username: String): User
 

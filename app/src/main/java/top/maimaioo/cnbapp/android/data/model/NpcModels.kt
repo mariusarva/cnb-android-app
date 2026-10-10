@@ -1,0 +1,35 @@
+package top.maimaioo.cnbapp.android.data.model
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/** CNB 评论选择器内置的仓库入口；其余入口来自当前用户的 Star 列表。 */
+val DefaultNpcRepositoryPaths = listOf("cnb/feedback", "npc/CodeBuddy", "npc/hok")
+
+/** NPC 收藏列表只需要仓库路径；不依赖接口中可能为字符串的仓库 ID。 */
+@Serializable
+data class NpcStarredRepo(
+    val path: String = "",
+    val description: String? = null,
+    @SerialName("visibility_level") val visibilityLevel: String? = null,
+)
+
+/** 仓库公开配置中的 NPC 角色；name 同时是评论中括号内的调用参数。 */
+data class NpcRole(
+    val name: String,
+    val slogan: String? = null,
+)
+
+data class NpcRepositoryEntry(
+    val path: String,
+    val description: String? = null,
+    val roles: List<NpcRole> = emptyList(),
+    val defaultRole: String? = null,
+)
+
+/** 目录与角色逐步到达；部分配置不可读时仍保留仓库默认提及入口。 */
+data class NpcCatalogState(
+    val entries: List<NpcRepositoryEntry> = emptyList(),
+    val loading: Boolean = false,
+    val error: String? = null,
+)
