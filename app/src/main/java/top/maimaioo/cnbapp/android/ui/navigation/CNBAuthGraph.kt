@@ -9,6 +9,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import top.maimaioo.cnbapp.android.ui.screens.CodeBrowserScreen
+import top.maimaioo.cnbapp.android.BuildConfig
+import top.maimaioo.cnbapp.android.ui.screens.AlphaAccessScreen
 import top.maimaioo.cnbapp.android.ui.screens.BuildDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.IssueDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.LoginScreen
@@ -17,20 +19,32 @@ import top.maimaioo.cnbapp.android.ui.screens.PullRequestDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.RepoDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.GroupReposScreen
 import top.maimaioo.cnbapp.android.ui.screens.UpdateScreen
+import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.UpdateViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 
 /**
  * 认证根导航：根据登录态进入登录页或主界面。
  */
 @Composable
 fun CNBAuthGraph(authViewModel: AuthViewModel) {
+    if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
+        val updateViewModel: UpdateViewModel = viewModel()
+        val updateState by updateViewModel.state.collectAsState()
+        if (updateState.alphaEligibility != AlphaEligibilityState.Eligible) {
+            AlphaAccessScreen(updateViewModel)
+            return
+        }
+    }
+
     val navController = rememberNavController()
     val isLoggedIn by authViewModel.isLoggedIn.collectAsState()
     val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
 
     val startDestination = if (isLoggedIn) Routes.MAIN else Routes.LOGIN
 
-    // 登录态变化时自动跳转，Alpha 资格只影响更新通道，不阻止使用应用。
+    // 登录态变化时自动跳转；Alpha 包在进入这里前已经完成资格验证。
     LaunchedEffect(isLoggedIn) {
         val targetRoute = if (isLoggedIn) Routes.MAIN else Routes.LOGIN
         if (currentRoute == targetRoute) return@LaunchedEffect
