@@ -44,8 +44,9 @@ import top.maimaioo.cnbapp.android.ui.mentions.CommentMentionCandidate
 import top.maimaioo.cnbapp.android.ui.mentions.DefaultCommentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.mentions.commentMentionQuery
 import top.maimaioo.cnbapp.android.ui.mentions.insertCommentMention
+import top.maimaioo.cnbapp.android.ui.mentions.isValidCommentUsername
 
-/** Issue 与 PR 共用的评论输入框，保留输入法组合态并支持光标处的 NPC 提及。 */
+/** Issue 与 PR 共用的评论输入框，保留输入法组合态并支持光标处的用户和 NPC 提及。 */
 @Composable
 fun CommentComposer(
     value: TextFieldValue,
@@ -59,13 +60,17 @@ fun CommentComposer(
     candidatesError: String? = null,
     onMentionRequested: () -> Unit = {},
     onRefreshCandidates: () -> Unit = {},
+    onSearchUser: ((String) -> Unit)? = null,
+    userLookupQuery: String? = null,
+    userLookupLoading: Boolean = false,
+    userLookupError: String? = null,
 ) {
     val query = commentMentionQuery(value)
     val focusRequester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     var dismissed by remember(value) { mutableStateOf(false) }
     var roleCandidateHandle by remember(value) { mutableStateOf<String?>(null) }
-    val roleCandidate = candidates.find { it.handle == roleCandidateHandle }
+    val roleCandidate = candidates.find { !it.isUser && it.handle == roleCandidateHandle }
     val candidatesScrollState = key(roleCandidateHandle) { rememberScrollState() }
     val matches = remember(query, candidates) {
         if (query == null) emptyList() else candidates.filter { candidate ->
@@ -94,7 +99,7 @@ fun CommentComposer(
                             }
                         }
                         Text(
-                            text = roleCandidate?.displayName ?: "呼唤 NPC",
+                            text = roleCandidate?.displayName ?: "提及用户或 NPC",
                             style = MaterialTheme.typography.labelLarge,
                             modifier = Modifier.weight(1f),
                         )
@@ -102,7 +107,7 @@ fun CommentComposer(
                             Icon(Icons.Default.Refresh, contentDescription = "刷新关注的 NPC")
                         }
                         IconButton(onClick = { dismissed = true }) {
-                            Icon(Icons.Default.Close, contentDescription = "关闭 NPC 候选")
+                            Icon(Icons.Default.Close, contentDescription = "关闭提及候选")
                         }
                     }
                     Column(
@@ -155,7 +160,7 @@ fun CommentComposer(
                         } else {
                             if (matches.isEmpty() && !candidatesLoading) {
                                 Text(
-                                    "没有匹配的 NPC，可在 CNB Star NPC 仓库后刷新",
+                                    "暂无匹配，可输入完整用户名查找，或 Star NPC 仓库后刷新",
                                     modifier = Modifier.padding(16.dp),
                                     style = MaterialTheme.typography.bodySmall,
                                 )
@@ -177,8 +182,19 @@ fun CommentComposer(
                                     trailingIcon = {
                                         Text(match.source, style = MaterialTheme.typography.labelSmall)
                                     },
+                                    leadingIcon = if (match.isUser) {
+                                        {
+                                            CnbAvatar(
+                                                avatarUrl = match.avatarUrl ?: cnbUserAvatarUrl(match.handle),
+                                                identityPath = null,
+                                                displayName = match.displayName,
+                                                modifier = Modifier.size(28.dp),
+                                                useLogoFallback = false,
+                                            )
+                                        }
+                                    } else null,
                                     onClick = {
-                                        if (match.targetHandle.contains('/')) {
+                                        if (!match.isUser && match.targetHandle.contains('/')) {
                                             roleCandidateHandle = match.handle
                                         } else {
                                             onValueChange(insertCommentMention(value, match.targetHandle))
@@ -186,6 +202,23 @@ fun CommentComposer(
                                         }
                                     },
                                 )
+                            }
+                            val username = query?.handle.orEmpty()
+                            if (onSearchUser != null && isValidCommentUsername(username) &&
+                                matches.none { it.isUser && it.handle.equals(username, ignoreCase = true) }
+                            ) {
+                                val searching = userLookupLoading && userLookupQuery == username
+                                DropdownMenuItem(
+                                    text = { Text(if (searching) "正在查找 @$username…" else "查找用户 @$username") },
+                                    enabled = !searching,
+                                    onClick = { onSearchUser(username) },
+                                )
+                            }
+                            if (userLookupQuery == username) {
+                                userLookupError?.let {
+                                    Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
                             }
                         }
                     }
@@ -203,7 +236,7 @@ fun CommentComposer(
                         .focusRequester(focusRequester)
                         .onFocusChanged { focused = it.isFocused },
                     enabled = enabled && !sending,
-                    placeholder = { Text("输入评论，@ 可呼唤 NPC") },
+                    placeholder = { Text("输入评论，@ 提及用户或 NPC") },
                     maxLines = 4,
                 )
                 Spacer(modifier = Modifier.width(8.dp))

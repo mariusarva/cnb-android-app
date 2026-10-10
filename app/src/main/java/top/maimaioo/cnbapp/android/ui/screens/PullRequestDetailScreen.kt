@@ -16,6 +16,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Commit
@@ -24,6 +27,9 @@ import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
 import top.maimaioo.cnbapp.android.ui.mentions.commentMentionCandidates
+import top.maimaioo.cnbapp.android.ui.mentions.userCommentMentionCandidates
+import top.maimaioo.cnbapp.android.ui.viewmodel.UserMentionsViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.UserMentionsViewModelFactory
 import top.maimaioo.cnbapp.android.ui.viewmodel.NpcMentionsViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.NpcMentionsViewModelFactory
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestDetailViewModel
@@ -38,16 +44,35 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as CNBApplication
     val viewModel: PullRequestDetailViewModel = viewModel(factory = PullRequestDetailViewModelFactory(app))
     val npcViewModel: NpcMentionsViewModel = viewModel(factory = NpcMentionsViewModelFactory(app.apiRepository.npcCatalog))
+    val userMentionsViewModel: UserMentionsViewModel = viewModel(
+        factory = UserMentionsViewModelFactory(app.apiRepository),
+    )
     val npcState by npcViewModel.state.collectAsState()
-    val npcCandidates = remember(npcState.entries) { commentMentionCandidates(npcState.entries) }
-    LaunchedEffect(repoPath, number) { viewModel.load(repoPath, number) }
-
+    val userMentionsState by userMentionsViewModel.state.collectAsState()
     val pr by viewModel.pr.collectAsState()
+    val comments by viewModel.comments.collectAsState()
+    val npcCandidates = remember(npcState.entries) { commentMentionCandidates(npcState.entries) }
+    val userCandidates = remember(userMentionsState.currentUser, userMentionsState.users, pr, comments) {
+        userCommentMentionCandidates(
+            buildList {
+                userMentionsState.currentUser?.let(::add)
+                addAll(userMentionsState.users)
+                pr?.author?.let(::add)
+                addAll(pr?.assignees.orEmpty())
+                addAll(comments.mapNotNull { it.author })
+            },
+        )
+    }
+    val mentionCandidates = remember(userCandidates, npcCandidates) { userCandidates + npcCandidates }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(repoPath, number) { viewModel.load(repoPath, number) }
+    LaunchedEffect(Unit) { userMentionsViewModel.loadCurrentUser() }
+
     val commits by viewModel.commits.collectAsState()
     val files by viewModel.files.collectAsState()
-    val comments by viewModel.comments.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val commentsLoading by viewModel.commentsLoading.collectAsState()
+    val commentsRefreshing by viewModel.commentsRefreshing.collectAsState()
     val submittingComment by viewModel.submittingComment.collectAsState()
     val commentsError by viewModel.commentsError.collectAsState()
     val commentSubmissionError by viewModel.commentSubmissionError.collectAsState()
@@ -59,8 +84,12 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
     }
     val tabs = listOf("概览", "提交", "文件", "评论")
 
-    LaunchedEffect(repoPath, number, selectedTab) {
-        if (selectedTab == PR_COMMENTS_TAB_INDEX) viewModel.loadComments(repoPath, number)
+    LaunchedEffect(repoPath, number, selectedTab, lifecycleOwner) {
+        if (selectedTab == PR_COMMENTS_TAB_INDEX) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                viewModel.observeComments(repoPath, number)
+            }
+        }
     }
 
     Scaffold(
@@ -82,11 +111,15 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
         bottomBar = {
             if (selectedTab == PR_COMMENTS_TAB_INDEX) {
                 CommentComposer(
-                    candidates = npcCandidates,
+                    candidates = mentionCandidates,
                     candidatesLoading = npcState.loading,
                     candidatesError = npcState.error,
                     onMentionRequested = { npcViewModel.load() },
                     onRefreshCandidates = { npcViewModel.load(force = true) },
+                    onSearchUser = userMentionsViewModel::search,
+                    userLookupQuery = userMentionsState.lookupQuery,
+                    userLookupLoading = userMentionsState.lookupLoading,
+                    userLookupError = userMentionsState.lookupError,
                     value = commentText,
                     onValueChange = {
                         commentText = it
@@ -97,7 +130,7 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
                             commentText = TextFieldValue()
                         }
                     },
-                    enabled = !commentsLoading,
+                    enabled = true,
                     sending = submittingComment,
                 )
             }
@@ -135,7 +168,7 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
                     error = commentsError,
                     submissionError = commentSubmissionError,
                     timeZone = timeZone,
-                    canRefresh = !submittingComment,
+                    canRefresh = !submittingComment && !commentsRefreshing,
                     onRetry = { viewModel.loadComments(repoPath, number, force = true) },
                 )
             }

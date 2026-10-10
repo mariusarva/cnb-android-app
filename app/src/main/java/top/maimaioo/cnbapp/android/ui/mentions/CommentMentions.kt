@@ -5,8 +5,10 @@ import androidx.compose.ui.text.input.TextFieldValue
 import top.maimaioo.cnbapp.android.data.model.NpcRepositoryEntry
 import top.maimaioo.cnbapp.android.data.model.NpcRole
 import top.maimaioo.cnbapp.android.data.model.DefaultNpcRepositoryPaths
+import top.maimaioo.cnbapp.android.data.model.User
+import java.util.Locale
 
-/** NPC 提及候选，handle 会原样写入评论正文。 */
+/** 用户或 NPC 提及候选，handle 会原样写入评论正文。 */
 data class CommentMentionCandidate(
     val handle: String,
     val displayName: String = handle,
@@ -17,6 +19,8 @@ data class CommentMentionCandidate(
     val roles: List<NpcRole> = emptyList(),
     val defaultRole: String? = null,
     val source: String = "关注",
+    val isUser: Boolean = false,
+    val avatarUrl: String? = null,
 )
 
 /** 系统 NPC 无需 Star 即可使用，其他候选从账号 Star 列表获取。 */
@@ -46,6 +50,21 @@ fun commentMentionCandidates(entries: List<NpcRepositoryEntry>): List<CommentMen
         DefaultCommentMentionCandidates.any { it.handle.equals(candidate.handle, ignoreCase = true) }
     }
 }
+
+/** 用户昵称只用于显示与筛选，正文始终使用 CNB username。 */
+fun userCommentMentionCandidates(users: List<User>): List<CommentMentionCandidate> = users
+    .filter { isValidCommentUsername(it.username) }
+    .distinctBy { it.username.lowercase(Locale.ROOT) }
+    .map { user ->
+        val name = user.nickname.ifBlank { user.name }.ifBlank { user.username }
+        CommentMentionCandidate(
+            handle = user.username,
+            displayName = "$name (${user.username})",
+            source = "用户",
+            isUser = true,
+            avatarUrl = user.avatar,
+        )
+    }
 
 /** 正在编辑的提及范围，替换时保留其前后的正文。 */
 data class CommentMentionQuery(val handle: String, val start: Int, val end: Int)

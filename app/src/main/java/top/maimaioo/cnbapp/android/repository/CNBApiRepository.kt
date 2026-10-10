@@ -35,6 +35,11 @@ class CNBApiRepository(private val api: CNBApiService) {
         currentUserRequest.get { api.getCurrentUser() }
     }
 
+    /** 按用户名精确查询用户，供评论 @ 用户候选显式查找使用。 */
+    suspend fun getUser(username: String): User = withContext(Dispatchers.IO) {
+        api.getUser(username)
+    }
+
     suspend fun getMyGroups(): List<Group> = withContext(Dispatchers.IO) { api.getMyGroups() }
 
     suspend fun getMyRepos(): List<Repo> = withContext(Dispatchers.IO) {
@@ -197,8 +202,14 @@ class CNBApiRepository(private val api: CNBApiService) {
     suspend fun getPullFiles(repoPath: String, number: Int): List<ChangedFile> =
         withContext(Dispatchers.IO) { api.getPullFiles(repoPath, number) }
 
-    suspend fun getPullComments(repoPath: String, number: Int): List<Note> =
-        withContext(Dispatchers.IO) { api.getPullComments(repoPath, number) }
+    suspend fun getPullComments(
+        repoPath: String,
+        number: Int,
+        page: Int = 1,
+        pageSize: Int = 20,
+    ): List<Note> = withContext(Dispatchers.IO) {
+        api.getPullComments(repoPath, number, page = page, pageSize = pageSize)
+    }
 
     suspend fun createPullComment(repoPath: String, number: Int, body: String): Note =
         withContext(Dispatchers.IO) {

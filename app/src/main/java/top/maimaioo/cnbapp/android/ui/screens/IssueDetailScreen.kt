@@ -23,8 +23,11 @@ import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
 import top.maimaioo.cnbapp.android.ui.mentions.commentMentionCandidates
+import top.maimaioo.cnbapp.android.ui.mentions.userCommentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.viewmodel.NpcMentionsViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.NpcMentionsViewModelFactory
+import top.maimaioo.cnbapp.android.ui.viewmodel.UserMentionsViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.UserMentionsViewModelFactory
 import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModelFactory
 
@@ -37,12 +40,29 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as CNBApplication
     val viewModel: IssueDetailViewModel = viewModel(factory = IssueDetailViewModelFactory(app))
     val npcViewModel: NpcMentionsViewModel = viewModel(factory = NpcMentionsViewModelFactory(app.apiRepository.npcCatalog))
+    val userMentionsViewModel: UserMentionsViewModel = viewModel(
+        factory = UserMentionsViewModelFactory(app.apiRepository),
+    )
     val npcState by npcViewModel.state.collectAsState()
-    val npcCandidates = remember(npcState.entries) { commentMentionCandidates(npcState.entries) }
-    LaunchedEffect(repoPath, number) { viewModel.load(repoPath, number) }
-
+    val userMentionsState by userMentionsViewModel.state.collectAsState()
     val issue by viewModel.issue.collectAsState()
     val comments by viewModel.comments.collectAsState()
+    val npcCandidates = remember(npcState.entries) { commentMentionCandidates(npcState.entries) }
+    val userCandidates = remember(userMentionsState.currentUser, userMentionsState.users, issue, comments) {
+        userCommentMentionCandidates(
+            buildList {
+                userMentionsState.currentUser?.let(::add)
+                addAll(userMentionsState.users)
+                issue?.author?.let(::add)
+                addAll(issue?.assignees.orEmpty())
+                addAll(comments.mapNotNull { it.author })
+            },
+        )
+    }
+    val mentionCandidates = remember(userCandidates, npcCandidates) { userCandidates + npcCandidates }
+    LaunchedEffect(Unit) { userMentionsViewModel.loadCurrentUser() }
+    LaunchedEffect(repoPath, number) { viewModel.load(repoPath, number) }
+
     val timeZone = rememberDeviceTimeZone()
 
     var commentText by rememberSaveable(repoPath, number, stateSaver = TextFieldValue.Saver) {
@@ -67,11 +87,15 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
         },
         bottomBar = {
             CommentComposer(
-                candidates = npcCandidates,
+                candidates = mentionCandidates,
                 candidatesLoading = npcState.loading,
                 candidatesError = npcState.error,
                 onMentionRequested = { npcViewModel.load() },
                 onRefreshCandidates = { npcViewModel.load(force = true) },
+                onSearchUser = userMentionsViewModel::search,
+                userLookupQuery = userMentionsState.lookupQuery,
+                userLookupLoading = userMentionsState.lookupLoading,
+                userLookupError = userMentionsState.lookupError,
                 value = commentText,
                 onValueChange = { commentText = it },
                 onSend = {

@@ -134,6 +134,7 @@ data class PullRequest(
     val body: String? = null,
     val state: String? = null,
     val author: User? = null,
+    val assignees: List<User> = emptyList(),
     val source_branch: String? = null,
     val target_branch: String? = null,
     val head: PullRef? = null,
