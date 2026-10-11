@@ -175,7 +175,9 @@ fun CommentComposer(
                                     trailingIcon = {
                                         Text(match.source, style = MaterialTheme.typography.labelSmall)
                                     },
-                                    leadingIcon = { CommentMentionAvatar(match) },
+                                    leadingIcon = {
+                                        if (match.isUser) CommentMentionAvatar(match)
+                                    },
                                     onClick = {
                                         if (!match.isUser && match.targetHandle.contains('/')) {
                                             roleCandidateHandle = match.handle
