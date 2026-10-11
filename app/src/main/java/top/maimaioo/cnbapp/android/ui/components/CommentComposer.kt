@@ -266,7 +266,7 @@ private fun MentionCandidateItem(
 private fun CommentMentionAvatar(candidate: CommentMentionCandidate, roleAvatarUrl: String? = null) {
     val username = if (candidate.isUser) candidate.handle else candidate.avatarUsername
     CnbAvatar(
-        avatarUrl = username?.let { cnbUserAvatarUrl(it) } ?: roleAvatarUrl ?: candidate.avatarUrl,
+        avatarUrl = roleAvatarUrl ?: username?.let { cnbUserAvatarUrl(it) } ?: candidate.avatarUrl,
         identityPath = if (candidate.isUser) null else candidate.avatarGroupPath,
         displayName = candidate.displayName,
         modifier = Modifier.size(28.dp),
