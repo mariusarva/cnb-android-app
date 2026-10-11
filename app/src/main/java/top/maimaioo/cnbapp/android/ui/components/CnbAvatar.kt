@@ -138,7 +138,8 @@ fun CnbAvatar(
                     ?.getOrNull(1)
                 AppDiagnostics.record(
                     "avatar",
-                    "图片加载失败 error=${error.result.throwable::class.java.simpleName} http=${status ?: "unknown"}",
+                    "图片加载失败 来源=${model?.let(::imageReferenceSummary) ?: "unknown"} " +
+                        "error=${error.result.throwable::class.java.simpleName} http=${status ?: "unknown"}",
                     DiagnosticLevel.WARN,
                 )
                 if (!useFallback && explicitModel != null) {

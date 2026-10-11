@@ -28,7 +28,7 @@ data class DiagnosticEntry(
 )
 
 /**
- * Debug 可记录全部诊断；Alpha 仅记录 CNB API 和头像加载摘要。
+ * Debug 可记录全部诊断；Alpha 仅记录 CNB API 摘要和头像失败事件。
  *
  * 诊断内容必须是经过筛选的事件摘要，不允许把请求体、令牌、设备码或授权码写入这里。
  */
@@ -46,9 +46,10 @@ object AppDiagnostics {
         message: String,
         level: DiagnosticLevel = DiagnosticLevel.INFO,
     ) {
+        val alphaAllowedCategory = category == "cnb-api" ||
+            (category == "avatar" && level != DiagnosticLevel.INFO)
         if (!BuildConfig.DEBUG &&
-            !(BuildConfig.CNB_ALPHA_API_DIAGNOSTICS &&
-                (category == "cnb-api" || category == "avatar"))
+            !(BuildConfig.CNB_ALPHA_API_DIAGNOSTICS && alphaAllowedCategory)
         ) return
         val safeMessage = sanitize(message)
         val entry = DiagnosticEntry(
