@@ -11,11 +11,15 @@ val DefaultNpcRepositoryPaths = listOf("cnb/feedback", "npc/CodeBuddy", "npc/hok
 data class NpcStarredRepo(
     val path: String = "",
     val description: String? = null,
+    val visibility: String? = null,
     @SerialName("visibility_level") val visibilityLevel: String? = null,
     @SerialName("default_branch") val defaultBranch: String? = null,
     val owner: User? = null,
     val group: Group? = null,
-)
+) {
+    val isSecretRepository: Boolean
+        get() = (visibilityLevel ?: visibility).equals("Secret", ignoreCase = true)
+}
 
 /** 仓库公开配置中的 NPC 角色；name 同时是评论中括号内的调用参数。 */
 data class NpcRole(

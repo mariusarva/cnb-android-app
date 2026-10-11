@@ -4,6 +4,8 @@ import android.app.Application
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.SvgDecoder
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import top.maimaioo.cnbapp.android.auth.InstallationIdStore
 import top.maimaioo.cnbapp.android.auth.OAuthManager
 import top.maimaioo.cnbapp.android.data.local.TokenStore
@@ -11,6 +13,7 @@ import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.network.ApiClient
 import top.maimaioo.cnbapp.android.network.UpdateApiClient
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
+import top.maimaioo.cnbapp.android.repository.SharedPreferencesNpcSettingsCache
 import top.maimaioo.cnbapp.android.repository.UpdateRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +29,17 @@ class CNBApplication : Application(), ImageLoaderFactory {
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
+        .memoryCache {
+            MemoryCache.Builder(this)
+                .maxSizePercent(0.15)
+                .build()
+        }
+        .diskCache {
+            DiskCache.Builder()
+                .directory(cacheDir.resolve("coil_image_cache"))
+                .maxSizeBytes(48L * 1024 * 1024)
+                .build()
+        }
         .components {
             add(SvgDecoder.Factory())
         }
@@ -59,7 +73,10 @@ class CNBApplication : Application(), ImageLoaderFactory {
             credentialStore = tokenStore,
             installationIdProvider = installationIdStore,
         )
-        apiRepository = CNBApiRepository(ApiClient.create(tokenStore, oauthManager))
+        apiRepository = CNBApiRepository(
+            ApiClient.create(tokenStore, oauthManager),
+            SharedPreferencesNpcSettingsCache(this),
+        )
         updateRepository = UpdateRepository(
             api = UpdateApiClient.create(),
             installationIdProvider = installationIdStore,

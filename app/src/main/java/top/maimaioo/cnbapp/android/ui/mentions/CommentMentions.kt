@@ -76,7 +76,8 @@ fun commentMentionCandidates(entries: List<NpcRepositoryEntry>): List<CommentMen
 /** 用户昵称只用于显示与筛选，正文始终使用 CNB username。 */
 fun userCommentMentionCandidates(users: List<User>): List<CommentMentionCandidate> = users
     .filter { isValidCommentUsername(it.username) }
-    .distinctBy { it.username.lowercase(Locale.ROOT) }
+    .associateByTo(linkedMapOf()) { it.username.lowercase(Locale.ROOT) }
+    .values
     .map { user ->
         val name = user.nickname.ifBlank { user.name }.ifBlank { user.username }
         CommentMentionCandidate(

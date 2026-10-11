@@ -17,14 +17,44 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import java.net.URLEncoder
+import java.util.LinkedHashMap
 
 private const val CNB_WEB_BASE_URL = "https://cnb.cool"
+private const val FAILED_AVATAR_RETRY_DELAY_MILLIS = 2 * 60 * 1_000L
+private const val MAX_TRACKED_FAILED_AVATARS = 256
+
+private object AvatarFailureBackoff {
+    private val retryAfterByUrl = LinkedHashMap<String, Long>()
+
+    @Synchronized
+    fun isBlocked(url: String): Boolean {
+        val now = System.nanoTime() / 1_000_000L
+        val retryAt = retryAfterByUrl[url] ?: return false
+        if (retryAt <= now) {
+            retryAfterByUrl.remove(url)
+            return false
+        }
+        return true
+    }
+
+    @Synchronized
+    fun recordFailure(url: String) {
+        val now = System.nanoTime() / 1_000_000L
+        retryAfterByUrl[url] = now + FAILED_AVATAR_RETRY_DELAY_MILLIS
+        while (retryAfterByUrl.size > MAX_TRACKED_FAILED_AVATARS) {
+            retryAfterByUrl.remove(retryAfterByUrl.keys.first())
+        }
+    }
+}
 
 /** 生成 CNB 当前使用的用户/组织 Logo 地址。 */
 fun cnbLogoUrl(path: String?, size: String = "l"): String? {
@@ -60,40 +90,58 @@ fun CnbAvatar(
     logoSize: String = "l",
     useLogoFallback: Boolean = true,
 ) {
+    val context = LocalContext.current
     val explicitModel = remember(avatarUrl) { normalizeCnbImageUrl(avatarUrl) }
     val fallbackModel = remember(identityPath, logoSize, useLogoFallback) {
         if (useLogoFallback) cnbLogoUrl(identityPath, logoSize) else null
     }
-    var useFallback by remember(explicitModel, fallbackModel) { mutableStateOf(false) }
+    var useFallback by remember(explicitModel, fallbackModel) {
+        mutableStateOf(explicitModel?.let(AvatarFailureBackoff::isBlocked) == true)
+    }
     val model = if (!useFallback) explicitModel ?: fallbackModel else fallbackModel
-
-    LaunchedEffect(model) {
-        if (model != null) {
-            AppDiagnostics.record("avatar", "开始加载头像来源=${imageReferenceSummary(model)}")
+    val requestBlocked = remember(model) { model?.let(AvatarFailureBackoff::isBlocked) == true }
+    val request = remember(model, context) {
+        model?.let {
+            ImageRequest.Builder(context)
+                .data(it)
+                .memoryCachePolicy(CachePolicy.ENABLED)
+                .diskCachePolicy(CachePolicy.ENABLED)
+                .networkCachePolicy(CachePolicy.ENABLED)
+                .build()
         }
     }
 
-    if (model == null) {
+    LaunchedEffect(model) {
+        if (model != null && !requestBlocked) {
+            AppDiagnostics.record("avatar", "开始加载头像 来源=${imageReferenceSummary(model)}")
+        } else if (model != null) {
+            AppDiagnostics.record("avatar", "头像处于短时失败退避，跳过重复请求 来源=${imageReferenceSummary(model)}")
+        }
+    }
+
+    if (model == null || requestBlocked) {
         AvatarPlaceholder(displayName, modifier)
     } else {
         SubcomposeAsyncImage(
-            model = model,
+            model = requireNotNull(request),
             contentDescription = if (displayName.isBlank()) "头像" else "${displayName}头像",
             modifier = modifier.clip(CircleShape),
             contentScale = ContentScale.Crop,
-            onLoading = {
-                AppDiagnostics.record("avatar", "头像请求进行中")
-            },
-            onSuccess = {
-                AppDiagnostics.record("avatar", "头像加载成功")
+            onSuccess = { state ->
+                AppDiagnostics.record("avatar", "头像加载成功 来源=${state.result.dataSource}")
             },
             onError = { error ->
+                model?.let(AvatarFailureBackoff::recordFailure)
+                val status = Regex("\\bHTTP\\s+(\\d{3})\\b", RegexOption.IGNORE_CASE)
+                    .find(error.result.throwable.message.orEmpty())
+                    ?.groupValues
+                    ?.getOrNull(1)
                 AppDiagnostics.record(
                     "avatar",
-                    "图片加载失败 error=${error.result.throwable::class.java.simpleName}",
+                    "图片加载失败 error=${error.result.throwable::class.java.simpleName} http=${status ?: "unknown"}",
                     DiagnosticLevel.WARN,
                 )
-                if (!useFallback && explicitModel != null && fallbackModel != null) {
+                if (!useFallback && explicitModel != null) {
                     useFallback = true
                 }
             },

@@ -16,9 +16,12 @@ import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 /**
  * CNB 数据仓库：对 API 服务做轻量封装，统一 IO 线程调度。
  */
-class CNBApiRepository(private val api: CNBApiService) {
+class CNBApiRepository(
+    private val api: CNBApiService,
+    npcSettingsCache: NpcSettingsCache = InMemoryNpcSettingsCache(),
+) {
 
-    val npcCatalog = NpcCatalogRepository(api)
+    val npcCatalog = NpcCatalogRepository(api, npcSettingsCache)
 
     private val currentUserRequest = CachedRequest<User>(ACCOUNT_CACHE_TTL_NANOS)
     private val reposRequest = CachedRequest<List<Repo>>(ACCOUNT_CACHE_TTL_NANOS)

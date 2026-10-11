@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,7 +35,8 @@ class UserMentionsViewModel(
     private val _state = MutableStateFlow(UserMentionsState())
     val state: StateFlow<UserMentionsState> = _state.asStateFlow()
 
-    private val userCache = LinkedHashMap<String, User>(LOOKUP_CACHE_SIZE, 0.75f, true)
+    private val userCache = LinkedHashMap<String, CachedMentionUser>(LOOKUP_CACHE_SIZE, 0.75f, true)
+    private val lookupExpiryJobs = mutableMapOf<String, Job>()
     private var currentUserJob: Job? = null
     private var lookupJob: Job? = null
     private var lastRequestAt = 0L
@@ -49,7 +51,11 @@ class UserMentionsViewModel(
                 if (user.username.isNotBlank()) {
                     _state.value = _state.value.copy(
                         currentUser = user,
-                        users = mergeUsers(user, _state.value.users),
+                        users = mergeUsers(
+                            _state.value.users,
+                            userCache.values.map(CachedMentionUser::user),
+                            listOf(user),
+                        ),
                     )
                 }
             } catch (cancelled: CancellationException) {
@@ -62,7 +68,7 @@ class UserMentionsViewModel(
 
     /**
      * 精确查找一个用户名。输入变化不会自动发请求；新查找会取消上一次未完成的请求。
-     * 查询结果按用户名缓存，缓存上限为 30 个成功结果。
+     * 查询结果按用户名缓存，最多保留 30 个且五分钟后重新查询。
      */
     fun search(username: String) {
         val query = username.trim()
@@ -78,10 +84,18 @@ class UserMentionsViewModel(
         }
 
         val key = query.lowercase(Locale.ROOT)
-        userCache[key]?.let { cached ->
-            _state.value = _state.value.copy(
-                users = mergeUsers(_state.value.currentUser, _state.value.users + cached),
-            )
+        val now = SystemClock.elapsedRealtime()
+        val expiredKeys = userCache.entries
+            .filter { now - it.value.cachedAtMillis >= LOOKUP_CACHE_TTL_MILLIS }
+            .map { it.key }
+        expiredKeys.forEach { expiredKey ->
+            userCache.remove(expiredKey)
+            lookupExpiryJobs.remove(expiredKey)?.cancel()
+        }
+        _state.value = _state.value.copy(
+            users = mergeUsers(_state.value.users, userCache.values.map(CachedMentionUser::user)),
+        )
+        userCache[key]?.let {
             return
         }
 
@@ -92,13 +106,17 @@ class UserMentionsViewModel(
                 _state.value = _state.value.copy(lookupLoading = true, lookupError = null)
                 lastRequestAt = SystemClock.elapsedRealtime()
                 val user = repository.getUser(query)
-                userCache[key] = user
+                val cachedUser = CachedMentionUser(user, SystemClock.elapsedRealtime())
+                userCache[key] = cachedUser
+                scheduleLookupExpiry(key, cachedUser)
                 while (userCache.size > LOOKUP_CACHE_SIZE) {
-                    userCache.remove(userCache.entries.first().key)
+                    val oldestKey = userCache.entries.first().key
+                    userCache.remove(oldestKey)
+                    lookupExpiryJobs.remove(oldestKey)?.cancel()
                 }
                 if (_state.value.lookupQuery == query) {
                     _state.value = _state.value.copy(
-                        users = mergeUsers(_state.value.currentUser, userCache.values.toList()),
+                        users = mergeUsers(_state.value.users, userCache.values.map(CachedMentionUser::user)),
                         lookupLoading = false,
                         lookupError = null,
                     )
@@ -128,6 +146,8 @@ class UserMentionsViewModel(
         currentUserJob = null
         lookupJob = null
         userCache.clear()
+        lookupExpiryJobs.values.forEach { it.cancel() }
+        lookupExpiryJobs.clear()
         lastRequestAt = 0L
         retryAllowedAt = 0L
         _state.value = UserMentionsState()
@@ -136,6 +156,7 @@ class UserMentionsViewModel(
     override fun onCleared() {
         currentUserJob?.cancel()
         lookupJob?.cancel()
+        lookupExpiryJobs.values.forEach { it.cancel() }
         super.onCleared()
     }
 
@@ -146,10 +167,31 @@ class UserMentionsViewModel(
         if (waitMillis > 0L) delay(waitMillis)
     }
 
-    private fun mergeUsers(current: User?, users: List<User>): List<User> =
-        listOfNotNull(current).plus(users)
+    private fun scheduleLookupExpiry(key: String, cachedUser: CachedMentionUser) {
+        lookupExpiryJobs.remove(key)?.cancel()
+        lookupExpiryJobs[key] = viewModelScope.launch {
+            val expiryJob = currentCoroutineContext()[Job]
+            delay(LOOKUP_CACHE_TTL_MILLIS)
+            if (userCache[key] == cachedUser) {
+                userCache.remove(key)
+                _state.value = _state.value.copy(
+                    users = _state.value.users.filterNot {
+                        it.username.equals(cachedUser.user.username, ignoreCase = true)
+                    },
+                )
+            }
+            if (lookupExpiryJobs[key] === expiryJob) lookupExpiryJobs.remove(key)
+        }
+    }
+
+    private fun mergeUsers(vararg groups: Iterable<User>): List<User> {
+        val usersByUsername = linkedMapOf<String, User>()
+        groups.asSequence()
+            .flatten()
             .filter { isValidCommentUsername(it.username) }
-            .distinctBy { it.username.lowercase(Locale.ROOT) }
+            .forEach { usersByUsername[it.username.lowercase(Locale.ROOT)] = it }
+        return usersByUsername.values.toList()
+    }
 
     private fun lookupErrorMessage(error: Exception): String = when {
         error is HttpException && error.code() == 404 -> "未找到该用户"
@@ -167,7 +209,10 @@ class UserMentionsViewModelFactory(
         UserMentionsViewModel(repository) as T
 }
 
+private data class CachedMentionUser(val user: User, val cachedAtMillis: Long)
+
 private const val LOOKUP_CACHE_SIZE = 30
+private const val LOOKUP_CACHE_TTL_MILLIS = 5L * 60 * 1_000
 private const val MINIMUM_REQUEST_INTERVAL_MILLIS = 3_000L
 private const val DEFAULT_RATE_LIMIT_DELAY_MILLIS = 30_000L
 private const val HTTP_TOO_MANY_REQUESTS = 429

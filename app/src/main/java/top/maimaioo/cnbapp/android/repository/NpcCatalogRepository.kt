@@ -15,6 +15,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
@@ -27,8 +30,12 @@ import top.maimaioo.cnbapp.android.data.model.NpcRole
 import top.maimaioo.cnbapp.android.network.CNBApiService
 
 /** 收藏目录与 NPC 配置共用串行请求节奏，避免打开评论输入框时集中请求触发限流。 */
-class NpcCatalogRepository(private val api: CNBApiService) {
+class NpcCatalogRepository(
+    private val api: CNBApiService,
+    private val settingsCache: NpcSettingsCache = InMemoryNpcSettingsCache(),
+) {
     private val lock = Any()
+    private val json = Json { ignoreUnknownKeys = true }
     private val mutableState = MutableStateFlow(NpcCatalogState(entries = defaultEntries()))
     val state: StateFlow<NpcCatalogState> = mutableState.asStateFlow()
     private var generation = 0L
@@ -68,7 +75,7 @@ class NpcCatalogRepository(private val api: CNBApiService) {
         }
 
         try {
-            loadCatalog(requestGeneration)
+            loadCatalog(requestGeneration, force)
         } finally {
             // clear() 后的新会话可能已开始另一轮加载，旧请求不能改写其状态。
             synchronized(lock) {
@@ -96,7 +103,7 @@ class NpcCatalogRepository(private val api: CNBApiService) {
         oldJob?.cancel()
     }
 
-    private suspend fun loadCatalog(requestGeneration: Long) {
+    private suspend fun loadCatalog(requestGeneration: Long, force: Boolean) {
         val previous = synchronized(lock) {
             ensureCurrent(requestGeneration)
             mutableState.value.entries.associateBy { it.path.catalogKey() }
@@ -132,17 +139,24 @@ class NpcCatalogRepository(private val api: CNBApiService) {
                     repos.forEach { repo ->
                         val path = repo.path.validRepositoryPath() ?: return@forEach
                         val key = path.catalogKey()
-                        if (repo.visibilityLevel.equals("Secret", ignoreCase = true)) {
+                        if (repo.isSecretRepository) {
                             hiddenPaths += key
                             entries.remove(key)
+                            settingsCache.remove(path)
                         } else if (key !in hiddenPaths) {
                             val cached = previous[key]
+                            val savedSettings = readCachedSettings(path)
+                            val defaultBranch = repo.defaultBranch?.validBranchName()
+                                ?: cached?.defaultBranch
+                                ?: savedSettings?.defaultBranch
+                            val sameBranch = repo.defaultBranch?.validBranchName()
+                                ?.let { it == cached?.defaultBranch } ?: true
                             entries[key] = NpcRepositoryEntry(
                                 path = entries[key]?.path ?: path,
                                 description = repo.description,
-                                roles = cached?.roles.orEmpty(),
-                                defaultRole = cached?.defaultRole,
-                                defaultBranch = repo.defaultBranch?.validBranchName() ?: cached?.defaultBranch,
+                                roles = if (sameBranch) cached?.roles.orEmpty() else emptyList(),
+                                defaultRole = if (sameBranch) cached?.defaultRole else null,
+                                defaultBranch = defaultBranch,
                                 avatarUrl = repo.group?.avatar ?: repo.owner?.avatar ?: cached?.avatarUrl,
                                 avatarUsername = repo.owner?.username?.takeIf { repo.group == null }
                                     ?: cached?.avatarUsername,
@@ -176,19 +190,36 @@ class NpcCatalogRepository(private val api: CNBApiService) {
 
             for ((key, entry) in entries.toMap()) {
                 currentCoroutineContext().ensureActive()
+                val staleSettings = readCachedSettings(entry.path)
+                if (staleSettings != null && settingsMatchBranch(staleSettings, entry)) {
+                    entries[key] = applySettings(entry, staleSettings)
+                    publish(requestGeneration, entries.values.toList(), problems)
+                }
                 val updated = try {
-                    readRepositoryConfiguration(requestGeneration, entry)
+                    readRepositoryConfiguration(requestGeneration, entry, force, problems)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (limited: CatalogRateLimited) {
                     throw limited
                 } catch (error: HttpException) {
-                    if (error.code() == 404) problems.missingConfigurations++
-                    else problems.failedConfigurations++
-                    entry.copy(roles = emptyList(), defaultRole = null)
+                    if (error.code() == 404) {
+                        problems.missingConfigurations++
+                        writeCachedSettings(
+                            entry.path,
+                            CachedNpcSettings(
+                                defaultBranch = entry.defaultBranch,
+                                configurationFound = false,
+                                fetchedAtMillis = System.currentTimeMillis(),
+                            ),
+                        )
+                        entry.copy(roles = emptyList(), defaultRole = null)
+                    } else {
+                        problems.failedConfigurations++
+                        entries[key] ?: entry
+                    }
                 } catch (_: Exception) {
                     problems.failedConfigurations++
-                    entry.copy(roles = emptyList(), defaultRole = null)
+                    entries[key] ?: entry
                 }
                 entries[key] = updated
                 publish(requestGeneration, entries.values.toList(), problems)
@@ -216,7 +247,18 @@ class NpcCatalogRepository(private val api: CNBApiService) {
     private suspend fun readRepositoryConfiguration(
         requestGeneration: Long,
         entry: NpcRepositoryEntry,
+        force: Boolean,
+        problems: CatalogProblems,
     ): NpcRepositoryEntry {
+        val cached = readCachedSettings(entry.path)
+        val now = System.currentTimeMillis()
+        if (!force && cached != null && settingsMatchBranch(cached, entry) &&
+            isSettingsCacheFresh(cached.fetchedAtMillis, now)
+        ) {
+            if (!cached.configurationFound) problems.missingConfigurations++
+            return applySettings(entry, cached)
+        }
+
         val response = request(requestGeneration) {
             // 省略 ref，让服务端按仓库默认分支解析，支持非 main 的 NPC 仓库。
             api.getContentsAtPath(entry.path, ".cnb/settings.yml")
@@ -230,8 +272,47 @@ class NpcCatalogRepository(private val api: CNBApiService) {
             encoded
         }
         require(source.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES)
-        return parseNpcSettings(source, entry)
+        val settings = parseNpcSettings(source, entry).copy(
+            defaultBranch = entry.defaultBranch,
+            fetchedAtMillis = System.currentTimeMillis(),
+        )
+        writeCachedSettings(entry.path, settings)
+        return applySettings(entry, settings)
     }
+
+    private fun readCachedSettings(repositoryPath: String): CachedNpcSettings? {
+        val serialized = settingsCache.read(repositoryPath) ?: return null
+        return try {
+            json.decodeFromString<CachedNpcSettings>(serialized)
+        } catch (_: SerializationException) {
+            null
+        } catch (_: IllegalArgumentException) {
+            null
+        }
+    }
+
+    private fun writeCachedSettings(repositoryPath: String, settings: CachedNpcSettings) {
+        settingsCache.write(repositoryPath, json.encodeToString(settings))
+    }
+
+    private fun applySettings(entry: NpcRepositoryEntry, settings: CachedNpcSettings): NpcRepositoryEntry {
+        val roles = if (settings.configurationFound) {
+            settings.roles.map { role ->
+                NpcRole(
+                    name = role.name,
+                    slogan = role.slogan,
+                    avatarUrl = resolveNpcAvatarUrl(entry.path, entry.defaultBranch, role.avatarSource),
+                )
+            }
+        } else {
+            emptyList()
+        }
+        val defaultRole = settings.defaultRole?.takeIf { name -> roles.any { it.name == name } }
+        return entry.copy(roles = roles, defaultRole = defaultRole)
+    }
+
+    private fun settingsMatchBranch(settings: CachedNpcSettings, entry: NpcRepositoryEntry): Boolean =
+        settings.defaultBranch == entry.defaultBranch
 
     private suspend fun <T> request(requestGeneration: Long, action: suspend () -> T): T {
         while (true) {
@@ -339,7 +420,7 @@ private fun resolveNpcAvatarUrl(repoPath: String, defaultBranch: String?, source
 }
 
 /** 只加载 YAML 标准值，禁止通过仓库配置构造任意 Java 对象。 */
-private fun parseNpcSettings(source: String, entry: NpcRepositoryEntry): NpcRepositoryEntry {
+private fun parseNpcSettings(source: String, entry: NpcRepositoryEntry): CachedNpcSettings {
     val options = LoaderOptions().apply {
         codePointLimit = MAX_CONFIG_BYTES
         maxAliasesForCollections = 30
@@ -354,26 +435,27 @@ private fun parseNpcSettings(source: String, entry: NpcRepositoryEntry): NpcRepo
             val role = value as? Map<*, *> ?: return@mapNotNull null
             val name = (role["name"] as? String)?.validRoleName() ?: return@mapNotNull null
             val avatar = role["avatar"] as? Map<*, *>
-            NpcRole(
+            CachedNpcRole(
                 name = name,
                 slogan = (role["slogan"] as? String)?.trim()?.takeIf(String::isNotEmpty),
-                avatarUrl = resolveNpcAvatarUrl(
-                    repoPath = entry.path,
-                    defaultBranch = entry.defaultBranch,
-                    source = avatar?.get("src") as? String,
-                ),
+                avatarSource = (avatar?.get("src") as? String)
+                    ?.takeIf { resolveNpcAvatarUrl(entry.path, entry.defaultBranch, it) != null },
             )
         }
-        .distinctBy(NpcRole::name)
+        .distinctBy(CachedNpcRole::name)
     val defaultRole = (npc?.get("defaultRole") as? String)?.validRoleName()
         ?.takeIf { name -> roles.any { it.name == name } }
-    return entry.copy(roles = roles, defaultRole = defaultRole)
+    return CachedNpcSettings(roles = roles, defaultRole = defaultRole)
 }
 
 private fun encodeWebPathSegment(value: String): String =
     URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
 
 private fun monotonicMillis() = System.nanoTime() / 1_000_000L
+
+private fun isSettingsCacheFresh(fetchedAtMillis: Long, nowMillis: Long): Boolean =
+    fetchedAtMillis > 0L && nowMillis >= fetchedAtMillis &&
+        nowMillis - fetchedAtMillis < SETTINGS_CACHE_TTL_MILLIS
 
 private fun retryAfterMillis(value: String?): Long {
     value?.trim()?.toLongOrNull()?.takeIf { it >= 0 }?.let { seconds ->
@@ -393,7 +475,8 @@ private fun retryAfterMillis(value: String?): Long {
 
 private const val PAGE_SIZE = 100
 private const val MAX_PAGE_COUNT = 1_000
-private const val CACHE_TTL_MILLIS = 30L * 60 * 1_000
+private const val CACHE_TTL_MILLIS = 12L * 60 * 60 * 1_000
+private const val SETTINGS_CACHE_TTL_MILLIS = 30L * 24 * 60 * 60 * 1_000
 private const val MIN_REFRESH_INTERVAL_MILLIS = 30_000L
 private const val FAILURE_RETRY_MILLIS = 60_000L
 private const val REQUEST_INTERVAL_MILLIS = 500L
