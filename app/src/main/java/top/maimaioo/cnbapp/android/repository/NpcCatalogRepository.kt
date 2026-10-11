@@ -45,7 +45,7 @@ class NpcCatalogRepository(
     private var retryAfterAt = 0L
     private var nextRequestAt = 0L
 
-    /** 成功目录保留 30 分钟；显式刷新也受最小间隔和服务端 Retry-After 约束。 */
+    /** 成功目录在进程内保留 12 小时；显式刷新仍受最小间隔和服务端 Retry-After 约束。 */
     suspend fun load(force: Boolean = false) = withContext(Dispatchers.IO) {
         val currentJob = currentCoroutineContext()[Job]
         val requestGeneration = synchronized(lock) {
@@ -87,7 +87,7 @@ class NpcCatalogRepository(
         }
     }
 
-    /** 登出或切换账号时取消在途请求，连同缓存、失败退避与候选内容一起清空。 */
+    /** 登出或切换账号时取消在途请求并清空目录状态，公开配置磁盘缓存仍可复用。 */
     fun clear() {
         val oldJob = synchronized(lock) {
             generation++
