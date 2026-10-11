@@ -12,6 +12,7 @@ data class NpcStarredRepo(
     val path: String = "",
     val description: String? = null,
     @SerialName("visibility_level") val visibilityLevel: String? = null,
+    @SerialName("default_branch") val defaultBranch: String? = null,
     val owner: User? = null,
     val group: Group? = null,
 )
@@ -20,6 +21,8 @@ data class NpcStarredRepo(
 data class NpcRole(
     val name: String,
     val slogan: String? = null,
+    /** 配置中 avatar.src 解析后的地址；不可用时回退到仓库头像。 */
+    val avatarUrl: String? = null,
 )
 
 data class NpcRepositoryEntry(
@@ -27,6 +30,7 @@ data class NpcRepositoryEntry(
     val description: String? = null,
     val roles: List<NpcRole> = emptyList(),
     val defaultRole: String? = null,
+    val defaultBranch: String? = null,
     val avatarUrl: String? = null,
     val avatarUsername: String? = null,
     val avatarGroupPath: String? = null,

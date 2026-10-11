@@ -1,6 +1,8 @@
 package top.maimaioo.cnbapp.android.repository
 
 import java.text.SimpleDateFormat
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.util.Locale
 import java.util.TimeZone
 import kotlinx.coroutines.CancellationException
@@ -17,6 +19,7 @@ import org.yaml.snakeyaml.LoaderOptions
 import org.yaml.snakeyaml.Yaml
 import org.yaml.snakeyaml.constructor.SafeConstructor
 import retrofit2.HttpException
+import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.data.model.DefaultNpcRepositoryPaths
 import top.maimaioo.cnbapp.android.data.model.NpcCatalogState
 import top.maimaioo.cnbapp.android.data.model.NpcRepositoryEntry
@@ -139,6 +142,7 @@ class NpcCatalogRepository(private val api: CNBApiService) {
                                 description = repo.description,
                                 roles = cached?.roles.orEmpty(),
                                 defaultRole = cached?.defaultRole,
+                                defaultBranch = repo.defaultBranch?.validBranchName() ?: cached?.defaultBranch,
                                 avatarUrl = repo.group?.avatar ?: repo.owner?.avatar ?: cached?.avatarUrl,
                                 avatarUsername = repo.owner?.username?.takeIf { repo.group == null }
                                     ?: cached?.avatarUsername,
@@ -226,26 +230,7 @@ class NpcCatalogRepository(private val api: CNBApiService) {
             encoded
         }
         require(source.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES)
-        val options = LoaderOptions().apply {
-            codePointLimit = MAX_CONFIG_BYTES
-            maxAliasesForCollections = 30
-            nestingDepthLimit = 30
-            isAllowDuplicateKeys = false
-        }
-        // 仅加载 YAML 标准值，禁止通过仓库配置构造任意 Java 对象。
-        val root = Yaml(SafeConstructor(options)).load<Any?>(source) as? Map<*, *>
-        val npc = root?.get("npc") as? Map<*, *>
-        val roles = (npc?.get("roles") as? List<*>)
-            .orEmpty()
-            .mapNotNull { value ->
-                val role = value as? Map<*, *> ?: return@mapNotNull null
-                val name = (role["name"] as? String)?.validRoleName() ?: return@mapNotNull null
-                NpcRole(name, (role["slogan"] as? String)?.trim()?.takeIf(String::isNotEmpty))
-            }
-            .distinctBy(NpcRole::name)
-        val defaultRole = (npc?.get("defaultRole") as? String)?.validRoleName()
-            ?.takeIf { name -> roles.any { it.name == name } }
-        return entry.copy(roles = roles, defaultRole = defaultRole)
+        return parseNpcSettings(source, entry)
     }
 
     private suspend fun <T> request(requestGeneration: Long, action: suspend () -> T): T {
@@ -324,6 +309,69 @@ private fun String.validRepositoryPath(): String? = trim().trim('/').takeIf { pa
 private fun String.validRoleName(): String? = trim().takeIf { name ->
     name.isNotEmpty() && name.length <= 128 && name.none { it.isISOControl() || it in "()@" }
 }
+
+private fun String.validBranchName(): String? = trim().takeIf { branch ->
+    branch.isNotEmpty() && branch.length <= 256 && branch.none {
+        it.isWhitespace() || it.isISOControl() || it in "?#%\\"
+    }
+}
+
+/** 将 settings.yml 中的 avatar.src 解析为当前仓库默认分支上的原始文件地址。 */
+private fun resolveNpcAvatarUrl(repoPath: String, defaultBranch: String?, source: String?): String? {
+    val normalized = source?.trim()?.takeIf(String::isNotEmpty) ?: return null
+    if (normalized.startsWith("//")) return "https:$normalized"
+    if (normalized.startsWith("http://") || normalized.startsWith("https://")) return normalized
+
+    val filePath = normalized.trimStart('/')
+    val pathSegments = filePath.split('/')
+    if (pathSegments.isEmpty() || pathSegments.any { segment ->
+            segment.isEmpty() || segment == "." || segment == ".." || segment.any {
+                it.isWhitespace() || it.isISOControl() || it in "?#%\\"
+            }
+        }) return null
+    val branch = (defaultBranch ?: "main").validBranchName() ?: return null
+    val repoSegments = repoPath.trim('/').split('/')
+    if (repoSegments.any { it.isEmpty() || it == "." || it == ".." }) return null
+    val encodedRepo = repoSegments.joinToString("/") { encodeWebPathSegment(it) }
+    val encodedBranch = branch.split('/').joinToString("/") { encodeWebPathSegment(it) }
+    val encodedPath = pathSegments.joinToString("/") { encodeWebPathSegment(it) }
+    return "${BuildConfig.CNB_WEB_BASE_URL.trimEnd('/')}/$encodedRepo/-/git/raw/$encodedBranch/$encodedPath"
+}
+
+/** 只加载 YAML 标准值，禁止通过仓库配置构造任意 Java 对象。 */
+private fun parseNpcSettings(source: String, entry: NpcRepositoryEntry): NpcRepositoryEntry {
+    val options = LoaderOptions().apply {
+        codePointLimit = MAX_CONFIG_BYTES
+        maxAliasesForCollections = 30
+        nestingDepthLimit = 30
+        isAllowDuplicateKeys = false
+    }
+    val root = Yaml(SafeConstructor(options)).load<Any?>(source) as? Map<*, *>
+    val npc = root?.get("npc") as? Map<*, *>
+    val roles = (npc?.get("roles") as? List<*>)
+        .orEmpty()
+        .mapNotNull { value ->
+            val role = value as? Map<*, *> ?: return@mapNotNull null
+            val name = (role["name"] as? String)?.validRoleName() ?: return@mapNotNull null
+            val avatar = role["avatar"] as? Map<*, *>
+            NpcRole(
+                name = name,
+                slogan = (role["slogan"] as? String)?.trim()?.takeIf(String::isNotEmpty),
+                avatarUrl = resolveNpcAvatarUrl(
+                    repoPath = entry.path,
+                    defaultBranch = entry.defaultBranch,
+                    source = avatar?.get("src") as? String,
+                ),
+            )
+        }
+        .distinctBy(NpcRole::name)
+    val defaultRole = (npc?.get("defaultRole") as? String)?.validRoleName()
+        ?.takeIf { name -> roles.any { it.name == name } }
+    return entry.copy(roles = roles, defaultRole = defaultRole)
+}
+
+private fun encodeWebPathSegment(value: String): String =
+    URLEncoder.encode(value, StandardCharsets.UTF_8.name()).replace("+", "%20")
 
 private fun monotonicMillis() = System.nanoTime() / 1_000_000L
 

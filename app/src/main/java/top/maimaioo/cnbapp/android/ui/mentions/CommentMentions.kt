@@ -57,6 +57,10 @@ fun commentMentionCandidates(entries: List<NpcRepositoryEntry>): List<CommentMen
         dynamic.find { it.handle.equals(default.handle, ignoreCase = true) }
             ?: if (default.handle.equals("CodeBuddy", ignoreCase = true) && codeBuddyRepository != null) {
                 default.copy(
+                    targetHandle = codeBuddyRepository.targetHandle.takeIf { codeBuddyRepository.roles.isNotEmpty() }
+                        ?: default.targetHandle,
+                    roles = codeBuddyRepository.roles,
+                    defaultRole = codeBuddyRepository.defaultRole,
                     avatarUrl = codeBuddyRepository.avatarUrl,
                     avatarUsername = codeBuddyRepository.avatarUsername,
                     avatarGroupPath = codeBuddyRepository.avatarGroupPath ?: default.avatarGroupPath,

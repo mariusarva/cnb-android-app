@@ -137,7 +137,7 @@ fun CommentComposer(
                                             }
                                         }
                                     },
-                                    leadingIcon = { CommentMentionAvatar(candidate) },
+                                    leadingIcon = { CommentMentionAvatar(candidate, role.avatarUrl) },
                                     onClick = {
                                         onValueChange(
                                             insertCommentMention(
@@ -159,25 +159,8 @@ fun CommentComposer(
                                 )
                             }
                             matches.forEach { match ->
-                                DropdownMenuItem(
-                                    text = {
-                                        Column {
-                                            Text(match.displayName)
-                                            match.subtitle?.let {
-                                                Text(
-                                                    text = it,
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                            }
-                                        }
-                                    },
-                                    trailingIcon = {
-                                        Text(match.source, style = MaterialTheme.typography.labelSmall)
-                                    },
-                                    leadingIcon = {
-                                        if (match.isUser) CommentMentionAvatar(match)
-                                    },
+                                MentionCandidateItem(
+                                    candidate = match,
                                     onClick = {
                                         if (!match.isUser && match.targetHandle.contains('/')) {
                                             roleCandidateHandle = match.handle
@@ -244,10 +227,46 @@ fun CommentComposer(
 }
 
 @Composable
-private fun CommentMentionAvatar(candidate: CommentMentionCandidate) {
+private fun MentionCandidateItem(
+    candidate: CommentMentionCandidate,
+    onClick: () -> Unit,
+) {
+    val textContent: @Composable () -> Unit = {
+        Column {
+            Text(candidate.displayName)
+            candidate.subtitle?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+    val sourceContent: @Composable () -> Unit = {
+        Text(candidate.source, style = MaterialTheme.typography.labelSmall)
+    }
+    if (candidate.isUser) {
+        DropdownMenuItem(
+            text = textContent,
+            leadingIcon = { CommentMentionAvatar(candidate) },
+            trailingIcon = sourceContent,
+            onClick = onClick,
+        )
+    } else {
+        DropdownMenuItem(
+            text = textContent,
+            trailingIcon = sourceContent,
+            onClick = onClick,
+        )
+    }
+}
+
+@Composable
+private fun CommentMentionAvatar(candidate: CommentMentionCandidate, roleAvatarUrl: String? = null) {
     val username = if (candidate.isUser) candidate.handle else candidate.avatarUsername
     CnbAvatar(
-        avatarUrl = username?.let { cnbUserAvatarUrl(it) } ?: candidate.avatarUrl,
+        avatarUrl = username?.let { cnbUserAvatarUrl(it) } ?: roleAvatarUrl ?: candidate.avatarUrl,
         identityPath = if (candidate.isUser) null else candidate.avatarGroupPath,
         displayName = candidate.displayName,
         modifier = Modifier.size(28.dp),
