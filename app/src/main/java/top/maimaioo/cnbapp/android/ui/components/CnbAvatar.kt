@@ -34,7 +34,7 @@ import java.util.LinkedHashMap
 private const val CNB_WEB_BASE_URL = "https://cnb.cool"
 private const val FAILED_AVATAR_RETRY_DELAY_MILLIS = 2 * 60 * 1_000L
 private const val MAX_TRACKED_FAILED_AVATARS = 256
-private const val NPC_AVATAR_REQUEST_INTERVAL_MILLIS = 500L
+private const val NPC_AVATAR_REQUEST_INTERVAL_MILLIS = 250L
 private const val NPC_AVATAR_RATE_LIMIT_COOLDOWN_MILLIS = 60 * 1_000L
 
 private object AvatarFailureBackoff {
