@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -70,6 +71,8 @@ fun CommentComposer(
     var dismissed by remember(value) { mutableStateOf(false) }
     var roleCandidateHandle by remember(value) { mutableStateOf<String?>(null) }
     val roleCandidate = candidates.find { !it.isUser && it.handle == roleCandidateHandle }
+    val candidatesListState = rememberLazyListState()
+    val rolesListState = rememberLazyListState()
     val matches = remember(query, candidates) {
         if (query == null) emptyList() else candidates.filter { candidate ->
             candidate.handle.contains(query.handle, ignoreCase = true) ||
@@ -80,6 +83,9 @@ fun CommentComposer(
     val showCandidates = focused && enabled && !sending && !dismissed && query != null
     LaunchedEffect(showCandidates) {
         if (showCandidates) onMentionRequested()
+    }
+    LaunchedEffect(roleCandidateHandle) {
+        if (roleCandidate != null && roleCandidate.roles.isNotEmpty()) rolesListState.scrollToItem(0)
     }
 
     Surface(modifier = modifier, color = MaterialTheme.colorScheme.surface) {
@@ -110,6 +116,7 @@ fun CommentComposer(
                     }
                     LazyColumn(
                         modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
+                        state = if (roleCandidate != null) rolesListState else candidatesListState,
                     ) {
                         if (candidatesLoading) {
                             item(key = "candidates-loading") {
@@ -281,5 +288,6 @@ private fun CommentMentionAvatar(candidate: CommentMentionCandidate, roleAvatarU
         displayName = candidate.displayName,
         modifier = Modifier.size(28.dp),
         useLogoFallback = !candidate.isUser,
+        throttleNetworkRequests = roleAvatarUrl != null,
     )
 }

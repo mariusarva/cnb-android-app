@@ -23,6 +23,9 @@ import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import java.net.URLEncoder
@@ -31,6 +34,8 @@ import java.util.LinkedHashMap
 private const val CNB_WEB_BASE_URL = "https://cnb.cool"
 private const val FAILED_AVATAR_RETRY_DELAY_MILLIS = 2 * 60 * 1_000L
 private const val MAX_TRACKED_FAILED_AVATARS = 256
+private const val NPC_AVATAR_REQUEST_INTERVAL_MILLIS = 500L
+private const val NPC_AVATAR_RATE_LIMIT_COOLDOWN_MILLIS = 60 * 1_000L
 
 private object AvatarFailureBackoff {
     private val retryAfterByUrl = LinkedHashMap<String, Long>()
@@ -54,6 +59,45 @@ private object AvatarFailureBackoff {
             retryAfterByUrl.remove(retryAfterByUrl.keys.first())
         }
     }
+}
+
+/** NPC 仓库角色头像可能连续出现，限制请求启动频率并在遇到 429 后暂缓后续请求。 */
+private object NpcAvatarRequestThrottle {
+    private val mutex = Mutex()
+    private val stateLock = Any()
+    private var nextRequestAtMillis = 0L
+    private var rateLimitUntilMillis = 0L
+
+    suspend fun awaitRequestSlot() {
+        mutex.withLock {
+            while (true) {
+                val nextAllowedAt = synchronized(stateLock) {
+                    maxOf(nextRequestAtMillis, rateLimitUntilMillis)
+                }
+                val waitMillis = (nextAllowedAt - monotonicMillis()).coerceAtLeast(0)
+                if (waitMillis > 0) {
+                    delay(waitMillis)
+                } else {
+                    synchronized(stateLock) {
+                        nextRequestAtMillis = monotonicMillis() + NPC_AVATAR_REQUEST_INTERVAL_MILLIS
+                    }
+                    return@withLock
+                }
+            }
+        }
+    }
+
+    fun backoffAfterRateLimit() {
+        synchronized(stateLock) {
+            rateLimitUntilMillis = maxOf(
+                rateLimitUntilMillis,
+                monotonicMillis() + NPC_AVATAR_RATE_LIMIT_COOLDOWN_MILLIS,
+            )
+            nextRequestAtMillis = maxOf(nextRequestAtMillis, rateLimitUntilMillis)
+        }
+    }
+
+    private fun monotonicMillis(): Long = System.nanoTime() / 1_000_000L
 }
 
 /** 生成 CNB 当前使用的用户/组织 Logo 地址。 */
@@ -89,6 +133,7 @@ fun CnbAvatar(
     modifier: Modifier = Modifier.size(48.dp),
     logoSize: String = "l",
     useLogoFallback: Boolean = true,
+    throttleNetworkRequests: Boolean = false,
 ) {
     val context = LocalContext.current
     val explicitModel = remember(avatarUrl) { normalizeCnbImageUrl(avatarUrl) }
@@ -100,6 +145,10 @@ fun CnbAvatar(
     }
     val model = if (!useFallback) explicitModel ?: fallbackModel else fallbackModel
     val requestBlocked = remember(model) { model?.let(AvatarFailureBackoff::isBlocked) == true }
+    val shouldThrottleRequest = throttleNetworkRequests && model != null && model == explicitModel
+    var requestReady by remember(model, shouldThrottleRequest) {
+        mutableStateOf(!shouldThrottleRequest)
+    }
     val request = remember(model, context) {
         model?.let {
             ImageRequest.Builder(context)
@@ -111,15 +160,17 @@ fun CnbAvatar(
         }
     }
 
-    LaunchedEffect(model) {
+    LaunchedEffect(model, requestBlocked, shouldThrottleRequest) {
         if (model != null && !requestBlocked) {
+            if (shouldThrottleRequest) NpcAvatarRequestThrottle.awaitRequestSlot()
+            requestReady = true
             AppDiagnostics.record("avatar", "开始加载头像 来源=${imageReferenceSummary(model)}")
         } else if (model != null) {
             AppDiagnostics.record("avatar", "头像处于短时失败退避，跳过重复请求 来源=${imageReferenceSummary(model)}")
         }
     }
 
-    if (model == null || requestBlocked) {
+    if (model == null || requestBlocked || !requestReady) {
         AvatarPlaceholder(displayName, modifier)
     } else {
         SubcomposeAsyncImage(
@@ -136,6 +187,9 @@ fun CnbAvatar(
                     .find(error.result.throwable.message.orEmpty())
                     ?.groupValues
                     ?.getOrNull(1)
+                if (status == "429" && shouldThrottleRequest) {
+                    NpcAvatarRequestThrottle.backoffAfterRateLimit()
+                }
                 AppDiagnostics.record(
                     "avatar",
                     "图片加载失败 来源=${model?.let(::imageReferenceSummary) ?: "unknown"} " +
