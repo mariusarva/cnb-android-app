@@ -10,8 +10,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -29,7 +29,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,7 +70,6 @@ fun CommentComposer(
     var dismissed by remember(value) { mutableStateOf(false) }
     var roleCandidateHandle by remember(value) { mutableStateOf<String?>(null) }
     val roleCandidate = candidates.find { !it.isUser && it.handle == roleCandidateHandle }
-    val candidatesScrollState = key(roleCandidateHandle) { rememberScrollState() }
     val matches = remember(query, candidates) {
         if (query == null) emptyList() else candidates.filter { candidate ->
             candidate.handle.contains(query.handle, ignoreCase = true) ||
@@ -110,24 +108,27 @@ fun CommentComposer(
                             Icon(Icons.Default.Close, contentDescription = "关闭提及候选")
                         }
                     }
-                    Column(
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp)
-                            .verticalScroll(candidatesScrollState),
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 180.dp),
                     ) {
                         if (candidatesLoading) {
-                            Text("正在同步 NPC…", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
+                            item(key = "candidates-loading") {
+                                Text("正在同步 NPC…", modifier = Modifier.padding(16.dp), style = MaterialTheme.typography.bodySmall)
+                            }
                         }
                         candidatesError?.let { message ->
-                            Text(
-                                text = message,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
+                            item(key = "candidates-error") {
+                                Text(
+                                    text = message,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
                         val candidate = roleCandidate
                         if (candidate != null) {
-                            candidate.roles.forEach { role ->
+                            items(candidate.roles, key = { "role:${it.name}" }) { role ->
                                 DropdownMenuItem(
                                     text = {
                                         Column {
@@ -152,13 +153,18 @@ fun CommentComposer(
                             }
                         } else {
                             if (matches.isEmpty() && !candidatesLoading) {
-                                Text(
-                                    "暂无匹配，可输入完整用户名查找，或 Star NPC 仓库后刷新",
-                                    modifier = Modifier.padding(16.dp),
-                                    style = MaterialTheme.typography.bodySmall,
-                                )
+                                item(key = "no-matches") {
+                                    Text(
+                                        "暂无匹配，可输入完整用户名查找，或 Star NPC 仓库后刷新",
+                                        modifier = Modifier.padding(16.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
                             }
-                            matches.forEach { match ->
+                            items(
+                                matches,
+                                key = { "${if (it.isUser) "user" else "npc"}:${it.handle}:${it.source}" },
+                            ) { match ->
                                 MentionCandidateItem(
                                     candidate = match,
                                     onClick = {
@@ -176,16 +182,20 @@ fun CommentComposer(
                                 matches.none { it.isUser && it.handle.equals(username, ignoreCase = true) }
                             ) {
                                 val searching = userLookupLoading && userLookupQuery == username
-                                DropdownMenuItem(
-                                    text = { Text(if (searching) "正在查找 @$username…" else "查找用户 @$username") },
-                                    enabled = !searching,
-                                    onClick = { onSearchUser(username) },
-                                )
+                                item(key = "search-user:$username") {
+                                    DropdownMenuItem(
+                                        text = { Text(if (searching) "正在查找 @$username…" else "查找用户 @$username") },
+                                        enabled = !searching,
+                                        onClick = { onSearchUser(username) },
+                                    )
+                                }
                             }
                             if (userLookupQuery == username) {
                                 userLookupError?.let {
-                                    Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error,
-                                        style = MaterialTheme.typography.bodySmall)
+                                    item(key = "user-lookup-error:$username") {
+                                        Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error,
+                                            style = MaterialTheme.typography.bodySmall)
+                                    }
                                 }
                             }
                         }
