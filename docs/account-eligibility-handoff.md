@@ -90,3 +90,13 @@ adb shell am instrument -w -r \
 真实联调仍需可用联调地址和部署。本轮已收到后端协议 fixture 与分支/commit，但不能把原生产 URL 视为已部署账号功能。上线依赖仍包括存量安装资格的明确认领/迁移流程和旧客户端兼容期限。真实账号的新设备登录恢复、换账号、后台/前台资格撤销以及邀请码事务幂等需在真实服务上再次验证；不得据本轮 mock 声称已上线完成。
 
 CI 继续仅使用 Release / Alpha 通道；版本分配、发布元数据和 Tag 规则保持既有流程。本轮没有修改 `.cnb.yml` 或发布脚本，现有 APK 校验脚本仅接受 Alpha/Release 参数。APK URL、大小、SHA-256、包名、versionCode 及签名校验保持启用；本地 unsigned 产物不作为固定发布证书验证结果，最终 CI 与受控签名 APK 校验在推送后核对真实流水线证据。
+
+## Alpha 退出和切换账号死锁回归
+
+修复分支 `fix/alpha-account-switch` 从 `389ec0a` 创建。用户在新设备以无资格账号登录，点击“退出并切换账号”后发生 ANR。设备线程记录确认：主线程在 OAuth 清理持有凭据 monitor 时，同步响应会话失效通知并等待资格仓库 monitor；后台账号代次 collector 已持有资格仓库 monitor，又在读取登录态时等待凭据 monitor，两者互相等待。原设备测试在测试线程直接清除会话，未覆盖按钮在主线程触发的同步重入。
+
+`UpdateRepository` 的账号重置、取消清理和限流冷却恢复均改为先在仓库锁外读取登录态快照，再于仓库锁内核对账号代次后更新资格。取消和冷却恢复额外核对操作的重置代次，防止旧账号快照覆盖新账号资格。协议、凭据和邀请码处理规则不变。
+
+新增两项有界并发单测：凭据读取等待期间仓库 monitor 仍可取得；延迟的旧账号快照不能覆盖新账号已确认的资格。将新测试复制到修复前 `389ec0a` 的临时源码快照，执行 `testDebugUnitTest --tests top.maimaioo.cnbapp.android.repository.AccountResetConcurrencyTest`，两项都按预期失败；修复后两项通过。Alpha 和 Release 分别执行上文构建任务（Release 使用 clean），均为 207 项单测通过、lint 0 错误/16 项警告，Kotlin 编译及 Debug/unsigned Release 构建通过。`git diff --check` 通过。
+
+新增设备回归使用真实 Compose 点击“退出并切换账号”及登录按钮，循环三次无资格账号退出/重新授权，并同时运行后台账号代次重置；检查凭据、会话和旧资格清除、账号代次变化及认领页重新显示。OAuth 请求/轮询/撤销均由 test-only provider 拦截，假凭据不发送到生产服务。仍使用独立 `.eligibilitytest` 包，不清除日常 App 数据。当前 LG 设备首轮因屏幕锁定，8 项 Compose 场景未能取得页面而失败，3 项 APK 校验通过；已请求解锁，实际按钮设备回归待重跑。该阻塞不能计为设备验证通过。修复推送后的 CI 和设备重跑结果在交付消息提供。

@@ -3,18 +3,33 @@ package top.maimaioo.cnbapp.android.auth
 import android.content.Intent
 import android.content.SharedPreferences
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.printToLog
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -35,7 +50,10 @@ import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.network.CNBApiService
 import top.maimaioo.cnbapp.android.network.UpdateApiService
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
+import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
 import top.maimaioo.cnbapp.android.repository.UpdateRepository
+import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModelFactory
 
 /**
  * 真实 MainActivity 启动和账号守卫；仅独立 .eligibilitytest 包执行，绝不清理用户主包。
@@ -48,6 +66,10 @@ class AccountEligibilityStartupTest {
     private lateinit var fixture: UpdateFixture
     private var scenario: ActivityScenario<MainActivity>? = null
     private var installationIdToRestore: String? = null
+    private var originalOAuthProvider: OAuthProvider? = null
+    private var authScopeJob: Job? = null
+    private var generationResetScope: CoroutineScope? = null
+    private var generationResetJob: Job? = null
     private val npcRequests = AtomicInteger()
 
     @Before
@@ -91,6 +113,15 @@ class AccountEligibilityStartupTest {
     fun closeApplication() {
         scenario?.close()
         scenario = null
+        // 等待 Activity 的授权/撤销子任务退出后再恢复 provider，假 token 永不流入生产网络。
+        runBlocking {
+            authScopeJob?.join()
+            generationResetJob?.cancelAndJoin()
+        }
+        authScopeJob = null
+        generationResetJob = null
+        generationResetScope?.cancel()
+        generationResetScope = null
         if (::app.isInitialized) {
             app.stopNpcPreloading()
             installationIdToRestore?.let { previousId ->
@@ -99,6 +130,8 @@ class AccountEligibilityStartupTest {
             installationIdToRestore = null
             app.oauthManager.clearLocalSession()
             app.installationIdStore.clearAlphaInvitation()
+            originalOAuthProvider?.let { replaceOAuthProvider(it) }
+            originalOAuthProvider = null
         }
     }
 
@@ -197,6 +230,70 @@ class AccountEligibilityStartupTest {
     }
 
     @Test
+    fun unqualifiedAccountCanExitWithButtonAndAuthorizeAgainDuringConcurrentReset() {
+        val oauth = OAuthFixture(::fixtureToken)
+        originalOAuthProvider = replaceOAuthProvider(oauth)
+        assertTrue(fixture.grantedSessions.isEmpty())
+        authorize("a")
+        val resetCount = AtomicInteger()
+        val repository = app.updateRepository
+        generationResetScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        generationResetJob = generationResetScope!!.launch(start = CoroutineStart.UNDISPATCHED) {
+            app.oauthManager.accountGeneration.drop(1).collect {
+                // 与 Application 的后台代次订阅并行，覆盖主线程退出与后台重置同时发生。
+                repository.resetAccount()
+                resetCount.incrementAndGet()
+            }
+        }
+        launchActivity()
+
+        for ((index, account) in listOf("a", "b", "c").withIndex()) {
+            waitForText("邀请码")
+            composeRule.onNodeWithText("协作").assertDoesNotExist()
+            assertEquals(AlphaEligibilityState.Ineligible, repository.alphaEligibility.value)
+            assertRegistrationUsedAccountSession(account)
+            val generation = app.oauthManager.accountGeneration.value
+
+            // 使用真实点击和真实 AuthViewModel.logout，不以测试线程直接清除会话替代。
+            composeRule.onNodeWithText("退出并切换账号").assertIsEnabled().performClick()
+            waitForText("欢迎使用 CNB")
+            composeRule.onNodeWithText("使用 CNB 账号授权登录").assertIsEnabled()
+            composeRule.onNodeWithText("邀请码").assertDoesNotExist()
+            assertFalse(app.oauthManager.isLoggedIn)
+            assertNull(app.tokenStore.accessToken)
+            assertNull(app.tokenStore.refreshToken)
+            assertNull(app.tokenStore.readAccountSession())
+            assertEquals(AlphaEligibilityState.SignedOut, repository.alphaEligibility.value)
+            assertNull(repository.eligibleAccountGeneration.value)
+            assertEquals(generation + 1L, app.oauthManager.accountGeneration.value)
+            composeRule.waitUntil(timeoutMillis = 5_000L) { oauth.revocations.size >= (index + 1) * 2 }
+            oauth.revocations.takeLast(2).forEach {
+                assertEquals("account-session-$account", it.accountSession)
+                assertTrue(it.token.endsWith("-$account"))
+            }
+
+            oauth.nextAccount = listOf("b", "c", "d")[index]
+            oauth.authorizationReady = false
+            composeRule.onNodeWithText("使用 CNB 账号授权登录").performClick()
+            waitForText("选择一种方式完成授权")
+            composeRule.onNodeWithText("等待 CNB 授权").assertIsDisplayed()
+            assertEquals(index + 1, oauth.authorizationRequests.get())
+            assertFalse(app.oauthManager.isLoggedIn)
+            oauth.authorizationReady = true
+            waitForText("邀请码")
+            assertTrue(app.oauthManager.isLoggedIn)
+            assertEquals(generation + 2L, app.oauthManager.accountGeneration.value)
+            assertRegistrationUsedAccountSession(oauth.nextAccount)
+            assertEquals(AlphaEligibilityState.Ineligible, repository.alphaEligibility.value)
+            assertNull(repository.eligibleAccountGeneration.value)
+            composeRule.onNodeWithText("协作").assertDoesNotExist()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { resetCount.get() >= 6 }
+        assertEquals(6, oauth.revocations.size)
+        assertNull(app.installationIdStore.getAlphaInvitation())
+    }
+
+    @Test
     fun successfulCnbLoginWithProfileFailureShowsRecoveryWithoutInvitation() {
         app.oauthManager.persistToken(TokenResponse(
             accessToken = "cnb-fixture-access-a", refreshToken = "cnb-fixture-refresh-a",
@@ -237,16 +334,24 @@ class AccountEligibilityStartupTest {
     }
 
     private fun authorize(account: String) {
-        assertTrue(app.oauthManager.persistToken(TokenResponse(
-            accessToken = "cnb-fixture-access-$account", refreshToken = "cnb-fixture-refresh-$account",
-            expiresIn = 28_800L, tokenType = "bearer", scope = "account-profile:r",
-            accountSessionDelivery = AccountSessionDelivery.Available("account-session-$account", 3_600L),
-        )))
+        assertTrue(app.oauthManager.persistToken(fixtureToken(account)))
         app.updateRepository.resetAccount()
     }
 
+    private fun fixtureToken(account: String) = TokenResponse(
+        accessToken = "cnb-fixture-access-$account", refreshToken = "cnb-fixture-refresh-$account",
+        expiresIn = 28_800L, tokenType = "bearer", scope = "account-profile:r",
+        accountSessionDelivery = AccountSessionDelivery.Available("account-session-$account", 3_600L),
+    )
+
     private fun launchActivity() {
         scenario = ActivityScenario.launch(Intent(app, MainActivity::class.java))
+        if (originalOAuthProvider != null) {
+            scenario!!.onActivity { activity ->
+                authScopeJob = ViewModelProvider(activity, AuthViewModelFactory(app))[AuthViewModel::class.java]
+                    .viewModelScope.coroutineContext[Job]
+            }
+        }
     }
 
     private fun waitForText(text: String, substring: Boolean = false) {
@@ -274,12 +379,56 @@ class AccountEligibilityStartupTest {
         CNBApplication::class.java.getDeclaredField(name).apply { isAccessible = true }.set(app, value)
     }
 
+    /** 仅测试替换 OAuth 协议适配器，真实会话存储、MainActivity 和 logout 流程保持运行。 */
+    private fun replaceOAuthProvider(provider: OAuthProvider): OAuthProvider {
+        check(app.packageName.endsWith(".eligibilitytest"))
+        return OAuthManager::class.java.getDeclaredField("provider").apply { isAccessible = true }.let { field ->
+            val previous = field.get(app.oauthManager) as OAuthProvider
+            field.set(app.oauthManager, provider)
+            previous
+        }
+    }
+
     /** 只操作隔离测试包的真实加密 Store，不为生产代码增加测试入口。 */
     private fun installationPreferences(): SharedPreferences {
         check(app.packageName.endsWith(".eligibilitytest"))
         return InstallationIdStore::class.java.getDeclaredField("preferences")
             .apply { isAccessible = true }.get(app.installationIdStore) as SharedPreferences
     }
+
+    private class OAuthFixture(private val tokenForAccount: (String) -> TokenResponse) : OAuthProvider {
+        val authorizationRequests = AtomicInteger()
+        val revocations = CopyOnWriteArrayList<Revocation>()
+        @Volatile var nextAccount = "b"
+        @Volatile var authorizationReady = false
+
+        override fun requestDeviceAuthorization(): DeviceAuthorization {
+            val request = authorizationRequests.incrementAndGet()
+            return DeviceAuthorization(
+                userCode = "FIXTURE-$request", verificationUri = "https://auth.example/device",
+                verificationUriComplete = "https://auth.example/device?user_code=FIXTURE-$request",
+                expiresInSeconds = 600L, intervalSeconds = 1L,
+                transaction = OAuthTransaction.Broker("fixture-device-$request", "fixture-poll-$request"),
+            )
+        }
+
+        override fun pollDeviceToken(authorization: DeviceAuthorization): DeviceTokenResult =
+            if (authorizationReady) DeviceTokenResult.Authorized(tokenForAccount(nextAccount)) else DeviceTokenResult.Pending()
+
+        override fun cancelDeviceAuthorization(authorization: DeviceAuthorization) = Unit
+
+        override fun refreshToken(refreshToken: String): TokenResponse {
+            check(refreshToken.startsWith("cnb-fixture-refresh-"))
+            return tokenForAccount(refreshToken.removePrefix("cnb-fixture-refresh-"))
+        }
+
+        override fun revokeToken(token: String, tokenTypeHint: String, accountSessionToken: String?) {
+            check(token.startsWith("cnb-fixture-"))
+            revocations += Revocation(token, accountSessionToken)
+        }
+    }
+
+    private data class Revocation(val token: String, val accountSession: String?)
 
     private class UpdateFixture : UpdateApiService {
         val grantedSessions = CopyOnWriteArrayList<String>()

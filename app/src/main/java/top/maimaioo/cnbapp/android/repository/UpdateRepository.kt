@@ -110,7 +110,7 @@ class UpdateRepository(
     @Volatile private var resetGeneration = 0L
     @Volatile private var cooldownUntilMillis = 0L
     private var cooldownJob: Job? = null
-    private val _alphaEligibility = MutableStateFlow(initialEligibility())
+    private val _alphaEligibility = MutableStateFlow(readInitialEligibility().state)
     val alphaEligibility: StateFlow<AlphaEligibilityState> = _alphaEligibility.asStateFlow()
     private val _eligibleAccountGeneration = MutableStateFlow<Long?>(null)
     val eligibleAccountGeneration: StateFlow<Long?> = _eligibleAccountGeneration.asStateFlow()
@@ -119,8 +119,11 @@ class UpdateRepository(
 
     /** 登录、退出或切换账号时同步失效；旧请求即使迟到也不能重新放行账号。 */
     fun resetAccount() {
+        // 登录态读取会取得凭据锁。退出通知可能在该锁内同步重入此方法，不能反向持有仓库锁。
+        val account = readInitialEligibility()
         val jobs = synchronized(stateLock) {
-            val accountGeneration = accountSessionProvider.accountGeneration.value
+            val accountGeneration = account.generation
+            if (accountGeneration != accountSessionProvider.accountGeneration.value) return
             if (lastResetAccountGeneration == accountGeneration) return
             lastResetAccountGeneration = accountGeneration
             ++resetGeneration
@@ -129,7 +132,7 @@ class UpdateRepository(
             cooldownJob = null
             _eligibleAccountGeneration.value = null
             _lastCheckResult.value = null
-            _alphaEligibility.value = initialEligibility()
+            _alphaEligibility.value = account.state
             activeJobs.toList()
         }
         jobs.forEach { it.cancel(CancellationException("账号已切换")) }
@@ -352,13 +355,15 @@ class UpdateRepository(
                     if (remaining > 0L) throw RateLimitedException(remaining)
                     block(operation)
                 } catch (cancelled: CancellationException) {
+                    val account = readInitialEligibility()
                     synchronized(stateLock) {
                         if (operation.resetGeneration == resetGeneration &&
                             operation.accountGeneration == accountSessionProvider.accountGeneration.value &&
+                            operation.accountGeneration == account.generation &&
                             _alphaEligibility.value in setOf(AlphaEligibilityState.Checking, AlphaEligibilityState.RecoveringSession)
                         ) {
                             _eligibleAccountGeneration.value = null
-                            _alphaEligibility.value = initialEligibility()
+                            _alphaEligibility.value = account.state
                         }
                     }
                     throw cancelled
@@ -373,11 +378,18 @@ class UpdateRepository(
         }
     }
 
-    private fun initialEligibility(): AlphaEligibilityState = when {
-        updateChannel != "alpha" -> AlphaEligibilityState.NotRequired
-        !accountSessionProvider.isLoggedIn -> AlphaEligibilityState.SignedOut
-        else -> AlphaEligibilityState.NotChecked
+    /** 外部凭据读取必须在仓库锁外；使用快照前在锁内核对账号代次。 */
+    private fun readInitialEligibility(): AccountEligibilitySnapshot {
+        val generation = accountSessionProvider.accountGeneration.value
+        val state = when {
+            updateChannel != "alpha" -> AlphaEligibilityState.NotRequired
+            !accountSessionProvider.isLoggedIn -> AlphaEligibilityState.SignedOut
+            else -> AlphaEligibilityState.NotChecked
+        }
+        return AccountEligibilitySnapshot(generation, state)
     }
+
+    private data class AccountEligibilitySnapshot(val generation: Long, val state: AlphaEligibilityState)
 
     private fun checkCurrent(operation: AccountOperation) {
         if (operation.resetGeneration != resetGeneration ||
@@ -449,12 +461,15 @@ class UpdateRepository(
         cooldownJob = cooldownScope.launch {
             while (true) {
                 delay(1_000L)
+                val account = readInitialEligibility()
                 val remaining = synchronized(stateLock) {
-                    if (generation != accountSessionProvider.accountGeneration.value || reset != resetGeneration) return@launch
+                    if (generation != accountSessionProvider.accountGeneration.value ||
+                        generation != account.generation || reset != resetGeneration
+                    ) return@launch
                     val seconds = remainingCooldownSeconds()
                     // 冷却期间另一轮验证可能转为 RateLimited，按当前状态倒计时。
                     if (_alphaEligibility.value is AlphaEligibilityState.RateLimited) {
-                        _alphaEligibility.value = if (seconds > 0L) AlphaEligibilityState.RateLimited(seconds) else initialEligibility()
+                        _alphaEligibility.value = if (seconds > 0L) AlphaEligibilityState.RateLimited(seconds) else account.state
                     }
                     seconds
                 }
