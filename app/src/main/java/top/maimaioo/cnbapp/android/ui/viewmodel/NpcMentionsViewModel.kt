@@ -4,13 +4,30 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import top.maimaioo.cnbapp.android.repository.NpcCatalogRepository
+import top.maimaioo.cnbapp.android.ui.components.npcRoleAvatarUrls
 
-/** Issue 和 PR 使用同一目录缓存，输入 @ 时才请求，离开页面取消等待。 */
-class NpcMentionsViewModel(private val catalog: NpcCatalogRepository) : ViewModel() {
+/** Issue 和 PR 共享 NPC 目录，并在详情页后台预热角色头像。 */
+class NpcMentionsViewModel(
+    private val catalog: NpcCatalogRepository,
+    private val preloadAvatars: (List<String>) -> Unit,
+) : ViewModel() {
     val state = catalog.state
     private var loadJob: Job? = null
+
+    init {
+        viewModelScope.launch {
+            state.map { catalogState -> npcRoleAvatarUrls(catalogState.entries) }
+                .distinctUntilChanged()
+                .collect { urls ->
+                    if (urls.isNotEmpty()) preloadAvatars(urls)
+                }
+        }
+    }
 
     fun load(force: Boolean = false) {
         if (loadJob?.isActive == true) return
@@ -18,7 +35,11 @@ class NpcMentionsViewModel(private val catalog: NpcCatalogRepository) : ViewMode
     }
 }
 
-class NpcMentionsViewModelFactory(private val catalog: NpcCatalogRepository) : ViewModelProvider.Factory {
+class NpcMentionsViewModelFactory(
+    private val catalog: NpcCatalogRepository,
+    private val preloadAvatars: (List<String>) -> Unit,
+) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T = NpcMentionsViewModel(catalog) as T
+    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+        NpcMentionsViewModel(catalog, preloadAvatars) as T
 }

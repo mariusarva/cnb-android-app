@@ -21,84 +21,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
-import coil.request.CachePolicy
-import coil.request.ImageRequest
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import java.net.URLEncoder
-import java.util.LinkedHashMap
 
 private const val CNB_WEB_BASE_URL = "https://cnb.cool"
-private const val FAILED_AVATAR_RETRY_DELAY_MILLIS = 2 * 60 * 1_000L
-private const val MAX_TRACKED_FAILED_AVATARS = 256
-private const val NPC_AVATAR_REQUEST_INTERVAL_MILLIS = 250L
-private const val NPC_AVATAR_RATE_LIMIT_COOLDOWN_MILLIS = 60 * 1_000L
-
-private object AvatarFailureBackoff {
-    private val retryAfterByUrl = LinkedHashMap<String, Long>()
-
-    @Synchronized
-    fun isBlocked(url: String): Boolean {
-        val now = System.nanoTime() / 1_000_000L
-        val retryAt = retryAfterByUrl[url] ?: return false
-        if (retryAt <= now) {
-            retryAfterByUrl.remove(url)
-            return false
-        }
-        return true
-    }
-
-    @Synchronized
-    fun recordFailure(url: String) {
-        val now = System.nanoTime() / 1_000_000L
-        retryAfterByUrl[url] = now + FAILED_AVATAR_RETRY_DELAY_MILLIS
-        while (retryAfterByUrl.size > MAX_TRACKED_FAILED_AVATARS) {
-            retryAfterByUrl.remove(retryAfterByUrl.keys.first())
-        }
-    }
-}
-
-/** NPC 仓库角色头像可能连续出现，限制请求启动频率并在遇到 429 后暂缓后续请求。 */
-private object NpcAvatarRequestThrottle {
-    private val mutex = Mutex()
-    private val stateLock = Any()
-    private var nextRequestAtMillis = 0L
-    private var rateLimitUntilMillis = 0L
-
-    suspend fun awaitRequestSlot() {
-        mutex.withLock {
-            while (true) {
-                val nextAllowedAt = synchronized(stateLock) {
-                    maxOf(nextRequestAtMillis, rateLimitUntilMillis)
-                }
-                val waitMillis = (nextAllowedAt - monotonicMillis()).coerceAtLeast(0)
-                if (waitMillis > 0) {
-                    delay(waitMillis)
-                } else {
-                    synchronized(stateLock) {
-                        nextRequestAtMillis = monotonicMillis() + NPC_AVATAR_REQUEST_INTERVAL_MILLIS
-                    }
-                    return@withLock
-                }
-            }
-        }
-    }
-
-    fun backoffAfterRateLimit() {
-        synchronized(stateLock) {
-            rateLimitUntilMillis = maxOf(
-                rateLimitUntilMillis,
-                monotonicMillis() + NPC_AVATAR_RATE_LIMIT_COOLDOWN_MILLIS,
-            )
-            nextRequestAtMillis = maxOf(nextRequestAtMillis, rateLimitUntilMillis)
-        }
-    }
-
-    private fun monotonicMillis(): Long = System.nanoTime() / 1_000_000L
-}
 
 /** 生成 CNB 当前使用的用户/组织 Logo 地址。 */
 fun cnbLogoUrl(path: String?, size: String = "l"): String? {
@@ -149,16 +76,7 @@ fun CnbAvatar(
     var requestReady by remember(model, shouldThrottleRequest) {
         mutableStateOf(!shouldThrottleRequest)
     }
-    val request = remember(model, context) {
-        model?.let {
-            ImageRequest.Builder(context)
-                .data(it)
-                .memoryCachePolicy(CachePolicy.ENABLED)
-                .diskCachePolicy(CachePolicy.ENABLED)
-                .networkCachePolicy(CachePolicy.ENABLED)
-                .build()
-        }
-    }
+    val request = remember(model, context) { model?.let { buildCnbAvatarRequest(context, it) } }
 
     LaunchedEffect(model, requestBlocked, shouldThrottleRequest) {
         if (model != null && !requestBlocked) {
@@ -183,10 +101,7 @@ fun CnbAvatar(
             },
             onError = { error ->
                 model?.let(AvatarFailureBackoff::recordFailure)
-                val status = Regex("\\bHTTP\\s+(\\d{3})\\b", RegexOption.IGNORE_CASE)
-                    .find(error.result.throwable.message.orEmpty())
-                    ?.groupValues
-                    ?.getOrNull(1)
+                val status = imageHttpStatus(error.result.throwable)
                 if (status == "429" && shouldThrottleRequest) {
                     NpcAvatarRequestThrottle.backoffAfterRateLimit()
                 }

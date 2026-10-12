@@ -40,7 +40,9 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModelFactory
 fun IssueDetailScreen(repoPath: String, number: Int, navController: NavController) {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as CNBApplication
     val viewModel: IssueDetailViewModel = viewModel(factory = IssueDetailViewModelFactory(app))
-    val npcViewModel: NpcMentionsViewModel = viewModel(factory = NpcMentionsViewModelFactory(app.apiRepository.npcCatalog))
+    val npcViewModel: NpcMentionsViewModel = viewModel(
+        factory = NpcMentionsViewModelFactory(app.apiRepository.npcCatalog, app::preloadNpcAvatars),
+    )
     val userMentionsViewModel: UserMentionsViewModel = viewModel(
         factory = UserMentionsViewModelFactory(app.apiRepository),
     )

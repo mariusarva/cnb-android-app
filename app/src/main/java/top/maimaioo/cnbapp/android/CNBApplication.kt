@@ -5,6 +5,7 @@ import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.decode.SvgDecoder
 import coil.disk.DiskCache
+import coil.imageLoader
 import coil.memory.MemoryCache
 import top.maimaioo.cnbapp.android.auth.InstallationIdStore
 import top.maimaioo.cnbapp.android.auth.OAuthManager
@@ -15,6 +16,7 @@ import top.maimaioo.cnbapp.android.network.UpdateApiClient
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import top.maimaioo.cnbapp.android.repository.SharedPreferencesNpcSettingsCache
 import top.maimaioo.cnbapp.android.repository.UpdateRepository
+import top.maimaioo.cnbapp.android.ui.components.NpcAvatarPrefetcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +29,11 @@ import kotlinx.coroutines.launch
 class CNBApplication : Application(), ImageLoaderFactory {
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val npcAvatarPrefetcher by lazy { NpcAvatarPrefetcher(this, imageLoader, applicationScope) }
+
+    fun preloadNpcAvatars(urls: List<String>) {
+        npcAvatarPrefetcher.enqueue(urls)
+    }
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .memoryCache {
