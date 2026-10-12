@@ -12,6 +12,7 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import okhttp3.MediaType.Companion.toMediaType
 import java.util.concurrent.TimeUnit
+import java.io.IOException
 
 /**
  * 网络客户端工厂。创建带鉴权拦截器与日志的 Retrofit 实例。
@@ -28,24 +29,33 @@ object ApiClient {
 
     fun create(tokenStore: TokenStore, oauthManager: OAuthManager): CNBApiService {
         val authenticator = Authenticator { _, response ->
+            val requestIdentity = response.request.tag(AccountRequestGeneration::class.java)
+            val requestGeneration = requestIdentity?.value
+            if (requestGeneration != null && requestGeneration != oauthManager.accountGeneration.value) {
+                return@Authenticator null
+            }
             val failedToken = response.request.header("Authorization")
                 ?.removePrefix("Bearer ")
                 ?.takeIf(String::isNotBlank)
                 ?: return@Authenticator null
 
             if (responseCount(response) >= 2) {
-                if (tokenStore.accessToken == failedToken) tokenStore.clearCredentials()
                 return@Authenticator null
             }
 
             val currentToken = tokenStore.accessToken
             if (!currentToken.isNullOrBlank() && currentToken != failedToken) {
+                if (requestGeneration != null && requestGeneration != oauthManager.accountGeneration.value) return@Authenticator null
                 return@Authenticator response.request.newBuilder()
                     .header("Authorization", "Bearer $currentToken")
                     .build()
             }
 
-            val refreshed = oauthManager.refreshTokenBlocking()?.accessToken ?: return@Authenticator null
+            val refreshed = oauthManager.refreshTokenBlocking(
+                expectedAccessToken = failedToken,
+                expectedRefreshVersion = requestIdentity?.refreshVersion,
+            )?.accessToken ?: return@Authenticator null
+            if (requestGeneration != null && requestGeneration != oauthManager.accountGeneration.value) return@Authenticator null
             response.request.newBuilder()
                 .header("Authorization", "Bearer $refreshed")
                 .build()
@@ -82,23 +92,25 @@ object ApiClient {
 
     private fun authInterceptor(tokenStore: TokenStore, oauthManager: OAuthManager): Interceptor =
         Interceptor { chain ->
+            val generation = oauthManager.accountGeneration.value
             val storedToken = tokenStore.accessToken
             val token = if (
                 !storedToken.isNullOrBlank() &&
                 tokenStore.expiresAtMillis > 0L &&
                 tokenStore.expiresAtMillis <= System.currentTimeMillis()
             ) {
-                oauthManager.refreshTokenBlocking()?.accessToken
+                oauthManager.refreshTokenBlocking(expectedAccessToken = storedToken)?.accessToken ?: storedToken
             } else {
                 storedToken
             }
-            val request = if (!token.isNullOrBlank()) {
-                chain.request().newBuilder().header("Authorization", "Bearer $token").build()
-            } else {
-                chain.request()
-            }
-            chain.proceed(request)
+            if (generation != oauthManager.accountGeneration.value) throw IOException("Account session changed")
+            val request = chain.request().newBuilder()
+                .tag(AccountRequestGeneration::class.java, AccountRequestGeneration(generation, oauthManager.tokenRefreshVersion))
+            if (!token.isNullOrBlank()) request.header("Authorization", "Bearer $token")
+            chain.proceed(request.build())
         }
+
+    private class AccountRequestGeneration(val value: Long, val refreshVersion: Long)
 
     private fun responseCount(response: Response): Int {
         var count = 1

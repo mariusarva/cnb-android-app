@@ -6,14 +6,16 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.JsonNull
 import okhttp3.Response
+import top.maimaioo.cnbapp.android.utils.parseRetryAfterMillis
 
 internal interface OAuthProvider {
     fun requestDeviceAuthorization(): DeviceAuthorization
     fun pollDeviceToken(authorization: DeviceAuthorization): DeviceTokenResult
     fun cancelDeviceAuthorization(authorization: DeviceAuthorization)
     fun refreshToken(refreshToken: String): TokenResponse
-    fun revokeToken(token: String, tokenTypeHint: String)
+    fun revokeToken(token: String, tokenTypeHint: String, accountSessionToken: String? = null)
 }
 
 internal object OAuthPayloads {
@@ -23,15 +25,17 @@ internal object OAuthPayloads {
         json.parseToJsonElement(body).jsonObject["error"]?.jsonPrimitive?.contentOrNull
     }.getOrNull()?.takeIf(String::isNotBlank) ?: "unknown"
 
-    fun retryAfterSeconds(response: Response): Long? = response.header("Retry-After")
-        ?.trim()
-        ?.toLongOrNull()
-        ?.takeIf { it >= 0L }
+    fun retryAfterSeconds(response: Response): Long? = parseRetryAfterMillis(response.header("Retry-After"))
+        ?.let { it / 1_000L + if (it % 1_000L > 0) 1L else 0L }
 
     fun parseToken(body: String, fallbackRefreshToken: String? = null): TokenResponse =
         parseTokenObject(parseObject(body, "OAuth token response"), fallbackRefreshToken)
 
-    fun parseTokenObject(fields: JsonObject, fallbackRefreshToken: String? = null): TokenResponse {
+    fun parseTokenObject(
+        fields: JsonObject,
+        fallbackRefreshToken: String? = null,
+        accountFields: JsonObject = fields,
+    ): TokenResponse {
         fun string(name: String): String? = fields[name]?.jsonPrimitive?.contentOrNull
         val accessToken = string("access_token")?.takeIf(String::isNotBlank)
             ?: throw IllegalStateException("OAuth token response did not contain an access token")
@@ -44,8 +48,35 @@ internal object OAuthPayloads {
             tokenType = string("token_type")?.ifBlank { "bearer" } ?: "bearer",
             scope = string("scope").orEmpty(),
             idToken = string("id_token")?.takeIf(String::isNotBlank),
+            accountSessionDelivery = parseAccountSession(accountFields),
         )
     }
+
+    /** 附加会话损坏不能丢弃已经取得、可能已轮换的 CNB 凭据。 */
+    private fun parseAccountSession(fields: JsonObject): AccountSessionDelivery = runCatching {
+        if (!fields.containsKey("account_session") && !fields.containsKey("account_session_error")) {
+            return@runCatching AccountSessionDelivery.Unsupported
+        }
+        val value = fields["account_session"]
+        if (value != null && value != JsonNull) {
+            val session = value.jsonObject
+            val token = session["token"]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+            val ttl = session["expires_in"]?.jsonPrimitive?.longOrNull
+            val type = session["token_type"]?.jsonPrimitive?.contentOrNull
+            if (token != null && ttl != null && ttl > 0L && type.equals("bearer", ignoreCase = true)) {
+                return@runCatching AccountSessionDelivery.Available(token, ttl)
+            }
+            return@runCatching AccountSessionDelivery.Failed(AccountSessionDeliveryError.UNAVAILABLE)
+        }
+        val error = fields["account_session_error"]?.takeIf { it != JsonNull }?.jsonObject
+        val code = error?.get("error")?.jsonPrimitive?.contentOrNull
+        val retry = error?.get("retry_after")?.jsonPrimitive?.longOrNull?.takeIf { it >= 0L }
+        AccountSessionDelivery.Failed(
+            if (code == "account_profile_required") AccountSessionDeliveryError.PROFILE_REQUIRED
+            else AccountSessionDeliveryError.UNAVAILABLE,
+            retry,
+        )
+    }.getOrElse { AccountSessionDelivery.Failed(AccountSessionDeliveryError.UNAVAILABLE) }
 
     fun parseObject(body: String, description: String): JsonObject = runCatching {
         json.parseToJsonElement(body).jsonObject
