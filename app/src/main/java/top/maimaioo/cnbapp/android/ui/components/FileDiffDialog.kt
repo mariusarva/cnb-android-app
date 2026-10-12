@@ -1,5 +1,7 @@
 package top.maimaioo.cnbapp.android.ui.components
 
+import top.maimaioo.cnbapp.android.ui.format.formatLineChanges
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -48,7 +50,7 @@ fun FileDiffDialog(file: ChangedFile, onDismiss: () -> Unit) {
         ) { padding ->
             Column(modifier = Modifier.fillMaxSize().padding(padding)) {
                 Text(
-                    "${file.status.orEmpty()} · +${file.additions} / -${file.deletions}",
+                    "${file.status.orEmpty()} · ${formatLineChanges(file.additions, file.deletions)}",
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                     style = MaterialTheme.typography.bodySmall,
                 )

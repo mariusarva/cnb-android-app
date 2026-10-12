@@ -12,6 +12,8 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import retrofit2.HttpException
 import org.junit.Test
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
@@ -160,6 +162,54 @@ class CNBApiRepositoryPullRequestTest {
         assertNull(repository.getCachedPullCommits("upstream/project", 2))
         repository.getPull("upstream/project", 2)
         assertEquals(13, requests.size)
+    }
+
+    @Test
+    fun commitsReadAllPagesDeduplicateOverlapsAndCacheOnlyTheCompletedResult() = runBlocking {
+        val pages = CopyOnWriteArrayList<Int>()
+        var failSecondPage = true
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val page = checkNotNull(request.url.queryParameter("page")).toInt()
+            assertEquals("100", request.url.queryParameter("page_size"))
+            pages += page
+            val failed = page == 2 && failSecondPage
+            val body = when (page) {
+                1 -> """[{"sha":"a"},{"sha":"b"}]"""
+                2 -> """[{"sha":"b"},{"sha":"c"}]"""
+                else -> "[]"
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1)
+                .code(if (failed) 503 else 200).message("fixture")
+                .body(body.toResponseBody(JSON_MEDIA_TYPE)).build()
+        }.build()
+        val repository = CNBApiRepository(Retrofit.Builder().baseUrl("https://api.example/").client(client)
+            .addConverterFactory(json.asConverterFactory(JSON_MEDIA_TYPE)).build().create(CNBApiService::class.java))
+        try {
+            repository.getPullCommits("org/project", 2)
+            fail("后续页失败不能当作完整提交列表")
+        } catch (_: HttpException) { }
+        assertNull(repository.getCachedPullCommits("org/project", 2))
+        failSecondPage = false
+        assertEquals(listOf("a", "b", "c"), repository.getPullCommits("org/project", 2).map { it.id })
+        assertEquals(listOf(1, 2, 1, 2, 3), pages.toList())
+        repository.getPullCommits("org/project", 2)
+        assertEquals(5, pages.size)
+    }
+
+    @Test
+    fun repeatedCommitPageIsAnErrorAndCannotBeCachedAsACompletedCount() = runBlocking {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("""[{"sha":"a"}]""".toResponseBody(JSON_MEDIA_TYPE)).build()
+        }.build()
+        val repository = CNBApiRepository(Retrofit.Builder().baseUrl("https://api.example/").client(client)
+            .addConverterFactory(json.asConverterFactory(JSON_MEDIA_TYPE)).build().create(CNBApiService::class.java))
+        try {
+            repository.getPullCommits("org/project", 2)
+            fail("重复页不能产生不完整统计")
+        } catch (_: IllegalStateException) { }
+        assertNull(repository.getCachedPullCommits("org/project", 2))
     }
 
     private companion object {

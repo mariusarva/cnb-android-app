@@ -23,8 +23,10 @@ import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Commit
 import top.maimaioo.cnbapp.android.data.model.Note
+import top.maimaioo.cnbapp.android.data.model.PullRequestStatistics
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
+import top.maimaioo.cnbapp.android.ui.format.formatLineChanges
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
 import top.maimaioo.cnbapp.android.ui.components.FileDiffDialog
 import top.maimaioo.cnbapp.android.ui.mentions.commentMentionCandidates
@@ -76,6 +78,7 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
 
     val commits by viewModel.commits.collectAsState()
     val files by viewModel.files.collectAsState()
+    val statistics by viewModel.statistics.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val commitsLoading by viewModel.commitsLoading.collectAsState()
     val filesLoading by viewModel.filesLoading.collectAsState()
@@ -197,7 +200,12 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
             }
 
             when (selectedTab) {
-                0 -> PROverview(pr)
+                0 -> PROverview(
+                    pr, statistics,
+                    statisticsLoading = filesLoading || commitsLoading,
+                    statisticsFailed = filesError != null || commitsError != null,
+                    onRetryStatistics = { viewModel.loadStatistics(repoPath, number) },
+                )
                 1 -> PRCommits(commits)
                 2 -> PRFiles(files)
                 PR_COMMENTS_TAB_INDEX -> PRComments(
@@ -279,7 +287,13 @@ private fun PRComments(
 }
 
 @Composable
-private fun PROverview(pr: top.maimaioo.cnbapp.android.data.model.PullRequest?) {
+private fun PROverview(
+    pr: top.maimaioo.cnbapp.android.data.model.PullRequest?,
+    statistics: PullRequestStatistics,
+    statisticsLoading: Boolean,
+    statisticsFailed: Boolean,
+    onRetryStatistics: () -> Unit,
+) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -308,9 +322,16 @@ private fun PROverview(pr: top.maimaioo.cnbapp.android.data.model.PullRequest?) 
                         }
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Text("+${p.additions} / -${p.deletions}")
-                            Text("${p.changed_files} 文件")
-                            Text("${p.commits} 提交")
+                            Text(if (statistics.changedFiles == null) "— 行改动"
+                                else formatLineChanges(statistics.additions, statistics.deletions))
+                            Text("${statistics.changedFiles ?: "—"} 文件")
+                            Text("${statistics.commits ?: "—"} 提交")
+                        }
+                        if (statisticsLoading) {
+                            Text("正在更新统计…", style = MaterialTheme.typography.bodySmall)
+                        } else if (statisticsFailed) {
+                            Text("部分统计未能加载", color = MaterialTheme.colorScheme.error)
+                            TextButton(onClick = onRetryStatistics) { Text("重试统计") }
                         }
                     }
                 }
@@ -357,7 +378,7 @@ private fun PRFiles(files: List<ChangedFile>) {
                     Text(file.filename, fontWeight = FontWeight.Medium)
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "${file.status} · +${file.additions} / -${file.deletions}",
+                        text = "${file.status} · ${formatLineChanges(file.additions, file.deletions)}",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

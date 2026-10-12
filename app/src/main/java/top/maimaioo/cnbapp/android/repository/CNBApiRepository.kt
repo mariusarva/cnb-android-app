@@ -336,7 +336,24 @@ class CNBApiRepository(
     suspend fun getPullCommits(repoPath: String, number: Int, forceRefresh: Boolean = false): List<Commit> =
         withContext(Dispatchers.IO) {
             pullCommits.get(PullRequestKey(repoPath, number), forceRefresh) {
-                pullRequestGate.execute { api.getPullCommits(repoPath, number) }
+                // 只有完整分页成功才缓存；重复页或后续页失败不能产生“总提交数”。
+                val commits = linkedMapOf<String, Commit>()
+                var complete = false
+                for (page in 1..MAX_PAGE_COUNT) {
+                    val batch = pullRequestGate.execute {
+                        api.getPullCommits(repoPath, number, page, PR_COMMIT_PAGE_SIZE)
+                    }
+                    if (batch.isEmpty()) {
+                        complete = true
+                        break
+                    }
+                    check(batch.all { it.id.isNotBlank() }) { "提交响应缺少 SHA，请稍后重试" }
+                    val before = commits.size
+                    batch.forEach { commits[it.id] = it }
+                    check(commits.size > before) { "提交分页重复，请稍后重试" }
+                }
+                check(complete) { "提交分页过多，请稍后重试" }
+                commits.values.toList()
             }
         }
 
@@ -565,6 +582,7 @@ class CNBApiRepository(
         withContext(Dispatchers.IO) { api.searchRepos(query) }
 
     private companion object {
+        const val PR_COMMIT_PAGE_SIZE = 100
         const val PR_LIST_TTL_NANOS = 5 * 60_000_000_000L
         const val PR_DETAIL_TTL_NANOS = 60_000_000_000L
         const val PR_CONTENT_TTL_NANOS = 5 * 60_000_000_000L

@@ -54,6 +54,8 @@ import top.maimaioo.cnbapp.android.AppIdentity
 import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.MainActivity
+import java.io.IOException
+import top.maimaioo.cnbapp.android.data.model.Commit
 import top.maimaioo.cnbapp.android.data.model.ChannelEligibility
 import top.maimaioo.cnbapp.android.data.model.InstallationRegistrationRequest
 import top.maimaioo.cnbapp.android.data.model.InstallationRegistrationResponse
@@ -91,6 +93,8 @@ class AccountEligibilityStartupTest {
     private val npcRequests = AtomicInteger()
     @Volatile private var crossRepoPullEnabled = false
     private var pullFiles = emptyList<ChangedFile>()
+    private var paginatedPullCommits = false
+    @Volatile private var pullStatisticsFail = false
     private var extraPullRepositories = 0
     private var paginatedOpenPulls = false
     private val pullFileRequests = AtomicInteger()
@@ -110,6 +114,8 @@ class AccountEligibilityStartupTest {
         npcRequests.set(0)
         crossRepoPullEnabled = false
         pullFiles = emptyList()
+        paginatedPullCommits = false
+        pullStatisticsFail = false
         extraPullRepositories = 0
         paginatedOpenPulls = false
         pullFileRequests.set(0)
@@ -164,10 +170,19 @@ class AccountEligibilityStartupTest {
                     pullDetailPaths += arguments[0] as String
                     crossRepoPull()
                 }
-                "getPullCommits" -> { pullCommitRequests.incrementAndGet(); emptyList<Any>() }
+                "getPullCommits" -> {
+                    pullCommitRequests.incrementAndGet()
+                    if (pullStatisticsFail) throw IOException("fixture unavailable")
+                    if (paginatedPullCommits) when (arguments?.get(2)) {
+                        1 -> listOf(Commit(id = "first", title = "统计第一页"))
+                        2 -> listOf(Commit(id = "second", title = "统计第二页"))
+                        else -> emptyList<Commit>()
+                    } else emptyList<Commit>()
+                }
                 "getPullFiles" -> {
                     check(arguments?.get(0) == "fixture/upstream")
                     pullFileRequests.incrementAndGet()
+                    if (pullStatisticsFail) throw IOException("fixture unavailable")
                     pullFiles
                 }
                 "getStarredNpcRepos" -> { npcRequests.incrementAndGet(); emptyList<Any>() }
@@ -310,11 +325,12 @@ class AccountEligibilityStartupTest {
     }
 
     @Test
-    fun reopeningPullUsesSharedCacheAndOnlyRequestsSelectedTabs() {
+    fun reopeningPullReusesBackgroundStatisticsAndSelectedTabContent() {
         pullFiles = listOf(ChangedFile(filename = "cached.kt", patch = "+cached"))
         openCrossRepoPull()
-        assertEquals(0, pullFileRequests.get())
-        assertEquals(0, pullCommitRequests.get())
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            pullFileRequests.get() == 1 && pullCommitRequests.get() == 1
+        }
         composeRule.onNodeWithText("提交").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) { pullCommitRequests.get() == 1 }
         composeRule.onNodeWithText("文件").performClick()
@@ -332,6 +348,42 @@ class AccountEligibilityStartupTest {
         composeRule.onNodeWithContentDescription("刷新 PR 详情").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) { pullFileRequests.get() == 2 }
         waitForText("cached.kt")
+    }
+
+    @Test
+    fun overviewShowsFileTotalsAndAllCommitPagesWithoutSwitchingTabs() {
+        paginatedPullCommits = true
+        pullFiles = listOf(
+            ChangedFile(filename = "first.kt", additions = 5, deletions = 2),
+            ChangedFile(filename = "second.kt", additions = 4, deletions = 1),
+        )
+        openCrossRepoPull()
+        waitForText("+9 / -3")
+        waitForText("2 提交")
+        composeRule.onNodeWithText("2 文件").assertIsDisplayed()
+        assertEquals(1, pullFileRequests.get())
+        assertEquals(3, pullCommitRequests.get())
+        composeRule.onNodeWithText("提交").performClick()
+        waitForText("统计第二页")
+        assertEquals(3, pullCommitRequests.get())
+    }
+
+    @Test
+    fun failedStatisticsShowUnknownAndRetryRecoversWithoutFalseZeros() {
+        pullStatisticsFail = true
+        pullFiles = listOf(ChangedFile(filename = "fixed.kt", additions = 7, deletions = 2))
+        openCrossRepoPull()
+        waitForText("部分统计未能加载")
+        composeRule.onNodeWithText("— 文件").assertIsDisplayed()
+        composeRule.onNodeWithText("— 提交").assertIsDisplayed()
+        composeRule.onNodeWithText("0 文件").assertDoesNotExist()
+        composeRule.onNodeWithText("0 提交").assertDoesNotExist()
+        composeRule.onNodeWithText("+0 / -0").assertDoesNotExist()
+        pullStatisticsFail = false
+        composeRule.onNodeWithText("重试统计").performClick()
+        waitForText("+7 / -2")
+        waitForText("0 提交")
+        composeRule.onNodeWithText("1 文件").assertIsDisplayed()
     }
 
     @Test
@@ -355,8 +407,8 @@ class AccountEligibilityStartupTest {
     fun pullFileTabAcceptsRepeatedNamesAndReopensAfterScrolling() {
         // 同名记录不能直接用 filename 作 LazyColumn key，也不能去重后丢掉变更。
         pullFiles = listOf(
-            ChangedFile(filename = "README.md", status = "modify", additions = 1),
-            ChangedFile(filename = "README.md", status = "add", additions = 2),
+            ChangedFile(filename = "README.md", status = "modify", additions = 1, deletions = 0),
+            ChangedFile(filename = "README.md", status = "add", additions = 2, deletions = 0),
         ) + (1..20).map { ChangedFile(filename = "src/File$it.kt", status = "modify") }
         openCrossRepoPull()
         waitForText("文件")
@@ -375,8 +427,8 @@ class AccountEligibilityStartupTest {
     @Test
     fun pullFileTabAcceptsBlankNamesAndBinaryChanges() {
         pullFiles = listOf(
-            ChangedFile(status = "delete", deletions = 3),
-            ChangedFile(status = "rename", additions = 4),
+            ChangedFile(status = "delete", additions = 0, deletions = 3),
+            ChangedFile(status = "rename", additions = 4, deletions = 0),
             ChangedFile(filename = "assets/icon.png", status = "add"),
         )
         openCrossRepoPull()
@@ -396,9 +448,9 @@ class AccountEligibilityStartupTest {
     @Test
     fun tappingDuplicateFileRowsShowsTheirOwnPatchWithoutMoreRequests() {
         pullFiles = listOf(
-            ChangedFile(filename = "README.md", status = "modify", additions = 1,
+            ChangedFile(filename = "README.md", status = "modify", additions = 1, deletions = 0,
                 patch = "@@ -10 +20 @@\n-old line\n+new line"),
-            ChangedFile(filename = "README.md", status = "add", additions = 2,
+            ChangedFile(filename = "README.md", status = "add", additions = 2, deletions = 0,
                 patch = "@@ -0,0 +1,2 @@\n+second file\n+中文内容"),
         )
         openCrossRepoPull()

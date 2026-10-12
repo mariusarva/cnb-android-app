@@ -18,6 +18,7 @@ import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Commit
 import top.maimaioo.cnbapp.android.data.model.Note
 import top.maimaioo.cnbapp.android.data.model.PullRequest
+import top.maimaioo.cnbapp.android.data.model.PullRequestStatistics
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import top.maimaioo.cnbapp.android.ui.comments.CommentRefreshPolicy
@@ -37,6 +38,9 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _files = MutableStateFlow<List<ChangedFile>>(emptyList())
     val files: StateFlow<List<ChangedFile>> = _files
+
+    private val _statistics = MutableStateFlow(PullRequestStatistics())
+    val statistics: StateFlow<PullRequestStatistics> = _statistics
 
     private val _comments = MutableStateFlow<List<Note>>(emptyList())
     val comments: StateFlow<List<Note>> = _comments
@@ -99,8 +103,11 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
         detailKey = key
         detailVersion++
         _pr.value = repository.getCachedPull(repoPath, number)
-        _commits.value = repository.getCachedPullCommits(repoPath, number).orEmpty()
-        _files.value = repository.getCachedPullFiles(repoPath, number).orEmpty()
+        val cachedCommits = repository.getCachedPullCommits(repoPath, number)
+        val cachedFiles = repository.getCachedPullFiles(repoPath, number)
+        _commits.value = cachedCommits.orEmpty()
+        _files.value = cachedFiles.orEmpty()
+        _statistics.value = PullRequestStatistics().withFiles(cachedFiles).withCommits(cachedCommits)
         _loading.value = false
         _commitsLoading.value = false
         _filesLoading.value = false
@@ -109,12 +116,13 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
         _filesError.value = null
     }
 
-    /** 概览先显示列表摘要；提交与文件只在对应页被打开时读取，显式刷新绕过有效期。 */
+    /** 概览正文先显示；完整统计后台读取并与提交/文件页复用同一请求和缓存。 */
     fun loadTab(repoPath: String, number: Int, tab: Int, force: Boolean = false) {
         if (tab !in 0..2) return
         selectDetail(repoPath, number)
         if (detailJobs[tab]?.isActive == true && !force) return
-        detailJobs[tab]?.cancel()
+        val previousJob = detailJobs[tab]
+        previousJob?.cancel()
         val version = detailVersion
         val tabVersion = ++tabVersions[tab]
         val loading = when (tab) { 1 -> _commitsLoading; 2 -> _filesLoading; else -> _loading }
@@ -123,21 +131,31 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
         error.value = null
         detailJobs[tab] = viewModelScope.launch {
             try {
+                previousJob?.join()
                 when (tab) {
                     0 -> {
                         val value = repository.getPull(repoPath, number, force)
                         currentCoroutineContext().ensureActive()
-                        if (version == detailVersion && tabVersion == tabVersions[tab]) _pr.value = value
+                        if (version == detailVersion && tabVersion == tabVersions[tab]) {
+                            _pr.value = value
+                            loadStatistics(repoPath, number, force)
+                        }
                     }
                     1 -> {
                         val value = repository.getPullCommits(repoPath, number, force)
                         currentCoroutineContext().ensureActive()
-                        if (version == detailVersion && tabVersion == tabVersions[tab]) _commits.value = value
+                        if (version == detailVersion && tabVersion == tabVersions[tab]) {
+                            _commits.value = value
+                            _statistics.value = _statistics.value.withCommits(value)
+                        }
                     }
                     2 -> {
                         val value = repository.getPullFiles(repoPath, number, force)
                         currentCoroutineContext().ensureActive()
-                        if (version == detailVersion && tabVersion == tabVersions[tab]) _files.value = value
+                        if (version == detailVersion && tabVersion == tabVersions[tab]) {
+                            _files.value = value
+                            _statistics.value = _statistics.value.withFiles(value)
+                        }
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -146,13 +164,28 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
                 if (version == detailVersion && tabVersion == tabVersions[tab]) {
                     error.value = failure.toPullFailureMessage()
                     if (failure is HttpException && failure.code() in listOf(401, 403, 404)) {
-                        when (tab) { 0 -> _pr.value = null; 1 -> _commits.value = emptyList(); 2 -> _files.value = emptyList() }
+                        when (tab) {
+                            0 -> _pr.value = null
+                            1 -> {
+                                _commits.value = emptyList()
+                                _statistics.value = _statistics.value.withCommits(null)
+                            }
+                            2 -> {
+                                _files.value = emptyList()
+                                _statistics.value = _statistics.value.withFiles(null)
+                            }
+                        }
                     }
                 }
             } finally {
                 if (version == detailVersion && tabVersion == tabVersions[tab]) loading.value = false
             }
         }
+    }
+
+    fun loadStatistics(repoPath: String, number: Int, force: Boolean = false) {
+        loadTab(repoPath, number, 2, force)
+        loadTab(repoPath, number, 1, force)
     }
 
     fun loadComments(repoPath: String, number: Int, force: Boolean = false) {

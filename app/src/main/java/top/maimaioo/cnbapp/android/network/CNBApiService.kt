@@ -226,7 +226,9 @@ interface CNBApiService {
     @GET("{repo}/-/pulls/{number}/commits")
     suspend fun getPullCommits(
         @Path(value = "repo", encoded = true) repo: String,
-        @Path("number") number: Int
+        @Path("number") number: Int,
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 100,
     ): List<Commit>
 
     @GET("{repo}/-/pulls/{number}/files")
@@ -378,8 +380,8 @@ data class CompareResult(
 data class ChangedFile(
     val filename: String = "",
     val status: String? = null,
-    val additions: Int = 0,
-    val deletions: Int = 0,
+    val additions: Int? = null,
+    val deletions: Int? = null,
     val patch: String? = null
 )
 
