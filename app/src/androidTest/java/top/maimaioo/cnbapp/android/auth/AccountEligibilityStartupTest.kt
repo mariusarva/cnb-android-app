@@ -4,11 +4,15 @@ import android.content.Intent
 import android.content.SharedPreferences
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.printToLog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -52,6 +56,7 @@ import top.maimaioo.cnbapp.android.data.model.RepoInfo
 import top.maimaioo.cnbapp.android.data.model.UpdateCheckResponse
 import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.network.CNBApiService
+import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.network.UpdateApiService
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
@@ -76,6 +81,7 @@ class AccountEligibilityStartupTest {
     private var generationResetJob: Job? = null
     private val npcRequests = AtomicInteger()
     @Volatile private var crossRepoPullEnabled = false
+    private var pullFiles = emptyList<ChangedFile>()
     private val pullQueries = CopyOnWriteArrayList<PullQuery>()
     private val pullDetailPaths = CopyOnWriteArrayList<String>()
 
@@ -89,6 +95,8 @@ class AccountEligibilityStartupTest {
         app.oauthManager.clearLocalSession()
         app.installationIdStore.clearAlphaInvitation()
         npcRequests.set(0)
+        crossRepoPullEnabled = false
+        pullFiles = emptyList()
         fixture = UpdateFixture()
         val cnb = Proxy.newProxyInstance(
             CNBApiService::class.java.classLoader,
@@ -117,6 +125,10 @@ class AccountEligibilityStartupTest {
                     checkNotNull(arguments)
                     pullDetailPaths += arguments[0] as String
                     crossRepoPull()
+                }
+                "getPullFiles" -> {
+                    check(arguments?.get(0) == "fixture/upstream")
+                    pullFiles
                 }
                 "getStarredNpcRepos" -> { npcRequests.incrementAndGet(); emptyList<Any>() }
                 "toString" -> "CNBApiService(test fixture)"
@@ -191,6 +203,53 @@ class AccountEligibilityStartupTest {
 
     @Test
     fun createdCrossRepoPullAppearsInCollaborationAndOpensTargetRepository() {
+        openCrossRepoPull()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size >= 4 }
+        assertEquals(setOf("fixture/fork", "fixture/upstream"), pullQueries.map { it.repoPath }.toSet())
+        assertTrue(pullQueries.all { it.state == "all" &&
+            ((it.authors == "fixture-user" && it.assignees == null) ||
+                (it.authors == null && it.assignees == "fixture-user")) })
+        assertEquals(listOf("fixture/upstream"), pullDetailPaths.toList())
+    }
+
+    @Test
+    fun pullFileTabAcceptsRepeatedNamesAndReopensAfterScrolling() {
+        // 同名记录不能直接用 filename 作 LazyColumn key，也不能去重后丢掉变更。
+        pullFiles = listOf(
+            ChangedFile(filename = "README.md", status = "modify", additions = 1),
+            ChangedFile(filename = "README.md", status = "add", additions = 2),
+        ) + (1..20).map { ChangedFile(filename = "src/File$it.kt", status = "modify") }
+        openCrossRepoPull()
+        waitForText("文件")
+        composeRule.onNodeWithText("文件").performClick()
+        waitForText("README.md")
+        composeRule.onAllNodesWithText("README.md").assertCountEquals(2)
+        composeRule.onNodeWithText("modify · +1 / -0").assertIsDisplayed()
+        composeRule.onNodeWithText("add · +2 / -0").assertIsDisplayed()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("src/File20.kt"))
+        composeRule.onNodeWithText("src/File20.kt").assertIsDisplayed()
+        composeRule.onNodeWithText("概览").performClick()
+        composeRule.onNodeWithText("文件").performClick()
+        composeRule.onAllNodesWithText("README.md").assertCountEquals(2)
+    }
+
+    @Test
+    fun pullFileTabAcceptsBlankNamesAndBinaryChanges() {
+        pullFiles = listOf(
+            ChangedFile(status = "delete", deletions = 3),
+            ChangedFile(status = "rename", additions = 4),
+            ChangedFile(filename = "assets/icon.png", status = "add"),
+        )
+        openCrossRepoPull()
+        waitForText("文件")
+        composeRule.onNodeWithText("文件").performClick()
+        waitForText("assets/icon.png")
+        composeRule.onNodeWithText("delete · +0 / -3").assertIsDisplayed()
+        composeRule.onNodeWithText("rename · +4 / -0").assertIsDisplayed()
+        composeRule.onNodeWithText("assets/icon.png").assertIsDisplayed()
+    }
+
+    private fun openCrossRepoPull() {
         crossRepoPullEnabled = true
         fixture.grantedSessions += "account-session-a"
         authorize("a")
@@ -203,14 +262,8 @@ class AccountEligibilityStartupTest {
         composeRule.onNodeWithText("我创建的").performClick()
         composeRule.onNodeWithText("跨仓 PR 回归").assertIsDisplayed()
         composeRule.onNodeWithText("fixture/upstream").assertIsDisplayed()
-        composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size >= 4 }
-        assertEquals(setOf("fixture/fork", "fixture/upstream"), pullQueries.map { it.repoPath }.toSet())
-        assertTrue(pullQueries.all { it.state == "all" &&
-            ((it.authors == "fixture-user" && it.assignees == null) ||
-                (it.authors == null && it.assignees == "fixture-user")) })
         composeRule.onNodeWithText("跨仓 PR 回归").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) { pullDetailPaths.isNotEmpty() }
-        assertEquals(listOf("fixture/upstream"), pullDetailPaths.toList())
     }
 
     private fun crossRepoPull() = PullRequest(number = "2", title = "跨仓 PR 回归", state = "open",

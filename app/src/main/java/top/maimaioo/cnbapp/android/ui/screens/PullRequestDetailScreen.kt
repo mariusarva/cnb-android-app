@@ -315,7 +315,8 @@ private fun PRFiles(files: List<ChangedFile>) {
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        items(files, key = { it.filename }) { file ->
+        // 接口可能返回同名文件记录；本页一次性加载，使用位置键保留全部变更并避免键冲突。
+        items(files) { file ->
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(file.filename, fontWeight = FontWeight.Medium)
