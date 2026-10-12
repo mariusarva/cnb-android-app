@@ -97,7 +97,11 @@ data class Issue(
     val created_at: String? = null,
     val updated_at: String? = null,
     val closed_at: String? = null,
-    val is_pull: Boolean = false
+    val is_pull: Boolean = false,
+    @SerialName("state_reason") val stateReason: String? = null,
+    val priority: String? = null,
+    @SerialName("started_at") val startedAt: String? = null,
+    @SerialName("ended_at") val endedAt: String? = null,
 )
 
 /** 跨仓库 Issue 列表按仓库路径和编号区分条目。 */
@@ -107,7 +111,7 @@ val Issue.listIdentity: String
 /** 标签 */
 @Serializable
 data class Label(
-    val id: Long = 0,
+    val id: String = "",
     val name: String = "",
     val color: String? = null,
     val description: String? = null

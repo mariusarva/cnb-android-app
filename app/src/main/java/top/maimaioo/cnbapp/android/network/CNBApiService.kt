@@ -162,6 +162,28 @@ interface CNBApiService {
         @Body body: UpdateIssueRequest
     ): Issue
 
+    /** 完整替换处理人列表；空数组表示移除全部处理人。 */
+    @PATCH("{repo}/-/issues/{number}/assignees")
+    suspend fun setIssueAssignees(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path("number") number: Int,
+        @Body body: SetIssueAssigneesRequest
+    ): Issue
+
+    /** 官方标签写入响应结构不统一，成功后由数据仓库回读 Issue。 */
+    @PUT("{repo}/-/issues/{number}/labels")
+    suspend fun setIssueLabels(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path("number") number: Int,
+        @Body body: SetIssueLabelsRequest
+    )
+
+    @DELETE("{repo}/-/issues/{number}/labels")
+    suspend fun clearIssueLabels(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path("number") number: Int,
+    )
+
     @GET("{repo}/-/issues/{number}/comments")
     suspend fun getIssueComments(
         @Path(value = "repo", encoded = true) repo: String,
@@ -178,7 +200,11 @@ interface CNBApiService {
     ): Note
 
     @GET("{repo}/-/labels")
-    suspend fun getLabels(@Path(value = "repo", encoded = true) repo: String): List<Label>
+    suspend fun getLabels(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 100,
+    ): List<Label>
 
     // ============ Pull Request ============
     @GET("{repo}/-/pulls")
@@ -313,9 +339,19 @@ data class CreateIssueRequest(
 @Serializable
 data class UpdateIssueRequest(
     val title: String? = null,
-    val description: String? = null,
-    val state: String? = null
+    @SerialName("body") val description: String? = null,
+    val state: String? = null,
+    @SerialName("state_reason") val stateReason: String? = null,
+    val priority: String? = null,
+    @SerialName("start_date") val startDate: String? = null,
+    @SerialName("end_date") val endDate: String? = null,
 )
+
+@Serializable
+data class SetIssueAssigneesRequest(val assignees: List<String>)
+
+@Serializable
+data class SetIssueLabelsRequest(val labels: List<String>)
 
 @Serializable
 data class CreateCommentRequest(

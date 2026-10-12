@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,6 +23,7 @@ import top.maimaioo.cnbapp.android.data.model.Note
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
+import top.maimaioo.cnbapp.android.ui.components.IssueManagementCard
 import top.maimaioo.cnbapp.android.ui.mentions.commentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.mentions.combineCommentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.mentions.userCommentMentionCandidates
@@ -33,7 +35,7 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModelFactory
 
 /**
- * Issue 详情页：展示 Issue 内容与评论，可发表评论。
+ * Issue 详情页：展示内容与评论，并管理状态、处理人、标签、优先级和起止日期。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -50,6 +52,18 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
     val userMentionsState by userMentionsViewModel.state.collectAsState()
     val issue by viewModel.issue.collectAsState()
     val comments by viewModel.comments.collectAsState()
+    val loading by viewModel.loading.collectAsState()
+    val error by viewModel.error.collectAsState()
+    val commentsError by viewModel.commentsError.collectAsState()
+    val commentsLoading by viewModel.commentsLoading.collectAsState()
+    val updating by viewModel.updating.collectAsState()
+    val updateError by viewModel.updateError.collectAsState()
+    val hasChanges by viewModel.hasChanges.collectAsState()
+    val commentSending by viewModel.commentSending.collectAsState()
+    val labels by viewModel.labels.collectAsState()
+    val labelsLoading by viewModel.labelsLoading.collectAsState()
+    val labelsError by viewModel.labelsError.collectAsState()
+    val retryAfterSeconds by viewModel.retryAfterSeconds.collectAsState()
     val npcCandidates = remember(npcState.entries) { commentMentionCandidates(npcState.entries) }
     val userCandidates = remember(userMentionsState.currentUser, userMentionsState.users, issue, comments) {
         userCommentMentionCandidates(
@@ -65,6 +79,15 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
     val mentionCandidates = remember(userCandidates, npcCandidates) {
         combineCommentMentionCandidates(userCandidates, npcCandidates)
     }
+    val assigneeCandidates = remember(userMentionsState, issue, comments) {
+        buildList {
+            addAll(issue?.assignees.orEmpty())
+            userMentionsState.currentUser?.let(::add)
+            issue?.author?.let(::add)
+            addAll(userMentionsState.users)
+            addAll(comments.mapNotNull { it.author })
+        }.filter { it.username.isNotBlank() }.distinctBy { it.username.lowercase(java.util.Locale.ROOT) }
+    }
     LaunchedEffect(Unit) { userMentionsViewModel.loadCurrentUser() }
     LaunchedEffect(repoPath, number) { viewModel.load(repoPath, number) }
 
@@ -72,6 +95,9 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
 
     var commentText by rememberSaveable(repoPath, number, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue())
+    }
+    LaunchedEffect(hasChanges) {
+        if (hasChanges) navController.previousBackStackEntry?.savedStateHandle?.set("issue-list-dirty", true)
     }
 
     Scaffold(
@@ -83,10 +109,19 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
+                actions = {
+                    IconButton(
+                        onClick = { viewModel.load(repoPath, number) },
+                        enabled = !loading && !updating && !commentSending && retryAfterSeconds == 0L,
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "刷新 Issue")
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = MaterialTheme.colorScheme.primary,
                     titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
+                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                    actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
                 )
             )
         },
@@ -103,10 +138,13 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
                 userLookupError = userMentionsState.lookupError,
                 value = commentText,
                 onValueChange = { commentText = it },
+                enabled = issue != null && !updating && retryAfterSeconds == 0L,
+                sending = commentSending,
                 onSend = {
                     if (commentText.text.isNotBlank()) {
-                        viewModel.addComment(repoPath, number, commentText.text) {
-                            commentText = TextFieldValue()
+                        val submittedText = commentText.text
+                        viewModel.addComment(repoPath, number, submittedText) {
+                            if (commentText.text == submittedText) commentText = TextFieldValue()
                         }
                     }
                 },
@@ -120,15 +158,41 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (loading && issue == null) {
+                item(key = "issue-loading") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+            }
+            error?.let { message ->
+                item(key = "issue-error") {
+                    Column {
+                        Text(message, color = MaterialTheme.colorScheme.error)
+                        TextButton(
+                            onClick = { viewModel.load(repoPath, number) },
+                            enabled = !loading && !updating && !commentSending && retryAfterSeconds == 0L,
+                        ) { Text("重新加载") }
+                    }
+                }
+            }
+            if (retryAfterSeconds > 0L) {
+                item(key = "issue-rate-limit") {
+                    Text(
+                        "请求过于频繁，${retryAfterSeconds} 秒后可重试",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
             // Issue 主体
             issue?.let { i ->
-                item {
+                item(key = "issue-content") {
                     Card(modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Text(i.title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(
-                                text = "@${i.author?.username ?: ""} · #${i.number} · ${i.state}",
+                                text = "@${i.author?.username ?: ""} · #${i.number} · ${if (i.state == "closed") "已关闭" else "开启"}",
                                 fontSize = 12.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -140,10 +204,52 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
                         }
                     }
                 }
+                item(key = "issue-management") {
+                    IssueManagementCard(
+                        issue = i,
+                        enabled = !loading && !updating && !commentSending && retryAfterSeconds == 0L,
+                        saving = updating,
+                        operationError = updateError,
+                        onEditRequested = viewModel::clearUpdateError,
+                        labels = labels,
+                        labelsLoading = labelsLoading,
+                        labelsError = labelsError,
+                        users = assigneeCandidates,
+                        userLookupLoading = userMentionsState.lookupLoading,
+                        userLookupError = userMentionsState.lookupError,
+                        onSearchUser = userMentionsViewModel::search,
+                        onLoadLabels = { viewModel.loadLabels(repoPath) },
+                        onSetState = { state, reason, onDone ->
+                            viewModel.setState(repoPath, number, state, reason, onDone)
+                        },
+                        onSetAssignees = { usernames, onDone ->
+                            viewModel.setAssignees(repoPath, number, usernames, onDone)
+                        },
+                        onSetLabels = { names, onDone ->
+                            viewModel.setLabels(repoPath, number, names, onDone)
+                        },
+                        onSetPriority = { priority, onDone ->
+                            viewModel.setPriority(repoPath, number, priority, onDone)
+                        },
+                        onSetDates = { start, end, onDone ->
+                            viewModel.setDates(repoPath, number, start, end, onDone)
+                        },
+                    )
+                }
             }
 
-            item {
+            commentsError?.let { message ->
+                item(key = "issue-comments-error") {
+                    Text(message, color = MaterialTheme.colorScheme.error)
+                }
+            }
+            item(key = "issue-comments-header") {
                 Text("评论 (${comments.size})", fontWeight = FontWeight.Medium)
+            }
+            if (commentsLoading) {
+                item(key = "issue-comments-loading") {
+                    CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
             }
 
             items(comments, key = { it.id }) { note ->

@@ -5,13 +5,25 @@ import top.maimaioo.cnbapp.android.network.CNBApiService
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.network.CreateCommentRequest
 import top.maimaioo.cnbapp.android.network.CreateIssueRequest
+import top.maimaioo.cnbapp.android.network.SetIssueAssigneesRequest
+import top.maimaioo.cnbapp.android.network.SetIssueLabelsRequest
 import top.maimaioo.cnbapp.android.network.StartBuildRequest
+import top.maimaioo.cnbapp.android.network.UpdateIssueRequest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.utils.ISSUE_PRIORITIES
+import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_ASSIGNEES
+import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_LABELS
+import top.maimaioo.cnbapp.android.utils.isValidIssueDate
+import top.maimaioo.cnbapp.android.utils.isValidIssueStateChange
+
+/** 写入已成功，但回读详情失败；调用方只能刷新详情，不能当作未保存而重试写入。 */
+class IssueMutationReadbackException(cause: Throwable) :
+    Exception("标签已保存，但详情未能同步，请刷新后查看", cause)
 
 /**
  * CNB 数据仓库：对 API 服务做轻量封装，统一 IO 线程调度。
@@ -170,6 +182,55 @@ class CNBApiRepository(
             api.createIssue(repoPath, CreateIssueRequest(title = title, description = description))
         }
 
+    /** 仅提交需要修改的字段；日期是日历日期，不进行时区转换或推断清空语义。 */
+    suspend fun updateIssue(repoPath: String, number: Int, request: UpdateIssueRequest): Issue =
+        withContext(Dispatchers.IO) {
+            require((request.state == null) == (request.stateReason == null)) {
+                "Issue 状态与状态原因必须同时设置"
+            }
+            request.state?.let {
+                require(isValidIssueStateChange(it, request.stateReason)) { "不支持的 Issue 状态或状态原因" }
+            }
+            request.priority?.let {
+                require(it in ISSUE_PRIORITIES) { "不支持的 Issue 优先级" }
+            }
+            request.startDate?.let { require(isValidIssueDate(it)) { "Issue 日期必须是有效的 YYYY-MM-DD" } }
+            request.endDate?.let { require(isValidIssueDate(it)) { "Issue 日期必须是有效的 YYYY-MM-DD" } }
+            if (request.startDate != null && request.endDate != null) {
+                require(request.startDate <= request.endDate) { "开始日期不能晚于截止日期" }
+            }
+            api.updateIssue(repoPath, number, request)
+        }
+
+    /** 处理人按用户名完整替换，资格由服务端校验，空列表表示清空。 */
+    suspend fun setIssueAssignees(repoPath: String, number: Int, usernames: List<String>): Issue =
+        withContext(Dispatchers.IO) {
+            val assignees = usernames.map(String::trim).distinctBy { it.lowercase(java.util.Locale.ROOT) }
+            require(assignees.size <= MAX_ISSUE_ASSIGNEES) { "Issue 最多支持 $MAX_ISSUE_ASSIGNEES 个处理人" }
+            require(assignees.none(String::isBlank)) { "处理人用户名不能为空" }
+            api.setIssueAssignees(repoPath, number, SetIssueAssigneesRequest(assignees))
+        }
+
+    /** 标签按名称完整替换；空列表使用官方明确支持的清空接口。 */
+    suspend fun setIssueLabels(repoPath: String, number: Int, names: List<String>): Issue =
+        withContext(Dispatchers.IO) {
+            val labels = names.distinct()
+            require(labels.size <= MAX_ISSUE_LABELS) { "Issue 最多支持 $MAX_ISSUE_LABELS 个标签" }
+            require(labels.none(String::isBlank)) { "标签名称不能为空" }
+            if (labels.isEmpty()) {
+                api.clearIssueLabels(repoPath, number)
+            } else {
+                api.setIssueLabels(repoPath, number, SetIssueLabelsRequest(labels))
+            }
+            try {
+                api.getIssue(repoPath, number)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                throw IssueMutationReadbackException(error)
+            }
+        }
+
     suspend fun getIssueComments(repoPath: String, number: Int): List<Note> =
         withContext(Dispatchers.IO) { api.getIssueComments(repoPath, number) }
 
@@ -179,7 +240,10 @@ class CNBApiRepository(
         }
 
     suspend fun getLabels(repoPath: String): List<Label> =
-        withContext(Dispatchers.IO) { api.getLabels(repoPath) }
+        withContext(Dispatchers.IO) {
+            loadAllPages { page, _ -> api.getLabels(repoPath, page = page, pageSize = 100) }
+                .distinctBy { it.name }
+        }
 
     suspend fun getPulls(
         repoPath: String,
