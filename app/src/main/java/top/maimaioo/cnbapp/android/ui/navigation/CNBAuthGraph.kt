@@ -1,13 +1,16 @@
 package top.maimaioo.cnbapp.android.ui.navigation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import top.maimaioo.cnbapp.android.ui.screens.CodeBrowserScreen
 import top.maimaioo.cnbapp.android.BuildConfig
@@ -25,42 +28,94 @@ import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.UpdateViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.HasDefaultViewModelProviderFactory
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.MutableCreationExtras
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /**
  * 认证根导航：根据登录态进入登录页或主界面。
  */
 @Composable
 fun CNBAuthGraph(authViewModel: AuthViewModel) {
-    if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
-        val updateViewModel: UpdateViewModel = viewModel()
-        val updateState by updateViewModel.state.collectAsState()
-        if (updateState.alphaEligibility != AlphaEligibilityState.Eligible) {
-            AlphaAccessScreen(updateViewModel)
-            return
+    val app = LocalContext.current.applicationContext as CNBApplication
+    val updateViewModel: UpdateViewModel = viewModel()
+    val isLoggedIn by authViewModel.isLoggedIn.collectAsState()
+    val accountGeneration by authViewModel.accountGeneration.collectAsState()
+    val eligibility by app.updateRepository.alphaEligibility.collectAsState()
+    val eligibleAccountGeneration by app.updateRepository.eligibleAccountGeneration.collectAsState()
+    val targetRoute = resolveAuthDestination(
+        isLoggedIn, BuildConfig.CNB_UPDATE_CHANNEL == "alpha", eligibility,
+        eligibleAccountGeneration == accountGeneration,
+    )
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(accountGeneration, isLoggedIn) {
+        if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha" && isLoggedIn) {
+            updateViewModel.verifyAlphaOnForeground()
         }
     }
-
-    val navController = rememberNavController()
-    val app = LocalContext.current.applicationContext as CNBApplication
-    val isLoggedIn by authViewModel.isLoggedIn.collectAsState()
-    val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
-
-    val startDestination = if (isLoggedIn) Routes.MAIN else Routes.LOGIN
-
-    // 登录态变化时自动跳转；Alpha 包在进入这里前已经完成资格验证。
-    LaunchedEffect(isLoggedIn) {
-        if (isLoggedIn) app.startNpcPreloading() else app.stopNpcPreloading()
-        val targetRoute = if (isLoggedIn) Routes.MAIN else Routes.LOGIN
-        if (currentRoute == targetRoute) return@LaunchedEffect
-
-        if (isLoggedIn) {
-            navController.navigate(Routes.MAIN) {
-                popUpTo(navController.graph.startDestinationId) { inclusive = true }
-                launchSingleTop = true
+    DisposableEffect(lifecycleOwner, accountGeneration, isLoggedIn) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_START && BuildConfig.CNB_UPDATE_CHANNEL == "alpha" && isLoggedIn) {
+                updateViewModel.verifyAlphaOnForeground()
             }
-        } else {
-            navController.navigate(Routes.LOGIN) {
-                popUpTo(navController.graph.startDestinationId) { inclusive = true }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+    // 账号切换时销毁旧导航与业务 ViewModel；同一账号资格变化由路由守卫即时拦截。
+    key(accountGeneration) {
+        val accountOwner = remember {
+            object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
+                override val viewModelStore = ViewModelStore()
+                override val defaultViewModelProviderFactory = ViewModelProvider.AndroidViewModelFactory.getInstance(app)
+                override val defaultViewModelCreationExtras = MutableCreationExtras().apply {
+                    this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] = app
+                }
+            }
+        }
+        DisposableEffect(accountOwner) {
+            onDispose { accountOwner.viewModelStore.clear() }
+        }
+        CompositionLocalProvider(LocalViewModelStoreOwner provides accountOwner) {
+            CNBAccountGraph(authViewModel, updateViewModel, targetRoute)
+        }
+    }
+}
+
+@Composable
+private fun CNBAccountGraph(
+    authViewModel: AuthViewModel,
+    updateViewModel: UpdateViewModel,
+    targetRoute: String,
+) {
+    val navController = rememberNavController()
+    val startDestination = remember { targetRoute }
+    val gate: @Composable () -> Unit = {
+        AlphaAccessScreen(
+            updateViewModel = updateViewModel,
+            onSwitchAccount = authViewModel::logout,
+            onOpenUpdate = {
+                updateViewModel.showReleaseUpdates()
+                navController.navigate(Routes.UPDATE)
+            },
+        )
+    }
+    LaunchedEffect(targetRoute) {
+        val route = navController.currentDestination?.route
+        val needsReset = when {
+            targetRoute == Routes.LOGIN -> route != Routes.LOGIN && route != Routes.UPDATE
+            targetRoute == ALPHA_ACCESS_ROUTE -> isAccountBusinessRoute(route) || route == Routes.LOGIN
+            else -> route == Routes.LOGIN || route == ALPHA_ACCESS_ROUTE
+        }
+        if (needsReset) {
+            navController.navigate(targetRoute) {
+                popUpTo(navController.graph.id) { inclusive = true }
                 launchSingleTop = true
             }
         }
@@ -73,14 +128,27 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
         composable(Routes.LOGIN) {
             LoginScreen(
                 authViewModel = authViewModel,
-                onOpenUpdate = { navController.navigate(Routes.UPDATE) },
+                onOpenUpdate = {
+                    updateViewModel.showReleaseUpdates()
+                    navController.navigate(Routes.UPDATE)
+                },
             )
         }
+        composable(ALPHA_ACCESS_ROUTE) { gate() }
         composable(Routes.MAIN) {
-            MainScreen(navController = navController, authViewModel = authViewModel)
+            AccountBusinessContent(targetRoute, gate) {
+                MainScreen(navController = navController, authViewModel = authViewModel)
+            }
         }
         composable(Routes.UPDATE) {
-            UpdateScreen(navController = navController)
+            UpdateScreen(navController = navController, updateViewModel = updateViewModel,
+                onSwitchAccount = {
+                    authViewModel.logout()
+                    navController.navigate(Routes.LOGIN) {
+                        popUpTo(navController.graph.id) { inclusive = true }
+                        launchSingleTop = true
+                    }
+                })
         }
         composable(
             Routes.REPO_DETAIL,
@@ -93,7 +161,7 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
         ) { entry ->
             val repoPath = entry.arguments?.getString("repoPath").orEmpty()
             val isSecretRepository = entry.arguments?.getBoolean("secret") ?: false
-            RepoDetailScreen(repoPath, isSecretRepository, navController)
+            AccountBusinessContent(targetRoute, gate) { RepoDetailScreen(repoPath, isSecretRepository, navController) }
         }
         composable(
             Routes.GROUP_REPOS,
@@ -104,7 +172,7 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
             ),
         ) { entry ->
             val groupPath = entry.arguments?.getString("groupPath").orEmpty()
-            GroupReposScreen(groupPath, navController)
+            AccountBusinessContent(targetRoute, gate) { GroupReposScreen(groupPath, navController) }
         }
         composable(
             Routes.BUILD_DETAIL,
@@ -119,7 +187,7 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
         ) { entry ->
             val repoPath = entry.arguments?.getString("repoPath").orEmpty()
             val sn = entry.arguments?.getString("sn").orEmpty()
-            BuildDetailScreen(repoPath, sn, navController)
+            AccountBusinessContent(targetRoute, gate) { BuildDetailScreen(repoPath, sn, navController) }
         }
         composable(
             Routes.ISSUE_DETAIL,
@@ -130,7 +198,7 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
         ) { entry ->
             val repoPath = entry.arguments?.getString("repoPath").orEmpty()
             val number = entry.arguments?.getInt("number") ?: 0
-            IssueDetailScreen(repoPath, number, navController)
+            AccountBusinessContent(targetRoute, gate) { IssueDetailScreen(repoPath, number, navController) }
         }
         composable(
             Routes.PR_DETAIL,
@@ -141,7 +209,7 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
         ) { entry ->
             val repoPath = entry.arguments?.getString("repoPath").orEmpty()
             val number = entry.arguments?.getInt("number") ?: 0
-            PullRequestDetailScreen(repoPath, number, navController)
+            AccountBusinessContent(targetRoute, gate) { PullRequestDetailScreen(repoPath, number, navController) }
         }
         composable(
             Routes.CODE_BROWSER,
@@ -150,7 +218,17 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
             )
         ) { entry ->
             val repoPath = entry.arguments?.getString("repoPath").orEmpty()
-            CodeBrowserScreen(repoPath, ref = "", path = "", navController)
+            AccountBusinessContent(targetRoute, gate) { CodeBrowserScreen(repoPath, ref = "", path = "", navController) }
         }
     }
+}
+
+/** 在导航跳转完成前也不创建已失去访问资格的业务页面。 */
+@Composable
+private fun AccountBusinessContent(
+    targetRoute: String,
+    gate: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    if (targetRoute == Routes.MAIN) content() else gate()
 }

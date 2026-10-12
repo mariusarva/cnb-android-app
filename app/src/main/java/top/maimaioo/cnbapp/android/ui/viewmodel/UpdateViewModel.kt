@@ -2,10 +2,22 @@ package top.maimaioo.cnbapp.android.ui.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.CNBApplication
+import top.maimaioo.cnbapp.android.auth.AccountSessionException
 import top.maimaioo.cnbapp.android.data.model.UpdateInfo
 import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
 import top.maimaioo.cnbapp.android.repository.ChannelNotAllowedException
@@ -18,15 +30,6 @@ import top.maimaioo.cnbapp.android.repository.UpdateServiceHttpException
 import top.maimaioo.cnbapp.android.update.ApkDownloader
 import top.maimaioo.cnbapp.android.update.ApkInstaller
 import top.maimaioo.cnbapp.android.update.InstallResult
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
 
@@ -34,10 +37,13 @@ data class UpdateUiState(
     val currentVersionName: String = BuildConfig.VERSION_NAME,
     val currentVersionCode: Int = BuildConfig.VERSION_CODE,
     val isChecking: Boolean = false,
+    val isResolvingAccount: Boolean = false,
+    val isClaimingInvitation: Boolean = false,
     val isDownloading: Boolean = false,
+    val isLoggedIn: Boolean = false,
     val downloadProgress: Int = 0,
-    val selectedChannel: String = "release",
-    val eligibleChannels: Set<String> = emptySet(),
+    val selectedChannel: String = BuildConfig.CNB_UPDATE_CHANNEL,
+    val eligibleChannels: Set<String> = setOf("release"),
     val alphaEligibility: AlphaEligibilityState = AlphaEligibilityState.NotRequired,
     val update: UpdateInfo? = null,
     val downloaded: Boolean = false,
@@ -46,217 +52,261 @@ data class UpdateUiState(
     val error: String? = null,
 )
 
+/** 公开 Release 与账号 Alpha 分开处理；所有任务按账号代次取消并隔离返回结果。 */
 class UpdateViewModel(app: Application) : AndroidViewModel(app) {
-
-    private val repository = (app as CNBApplication).updateRepository
+    private val cnbApp = app as CNBApplication
+    private val repository = cnbApp.updateRepository
+    private val oauthManager = cnbApp.oauthManager
     private val downloader = ApkDownloader(app)
-    private val _state = MutableStateFlow(UpdateUiState())
+    private val _state = MutableStateFlow(UpdateUiState(isLoggedIn = oauthManager.isLoggedIn))
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
+    @Volatile private var accountGeneration = oauthManager.accountGeneration.value
+    private var checkJob: Job? = null
+    private var eligibilityJob: Job? = null
+    private var checkRequestVersion = 0L
+    private var eligibilityRequestVersion = 0L
+    private var downloadJob: Job? = null
     private var downloadedApk: File? = null
+    private var downloadAttempt = 0L
+    @Volatile private var currentDownloadKey: String? = null
     private var retryUntilMillis = 0L
     private var retryCountdownJob: Job? = null
 
     init {
-        if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
-            viewModelScope.launch {
-                var initialCheckStarted = false
-                repository.alphaEligibility.collect { eligibility ->
-                    val eligibleChannels = when (eligibility) {
-                        AlphaEligibilityState.Eligible -> setOf("release", "alpha")
-                        AlphaEligibilityState.Ineligible,
-                        AlphaEligibilityState.Unavailable,
-                        is AlphaEligibilityState.RateLimited -> setOf("release")
-                        else -> _state.value.eligibleChannels
-                    }
-                    _state.update {
-                        it.copy(
-                            alphaEligibility = eligibility,
-                            eligibleChannels = eligibleChannels,
-                        )
-                    }
-
-                    if (initialCheckStarted) return@collect
-                    when (eligibility) {
-                        AlphaEligibilityState.Eligible -> {
-                            initialCheckStarted = true
-                            checkForUpdates("alpha")
-                        }
-                        AlphaEligibilityState.Ineligible -> {
-                            initialCheckStarted = true
-                            checkForUpdates("release")
-                        }
-                        AlphaEligibilityState.Unavailable -> {
-                            initialCheckStarted = true
-                            checkForUpdates("release")
-                        }
-                        is AlphaEligibilityState.RateLimited -> {
-                            initialCheckStarted = true
-                            checkForUpdates("release")
-                            startRetryCountdown(eligibility.retryAfterSeconds)
-                        }
-                        else -> Unit
-                    }
+        viewModelScope.launch {
+            combine(oauthManager.accountGeneration, repository.alphaEligibility, repository.eligibleAccountGeneration) {
+                generation, eligibility, eligibleGeneration -> Triple(generation, eligibility, eligibleGeneration)
+            }.collect { (generation, eligibility, eligibleGeneration) ->
+                if (generation != accountGeneration) resetForAccountChange(generation)
+                val currentEligibility = if (eligibility == AlphaEligibilityState.Eligible && eligibleGeneration != generation) {
+                    if (oauthManager.isLoggedIn) AlphaEligibilityState.NotChecked else AlphaEligibilityState.SignedOut
+                } else eligibility
+                _state.update {
+                    it.copy(
+                        isLoggedIn = oauthManager.isLoggedIn,
+                        alphaEligibility = currentEligibility,
+                        eligibleChannels = if (currentEligibility == AlphaEligibilityState.Eligible) setOf("release", "alpha") else setOf("release"),
+                    )
+                }
+                if (currentEligibility is AlphaEligibilityState.RateLimited) {
+                    startRetryCountdown(currentEligibility.retryAfterSeconds, generation)
+                }
+                if (currentEligibility in listOf(AlphaEligibilityState.SignedOut, AlphaEligibilityState.Ineligible,
+                        AlphaEligibilityState.ProfileRequired, AlphaEligibilityState.Unsupported, AlphaEligibilityState.Unavailable) ||
+                    currentEligibility is AlphaEligibilityState.RateLimited
+                ) {
+                    if (_state.value.update?.channel == "alpha") clearDownloadAndManifest()
                 }
             }
-        } else {
-            checkForUpdates("release")
         }
+    }
+
+    /** 退出或切换账号立即丢弃旧页面结果；不让取消回调覆盖新账号状态。 */
+    fun resetForAccountChange(generation: Long = oauthManager.accountGeneration.value) {
+        accountGeneration = generation
+        ++checkRequestVersion
+        ++eligibilityRequestVersion
+        checkJob?.cancel()
+        eligibilityJob?.cancel()
+        downloadJob?.cancel()
+        retryCountdownJob?.cancel()
+        retryUntilMillis = 0L
+        downloadedApk?.delete()
+        downloadedApk = null
+        currentDownloadKey = null
+        _state.value = UpdateUiState(
+            isLoggedIn = oauthManager.isLoggedIn,
+            alphaEligibility = if (!oauthManager.isLoggedIn) AlphaEligibilityState.SignedOut else AlphaEligibilityState.NotChecked,
+        )
+    }
+
+    private fun isCurrent(generation: Long): Boolean = generation == accountGeneration &&
+        generation == oauthManager.accountGeneration.value
+
+    private fun isBusy(): Boolean = _state.value.let {
+        it.isChecking || it.isResolvingAccount || it.isClaimingInvitation || it.isDownloading
+    }
+
+    /** 验证恢复期间仍可查看公开更新；取消此页面的旧检查，不影响账号登录状态。 */
+    fun showReleaseUpdates() {
+        ++checkRequestVersion
+        ++eligibilityRequestVersion
+        checkJob?.cancel()
+        eligibilityJob?.cancel()
+        clearDownloadAndManifest()
+        _state.update {
+            it.copy(selectedChannel = "release", isChecking = false, isResolvingAccount = false,
+                isClaimingInvitation = false, error = null)
+        }
+        checkForUpdates("release")
     }
 
     fun selectChannel(channel: String) {
-        if (channel !in setOf("release", "alpha")) return
-        if (_state.value.isChecking || _state.value.isDownloading || _state.value.update?.required == true) return
-        _state.update {
-            it.copy(
-                selectedChannel = channel,
-                error = null,
-                update = null,
-                upToDate = false,
-                downloaded = false,
-            )
-        }
-        downloadedApk?.delete()
-        downloadedApk = null
-        if (channel in _state.value.eligibleChannels) {
+        if (channel !in setOf("release", "alpha") || isBusy() || _state.value.update?.required == true) return
+        clearDownloadAndManifest()
+        _state.update { it.copy(selectedChannel = channel, error = null) }
+        if (channel == "release" || _state.value.alphaEligibility == AlphaEligibilityState.Eligible) {
             checkForUpdates(channel)
+        } else if (_state.value.isLoggedIn) {
+            retryAlphaEligibility(checkUpdateOnSuccess = true)
         } else {
-            _state.update {
-                it.copy(error = if (channel == "alpha") "Alpha 通道需要先登记邀请码" else "当前安装实例无法使用 Release 通道")
-            }
+            _state.update { it.copy(error = "请先登录 CNB 账号，再验证 Alpha 资格") }
         }
     }
 
-    fun checkForUpdates(channel: String = _state.value.selectedChannel, invitationCode: String? = null) {
-        if (_state.value.isChecking || _state.value.isDownloading || _state.value.retryAfterSeconds > 0L) return
-        viewModelScope.launch {
-            _state.update {
-                it.copy(
-                    isChecking = true,
-                    error = null,
-                    update = null,
-                    downloaded = false,
-                    upToDate = false,
-                    selectedChannel = channel,
-                )
-            }
-            downloadedApk?.delete()
-            downloadedApk = null
+    fun checkForUpdates(channel: String = _state.value.selectedChannel) {
+        if (channel !in setOf("release", "alpha") || isBusy() || _state.value.retryAfterSeconds > 0L) return
+        if (channel == "alpha" && !oauthManager.isLoggedIn) {
+            _state.update { it.copy(error = "请先登录 CNB 账号，再检查 Alpha 更新") }
+            return
+        }
+        val generation = oauthManager.accountGeneration.value
+        val requestVersion = ++checkRequestVersion
+        clearDownloadAndManifest()
+        _state.update { it.copy(isChecking = true, error = null, selectedChannel = channel) }
+        checkJob = viewModelScope.launch {
             try {
-                when (val result = repository.check(channel, invitationCode)) {
-                    is UpdateCheckResult.Available -> {
-                        _state.update {
-                            it.copy(
-                                isChecking = false,
-                                selectedChannel = result.update.channel,
-                                eligibleChannels = result.eligibleChannels,
-                                update = result.update,
-                            )
-                        }
+                val result = repository.check(channel)
+                if (!isCurrent(generation) || requestVersion != checkRequestVersion) return@launch
+                when (result) {
+                    is UpdateCheckResult.Available -> _state.update {
+                        it.copy(selectedChannel = result.update.channel, eligibleChannels = knownEligibleChannels(result.eligibleChannels), update = result.update)
                     }
-                    is UpdateCheckResult.UpToDate -> {
-                        _state.update {
-                            it.copy(
-                                isChecking = false,
-                                selectedChannel = result.channel,
-                                eligibleChannels = result.eligibleChannels,
-                                upToDate = true,
-                            )
-                        }
+                    is UpdateCheckResult.UpToDate -> _state.update {
+                        it.copy(selectedChannel = result.channel, eligibleChannels = knownEligibleChannels(result.eligibleChannels), upToDate = true)
                     }
                 }
-            } catch (error: ChannelNotAllowedException) {
-                _state.update {
-                    it.copy(
-                        isChecking = false,
-                        eligibleChannels = error.eligibleChannels.ifEmpty { it.eligibleChannels },
-                        error = "当前安装实例没有 ${channel.uppercase()} 通道资格，请登记邀请码",
-                    )
-                }
-            } catch (_: InvalidInvitationException) {
-                _state.update { it.copy(isChecking = false, error = "邀请码无效或当前不可用，请重新输入") }
-            } catch (error: RateLimitedException) {
-                startRetryCountdown(error.retryAfterSeconds)
-            } catch (error: UpdateResourceNotFoundException) {
-                _state.update {
-                    it.copy(isChecking = false, error = "更新服务中找不到 ${error.channel.uppercase()} 通道的发布记录")
-                }
-            } catch (error: UpdateServiceHttpException) {
-                val code = error.errorCode?.let { " $it" }.orEmpty()
-                _state.update {
-                    it.copy(isChecking = false, error = "更新服务请求失败（HTTP ${error.statusCode}$code）")
-                }
-            } catch (_: InvalidUpdateManifestException) {
-                _state.update { it.copy(isChecking = false, error = "更新服务返回了无效的 APK 信息") }
-            } catch (_: IOException) {
-                _state.update { it.copy(isChecking = false, error = "暂时无法连接更新服务") }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (_: Exception) {
-                _state.update { it.copy(isChecking = false, error = "检查更新失败") }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (isCurrent(generation) && requestVersion == checkRequestVersion) handleFailure(failure, generation)
+            } finally {
+                if (isCurrent(generation) && requestVersion == checkRequestVersion) _state.update { it.copy(isChecking = false) }
             }
         }
     }
 
-    fun retryAlphaEligibility() {
-        if (BuildConfig.CNB_UPDATE_CHANNEL != "alpha" ||
-            _state.value.isChecking || _state.value.isDownloading ||
-            _state.value.retryAfterSeconds > 0L
-        ) return
+    /** 启动和回到前台重新登记资格，不能依赖是否有可用更新。 */
+    fun verifyAlphaOnForeground() {
+        if (BuildConfig.CNB_UPDATE_CHANNEL != "alpha" || !oauthManager.isLoggedIn) return
+        val generation = oauthManager.accountGeneration.value
+        if (generation != accountGeneration) resetForAccountChange(generation)
+        retryAlphaEligibility(foregroundCheck = true)
+    }
 
-        viewModelScope.launch {
-            repository.verifyAlphaEligibility(force = true)
-            when (val eligibility = repository.alphaEligibility.value) {
-                AlphaEligibilityState.Eligible -> checkForUpdates("alpha")
-                AlphaEligibilityState.Ineligible -> checkForUpdates("release")
-                is AlphaEligibilityState.RateLimited -> startRetryCountdown(eligibility.retryAfterSeconds)
-                else -> Unit
+    fun retryAlphaEligibility(checkUpdateOnSuccess: Boolean = false, foregroundCheck: Boolean = false) {
+        if ((!foregroundCheck && isBusy()) || eligibilityJob?.isActive == true ||
+            _state.value.retryAfterSeconds > 0L || !oauthManager.isLoggedIn) return
+        val generation = oauthManager.accountGeneration.value
+        val requestVersion = ++eligibilityRequestVersion
+        _state.update { it.copy(isResolvingAccount = true, error = null) }
+        eligibilityJob = viewModelScope.launch {
+            try {
+                repository.verifyAlphaEligibility(force = true)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (isCurrent(generation) && requestVersion == eligibilityRequestVersion) handleFailure(failure, generation)
+            } finally {
+                if (isCurrent(generation) && requestVersion == eligibilityRequestVersion) _state.update { it.copy(isResolvingAccount = false) }
+            }
+            if (isCurrent(generation) && requestVersion == eligibilityRequestVersion && checkUpdateOnSuccess && repository.alphaEligibility.value == AlphaEligibilityState.Eligible &&
+                repository.eligibleAccountGeneration.value == generation
+            ) checkForUpdates("alpha")
+        }
+    }
+
+    /** 邀请码仅用于认领请求，不保存在本地，也不会传给更新检查。 */
+    fun claimAlphaInvitation(invitationCode: String, onClaimed: () -> Unit = {}) {
+        if (invitationCode.isBlank() || isBusy() || _state.value.retryAfterSeconds > 0L || !oauthManager.isLoggedIn ||
+            _state.value.alphaEligibility != AlphaEligibilityState.Ineligible
+        ) return
+        val generation = oauthManager.accountGeneration.value
+        val requestVersion = ++eligibilityRequestVersion
+        _state.update { it.copy(isClaimingInvitation = true, error = null) }
+        eligibilityJob = viewModelScope.launch {
+            try {
+                repository.registerAlphaInvitation(invitationCode)
+                if (isCurrent(generation) && requestVersion == eligibilityRequestVersion && repository.alphaEligibility.value == AlphaEligibilityState.Eligible &&
+                    repository.eligibleAccountGeneration.value == generation
+                ) onClaimed()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (isCurrent(generation) && requestVersion == eligibilityRequestVersion) handleFailure(failure, generation)
+            } finally {
+                if (isCurrent(generation) && requestVersion == eligibilityRequestVersion) _state.update { it.copy(isClaimingInvitation = false) }
             }
         }
     }
 
     fun downloadUpdate() {
         val update = _state.value.update ?: return
-        if (_state.value.isDownloading) return
-        viewModelScope.launch {
-            _state.update { it.copy(isDownloading = true, downloadProgress = 0, error = null) }
+        if (isBusy()) return
+        val generation = oauthManager.accountGeneration.value
+        if (update.channel == "alpha" && (repository.alphaEligibility.value != AlphaEligibilityState.Eligible ||
+                repository.eligibleAccountGeneration.value != generation)) return
+        val requestKey = "$generation-${++downloadAttempt}"
+        currentDownloadKey = requestKey
+        _state.update { it.copy(isDownloading = true, downloadProgress = 0, error = null) }
+        downloadJob = viewModelScope.launch {
             try {
-                downloadedApk = downloader.download(update) { downloaded, total ->
-                    val progress = if (total > 0L) {
-                        ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
-                    } else {
-                        0
+                val file = downloader.download(update, requestKey) { downloaded, total ->
+                    if (isCurrent(generation) && currentDownloadKey == requestKey) {
+                        val progress = if (total > 0L) ((downloaded * 100L) / total).toInt().coerceIn(0, 100) else 0
+                        _state.update { it.copy(downloadProgress = progress) }
                     }
-                    _state.update { it.copy(downloadProgress = progress) }
                 }
+                if (!isCurrent(generation) || currentDownloadKey != requestKey) { file.delete(); return@launch }
+                downloadedApk = file
                 _state.update { it.copy(isDownloading = false, downloadProgress = 100, downloaded = true) }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                downloadedApk = null
-                _state.update {
-                    it.copy(
-                        isDownloading = false,
-                        error = "下载或校验 APK 失败：${downloadErrorMessage(error)}",
-                    )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (isCurrent(generation) && currentDownloadKey == requestKey) {
+                    downloadedApk = null
+                    _state.update { it.copy(isDownloading = false, error = "下载或校验 APK 失败：${downloadErrorMessage(failure)}") }
                 }
             }
         }
     }
 
-    private fun startRetryCountdown(seconds: Long) {
-        retryUntilMillis = System.currentTimeMillis() + seconds * 1_000L
+    private fun clearDownloadAndManifest() {
+        currentDownloadKey = null
+        downloadJob?.cancel()
+        downloadedApk?.delete()
+        downloadedApk = null
+        _state.update { it.copy(update = null, downloaded = false, isDownloading = false, downloadProgress = 0, upToDate = false) }
+    }
+
+    private fun knownEligibleChannels(channels: Set<String>): Set<String> =
+        if (repository.alphaEligibility.value == AlphaEligibilityState.Eligible &&
+            repository.eligibleAccountGeneration.value == oauthManager.accountGeneration.value
+        ) channels + "alpha" else channels
+
+    private fun handleFailure(failure: Exception, generation: Long) {
+        when (failure) {
+            is RateLimitedException -> startRetryCountdown(failure.retryAfterSeconds, generation)
+            is AccountSessionException.RateLimited -> startRetryCountdown(failure.retryAfterSeconds, generation)
+            is AccountSessionException.Unavailable -> {
+                failure.retryAfterSeconds?.let { startRetryCountdown(it, generation) }
+                _state.update { it.copy(error = "账号身份验证暂时不可用，请稍后重试") }
+            }
+            else -> _state.update { it.copy(error = updateErrorMessage(failure, it.selectedChannel)) }
+        }
+    }
+
+    private fun startRetryCountdown(seconds: Long, generation: Long) {
+        if (!isCurrent(generation)) return
+        val boundedSeconds = seconds.coerceIn(1L, 86_400L)
+        val deadline = SystemClock.elapsedRealtime() + boundedSeconds * 1_000L
+        if (deadline <= retryUntilMillis) return
+        retryUntilMillis = deadline
         retryCountdownJob?.cancel()
         retryCountdownJob = viewModelScope.launch {
-            while (true) {
-                val remaining = ((retryUntilMillis - System.currentTimeMillis() + 999L) / 1_000L)
-                    .coerceAtLeast(0L)
-                _state.update {
-                    it.copy(
-                        isChecking = false,
-                        retryAfterSeconds = remaining,
-                        error = if (remaining > 0L) "请求过于频繁，请在 ${remaining} 秒后重试" else null,
-                    )
-                }
+            while (isCurrent(generation)) {
+                val remaining = ((retryUntilMillis - SystemClock.elapsedRealtime() + 999L) / 1_000L).coerceAtLeast(0L)
+                _state.update { it.copy(retryAfterSeconds = remaining) }
                 if (remaining == 0L) break
                 delay(1_000L)
             }
@@ -265,21 +315,32 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
 
     fun install(context: Context): InstallResult? {
         val apk = downloadedApk ?: return null
+        if (_state.value.update?.channel == "alpha" && (repository.alphaEligibility.value != AlphaEligibilityState.Eligible ||
+            repository.eligibleAccountGeneration.value != oauthManager.accountGeneration.value)) return null
         return try {
-            val installResult = ApkInstaller.install(context, apk)
-            when (installResult) {
-                InstallResult.PermissionRequired -> {
-                    _state.update { it.copy(error = "请在系统设置中允许本应用安装未知来源应用，然后再次点击安装") }
+            ApkInstaller.install(context, apk).also { result ->
+                if (result == InstallResult.PermissionRequired) _state.update {
+                    it.copy(error = "请在系统设置中允许本应用安装未知来源应用，然后再次点击安装")
                 }
-                InstallResult.Started -> Unit
             }
-            installResult
         } catch (_: Exception) {
             _state.update { it.copy(error = "无法打开系统安装器") }
             null
         }
     }
+}
 
+private fun updateErrorMessage(error: Exception, channel: String): String = when (error) {
+    is ChannelNotAllowedException -> "当前账号没有 ${channel.uppercase()} 通道资格"
+    is InvalidInvitationException -> "邀请码无效或当前不可用，请重新输入"
+    is AccountSessionException.SignedOut -> "请先登录 CNB 账号"
+    is AccountSessionException.ProfileRequired -> "缺少账号资料访问权限，请重新登录并授权"
+    is AccountSessionException.Unsupported -> "账号资格服务暂不支持此功能，请稍后重试或检查 Release 更新"
+    is UpdateResourceNotFoundException -> "更新服务中找不到 ${error.channel.uppercase()} 通道的发布记录"
+    is UpdateServiceHttpException -> "更新服务请求失败（HTTP ${error.statusCode}）"
+    is InvalidUpdateManifestException -> "更新服务返回了无效的 APK 信息"
+    is IOException -> "暂时无法连接更新服务"
+    else -> "请求失败，请稍后重试"
 }
 
 private fun downloadErrorMessage(error: Exception): String = when (error.message) {

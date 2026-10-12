@@ -19,6 +19,7 @@ import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import top.maimaioo.cnbapp.android.repository.NpcCatalogPreloader
 import top.maimaioo.cnbapp.android.repository.SharedPreferencesNpcSettingsCache
 import top.maimaioo.cnbapp.android.repository.UpdateRepository
+import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
 import top.maimaioo.cnbapp.android.ui.components.NpcAvatarPrefetcher
 import top.maimaioo.cnbapp.android.ui.components.NpcAvatarCachePolicy
 import top.maimaioo.cnbapp.android.ui.components.npcRoleAvatarUrls
@@ -26,6 +27,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collect
 
 /**
  * CNB 应用入口。
@@ -53,20 +56,27 @@ class CNBApplication : Application(), ImageLoaderFactory {
     }
 
     fun startNpcPreloading() {
-        if (tokenStore.isLoggedIn) npcCatalogPreloader.start()
+        if (canUseAccountFeatures()) npcCatalogPreloader.start()
     }
 
     fun stopNpcPreloading() {
         npcCatalogPreloader.stop()
+        npcAvatarPrefetcher.stop()
     }
 
     fun refreshNpcCatalog(force: Boolean = false) {
-        if (tokenStore.isLoggedIn) npcCatalogPreloader.refresh(force)
+        if (canUseAccountFeatures()) npcCatalogPreloader.refresh(force)
     }
 
     fun preloadNpcAvatars(urls: List<String>) {
-        npcAvatarPrefetcher.enqueue(urls)
+        if (canUseAccountFeatures()) npcAvatarPrefetcher.enqueue(urls)
     }
+
+    /** Alpha 的后台业务加载与主界面共用当前账号的服务端资格。 */
+    private fun canUseAccountFeatures(): Boolean = tokenStore.isLoggedIn &&
+        (BuildConfig.CNB_UPDATE_CHANNEL != "alpha" ||
+            (updateRepository.alphaEligibility.value == AlphaEligibilityState.Eligible &&
+                updateRepository.eligibleAccountGeneration.value == oauthManager.accountGeneration.value))
 
     override fun newImageLoader(): ImageLoader = ImageLoader.Builder(this)
         .memoryCache {
@@ -124,6 +134,8 @@ class CNBApplication : Application(), ImageLoaderFactory {
         )
         tokenStore = TokenStore(this)
         installationIdStore = InstallationIdStore(this)
+        // 旧邀请码不能证明当前账号身份；只保留清理逻辑，不参与启动或更新检查。
+        installationIdStore.clearAlphaInvitation()
         oauthManager = OAuthManager(
             credentialStore = tokenStore,
             installationIdProvider = installationIdStore,
@@ -135,10 +147,22 @@ class CNBApplication : Application(), ImageLoaderFactory {
         updateRepository = UpdateRepository(
             api = UpdateApiClient.create(),
             installationIdProvider = installationIdStore,
-            alphaInvitationProvider = installationIdStore,
+            accountSessionProvider = oauthManager,
         )
-        if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
-            applicationScope.launch { updateRepository.verifyAlphaEligibility() }
+        applicationScope.launch {
+            var previousGeneration = oauthManager.accountGeneration.value
+            combine(
+                oauthManager.accountGeneration,
+                updateRepository.alphaEligibility,
+                updateRepository.eligibleAccountGeneration,
+            ) { generation, _, _ -> generation }.collect { generation ->
+                if (generation != previousGeneration) {
+                    previousGeneration = generation
+                    stopNpcPreloading()
+                    updateRepository.resetAccount()
+                }
+                if (canUseAccountFeatures()) startNpcPreloading() else stopNpcPreloading()
+            }
         }
     }
 

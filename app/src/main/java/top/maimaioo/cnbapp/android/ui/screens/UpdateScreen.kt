@@ -27,39 +27,34 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.BuildConfig
-import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
 import top.maimaioo.cnbapp.android.ui.viewmodel.UpdateViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun UpdateScreen(
     navController: NavController,
+    onSwitchAccount: () -> Unit,
     updateViewModel: UpdateViewModel = viewModel(),
 ) {
     val state by updateViewModel.state.collectAsState()
-    var inviteCode by remember { mutableStateOf("") }
     val context = androidx.compose.ui.platform.LocalContext.current
     val isRequiredUpdate = state.update?.required == true
-    val isCheckingAlphaEligibility = state.alphaEligibility == AlphaEligibilityState.NotChecked ||
-        state.alphaEligibility == AlphaEligibilityState.Checking
+    val busy = state.isChecking || state.isResolvingAccount || state.isClaimingInvitation || state.isDownloading
+    LaunchedEffect(Unit) { updateViewModel.checkForUpdates() }
 
     BackHandler(enabled = isRequiredUpdate) {}
 
@@ -78,8 +73,7 @@ fun UpdateScreen(
                 actions = {
                     IconButton(
                         onClick = { updateViewModel.checkForUpdates() },
-                        enabled = !state.isChecking && !state.isDownloading &&
-                            !isCheckingAlphaEligibility && state.retryAfterSeconds == 0L,
+                        enabled = !busy && state.retryAfterSeconds == 0L,
                     ) {
                         Icon(Icons.Filled.Refresh, contentDescription = "检查更新")
                     }
@@ -105,15 +99,13 @@ fun UpdateScreen(
                 FilterChip(
                     selected = state.selectedChannel == "release",
                     onClick = { updateViewModel.selectChannel("release") },
-                    enabled = !state.isChecking && !state.isDownloading &&
-                        !isCheckingAlphaEligibility && !isRequiredUpdate,
+                    enabled = !busy && !isRequiredUpdate,
                     label = { Text("Release") },
                 )
                 FilterChip(
                     selected = state.selectedChannel == "alpha",
                     onClick = { updateViewModel.selectChannel("alpha") },
-                    enabled = !state.isChecking && !state.isDownloading &&
-                        !isCheckingAlphaEligibility && !isRequiredUpdate,
+                    enabled = !busy && !isRequiredUpdate,
                     label = { Text("Alpha") },
                     leadingIcon = if ("alpha" in state.eligibleChannels) null else {
                         { Icon(Icons.Filled.Key, contentDescription = null) }
@@ -121,65 +113,8 @@ fun UpdateScreen(
                 )
             }
 
-            when (state.alphaEligibility) {
-                AlphaEligibilityState.NotChecked,
-                AlphaEligibilityState.Checking -> Row(verticalAlignment = Alignment.CenterVertically) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.padding(end = 12.dp).height(24.dp),
-                    )
-                    Text("正在验证 Alpha 资格")
-                }
-                AlphaEligibilityState.Eligible -> Text("此安装实例已通过 Alpha 资格验证。")
-                AlphaEligibilityState.Ineligible -> Column {
-                    Text(
-                        if (state.selectedChannel == "release") {
-                            "此安装实例没有 Alpha 资格，当前使用 Release 更新通道。可登记邀请码申请 Alpha 资格。"
-                        } else {
-                            "此安装实例没有 Alpha 资格。登记有效邀请码后可检查 Alpha 更新。"
-                        },
-                    )
-                    TextButton(
-                        onClick = { updateViewModel.retryAlphaEligibility() },
-                        enabled = !state.isChecking && state.retryAfterSeconds == 0L,
-                    ) {
-                        Text("重新验证 Alpha 资格")
-                    }
-                }
-                AlphaEligibilityState.Unavailable -> Column {
-                    Text(
-                        if (state.selectedChannel == "release") {
-                            "暂时无法验证 Alpha 资格；当前按 Release 更新通道运行。网络恢复后可以重试。"
-                        } else {
-                            "暂时无法验证 Alpha 资格，不代表没有资格。网络恢复后可以重试或登记邀请码。"
-                        },
-                    )
-                    TextButton(
-                        onClick = { updateViewModel.retryAlphaEligibility() },
-                        enabled = !state.isChecking && state.retryAfterSeconds == 0L,
-                    ) {
-                        Text("重试资格验证")
-                    }
-                }
-                is AlphaEligibilityState.RateLimited -> Column {
-                    val fallback = if (state.selectedChannel == "release") {
-                        "当前按 Release 更新通道运行。"
-                    } else {
-                        "不代表没有 Alpha 资格。"
-                    }
-                    val message = if (state.retryAfterSeconds > 0L) {
-                        "Alpha 资格验证请求过于频繁，请在 ${state.retryAfterSeconds} 秒后重试。$fallback"
-                    } else {
-                        "Alpha 资格验证请求过于频繁。$fallback"
-                    }
-                    Text(message)
-                    TextButton(
-                        onClick = { updateViewModel.retryAlphaEligibility() },
-                        enabled = !state.isChecking && state.retryAfterSeconds == 0L,
-                    ) {
-                        Text("重试资格验证")
-                    }
-                }
-                else -> Unit
+            if (state.selectedChannel == "alpha" || BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
+                AlphaEligibilityPanel(state, updateViewModel, onSwitchAccount)
             }
 
             if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha" && state.selectedChannel == "release") {
@@ -259,35 +194,6 @@ fun UpdateScreen(
                                     Text("下载并校验 APK", modifier = Modifier.padding(start = 8.dp))
                                 }
                             }
-                        }
-                    }
-                }
-            }
-
-            if (state.selectedChannel == "alpha" && "alpha" !in state.eligibleChannels) {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Key, contentDescription = null)
-                            Text("登记 Alpha 邀请码", modifier = Modifier.padding(start = 8.dp))
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-                        OutlinedTextField(
-                            value = inviteCode,
-                            onValueChange = { inviteCode = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            singleLine = true,
-                            label = { Text("邀请码") },
-                            visualTransformation = PasswordVisualTransformation(),
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Button(
-                            onClick = { updateViewModel.checkForUpdates("alpha", inviteCode) },
-                            enabled = inviteCode.isNotBlank() && !state.isChecking &&
-                                !state.isDownloading && state.retryAfterSeconds == 0L,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("登记并检查 Alpha 更新")
                         }
                     }
                 }
