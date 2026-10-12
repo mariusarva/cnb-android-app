@@ -14,6 +14,8 @@ data class NpcStarredRepo(
     val visibility: String? = null,
     @SerialName("visibility_level") val visibilityLevel: String? = null,
     @SerialName("default_branch") val defaultBranch: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("last_activity") val lastActivity: String? = null,
     val owner: User? = null,
     val group: Group? = null,
 ) {
@@ -35,6 +37,7 @@ data class NpcRepositoryEntry(
     val roles: List<NpcRole> = emptyList(),
     val defaultRole: String? = null,
     val defaultBranch: String? = null,
+    val repositoryUpdatedAt: String? = null,
     val avatarUrl: String? = null,
     val avatarUsername: String? = null,
     val avatarGroupPath: String? = null,

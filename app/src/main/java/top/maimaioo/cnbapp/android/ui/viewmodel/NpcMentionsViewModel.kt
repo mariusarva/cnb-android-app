@@ -27,6 +27,7 @@ class NpcMentionsViewModel(
                     if (urls.isNotEmpty()) preloadAvatars(urls)
                 }
         }
+        load()
     }
 
     fun load(force: Boolean = false) {

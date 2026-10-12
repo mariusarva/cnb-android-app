@@ -7,14 +7,20 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.util.Locale
 
-/** 只缓存公开 NPC 配置；仓库是否仍可用由每次 Star 列表同步决定。 */
+/** 持久化公开 NPC 配置；目录快照用于快速启动，仍由 Star 列表校验仓库是否可用。 */
 interface NpcSettingsCache {
     fun read(repositoryPath: String): String?
     fun write(repositoryPath: String, value: String)
     fun remove(repositoryPath: String)
 }
 
-class SharedPreferencesNpcSettingsCache(context: Context) : NpcSettingsCache {
+interface NpcCatalogSnapshotCache {
+    fun readCatalogSnapshot(): String?
+    fun writeCatalogSnapshot(value: String)
+    fun clearCatalogSnapshot()
+}
+
+class SharedPreferencesNpcSettingsCache(context: Context) : NpcSettingsCache, NpcCatalogSnapshotCache {
     private val preferences = context.applicationContext
         .getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
@@ -47,6 +53,20 @@ class SharedPreferencesNpcSettingsCache(context: Context) : NpcSettingsCache {
         preferences.edit().remove(keyFor(repositoryPath)).apply()
     }
 
+    @Synchronized
+    override fun readCatalogSnapshot(): String? = preferences.getString(CATALOG_SNAPSHOT_KEY, null)
+
+    @Synchronized
+    override fun writeCatalogSnapshot(value: String) {
+        if (value.toByteArray(Charsets.UTF_8).size > MAX_CACHED_CATALOG_BYTES) return
+        preferences.edit().putString(CATALOG_SNAPSHOT_KEY, value).apply()
+    }
+
+    @Synchronized
+    override fun clearCatalogSnapshot() {
+        preferences.edit().remove(CATALOG_SNAPSHOT_KEY).apply()
+    }
+
     private fun trimCache() {
         val cached = preferences.all.entries
             .asSequence()
@@ -72,13 +92,16 @@ class SharedPreferencesNpcSettingsCache(context: Context) : NpcSettingsCache {
     private companion object {
         const val PREFERENCES_NAME = "npc_settings_cache"
         const val KEY_PREFIX = "repository:"
+        const val CATALOG_SNAPSHOT_KEY = "catalog_snapshot"
         const val MAX_CACHED_CONFIGURATIONS = 128
         const val MAX_CACHED_CONFIG_BYTES = 16 * 1_024
+        const val MAX_CACHED_CATALOG_BYTES = 512 * 1_024
     }
 }
 
-internal class InMemoryNpcSettingsCache : NpcSettingsCache {
+internal class InMemoryNpcSettingsCache : NpcSettingsCache, NpcCatalogSnapshotCache {
     private val values = mutableMapOf<String, String>()
+    private var catalogSnapshot: String? = null
 
     @Synchronized
     override fun read(repositoryPath: String): String? = values[repositoryPath.lowercase(Locale.ROOT)]
@@ -92,6 +115,19 @@ internal class InMemoryNpcSettingsCache : NpcSettingsCache {
     override fun remove(repositoryPath: String) {
         values.remove(repositoryPath.lowercase(Locale.ROOT))
     }
+
+    @Synchronized
+    override fun readCatalogSnapshot(): String? = catalogSnapshot
+
+    @Synchronized
+    override fun writeCatalogSnapshot(value: String) {
+        catalogSnapshot = value
+    }
+
+    @Synchronized
+    override fun clearCatalogSnapshot() {
+        catalogSnapshot = null
+    }
 }
 
 @Serializable
@@ -99,6 +135,7 @@ internal data class CachedNpcSettings(
     val roles: List<CachedNpcRole> = emptyList(),
     val defaultRole: String? = null,
     val defaultBranch: String? = null,
+    val repositoryUpdatedAt: String? = null,
     val configurationFound: Boolean = true,
     val fetchedAtMillis: Long = 0L,
 )

@@ -3,6 +3,7 @@ package top.maimaioo.cnbapp.android.repository
 import java.text.SimpleDateFormat
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.TimeZone
 import kotlinx.coroutines.CancellationException
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.yaml.snakeyaml.LoaderOptions
@@ -27,29 +29,41 @@ import top.maimaioo.cnbapp.android.data.model.DefaultNpcRepositoryPaths
 import top.maimaioo.cnbapp.android.data.model.NpcCatalogState
 import top.maimaioo.cnbapp.android.data.model.NpcRepositoryEntry
 import top.maimaioo.cnbapp.android.data.model.NpcRole
+import top.maimaioo.cnbapp.android.data.model.NpcStarredRepo
 import top.maimaioo.cnbapp.android.network.CNBApiService
 
 /** 收藏目录与 NPC 配置共用串行请求节奏，避免打开评论输入框时集中请求触发限流。 */
 class NpcCatalogRepository(
     private val api: CNBApiService,
     private val settingsCache: NpcSettingsCache = InMemoryNpcSettingsCache(),
+    private val catalogSnapshotCache: NpcCatalogSnapshotCache =
+        settingsCache as? NpcCatalogSnapshotCache ?: InMemoryNpcSettingsCache(),
 ) {
     private val lock = Any()
     private val json = Json { ignoreUnknownKeys = true }
-    private val mutableState = MutableStateFlow(NpcCatalogState(entries = defaultEntries()))
+    private var persistedCatalogSnapshot = readCatalogSnapshot()
+    private val mutableState = MutableStateFlow(
+        NpcCatalogState(
+            entries = persistedCatalogSnapshot?.entries?.map(::restoreEntry)
+                ?.takeIf { it.isNotEmpty() } ?: defaultEntries(),
+        ),
+    )
     val state: StateFlow<NpcCatalogState> = mutableState.asStateFlow()
     private var generation = 0L
     private var loadingJob: Job? = null
     private var lastAttemptAt: Long? = null
-    private var lastSuccessAt: Long? = null
+    private var lastSuccessAt: Long? = persistedCatalogSnapshot
+        ?.takeIf(::isSnapshotCacheComplete)
+        ?.checkedAtMillis
     private var retryAfterAt = 0L
     private var nextRequestAt = 0L
 
-    /** 成功目录在进程内保留 12 小时；显式刷新仍受最小间隔和服务端 Retry-After 约束。 */
+    /** 目录在成功校验后 7 天内直接复用；到期后只刷新新增或已修改仓库的角色配置。 */
     suspend fun load(force: Boolean = false) = withContext(Dispatchers.IO) {
         val currentJob = currentCoroutineContext()[Job]
         val requestGeneration = synchronized(lock) {
             val now = monotonicMillis()
+            val wallNow = System.currentTimeMillis()
             if (mutableState.value.loading) return@withContext
             if (now < retryAfterAt) {
                 if (force && mutableState.value.error == null) {
@@ -63,7 +77,7 @@ class NpcCatalogRepository(
                 }
                 return@withContext
             }
-            if (!force && lastSuccessAt?.let { now - it < CACHE_TTL_MILLIS } == true) {
+            if (!force && lastSuccessAt?.let { wallNow >= it && wallNow - it < CACHE_TTL_MILLIS } == true) {
                 return@withContext
             }
             lastAttemptAt = now
@@ -97,6 +111,8 @@ class NpcCatalogRepository(
             lastSuccessAt = null
             retryAfterAt = 0L
             nextRequestAt = 0L
+            persistedCatalogSnapshot = null
+            catalogSnapshotCache.clearCatalogSnapshot()
             mutableState.value = NpcCatalogState(entries = defaultEntries())
             previousJob
         }
@@ -104,16 +120,18 @@ class NpcCatalogRepository(
     }
 
     private suspend fun loadCatalog(requestGeneration: Long, force: Boolean) {
-        val previous = synchronized(lock) {
+        val (previous, previousSnapshot) = synchronized(lock) {
             ensureCurrent(requestGeneration)
-            mutableState.value.entries.associateBy { it.path.catalogKey() }
+            mutableState.value.entries.associateBy { it.path.catalogKey() } to persistedCatalogSnapshot
         }
         val entries = linkedMapOf<String, NpcRepositoryEntry>()
         defaultEntries().forEach { entry ->
             entries[entry.path.catalogKey()] = previous[entry.path.catalogKey()] ?: entry
         }
         val hiddenPaths = mutableSetOf<String>()
+        val directoryRepos = linkedMapOf<String, NpcStarredRepo>()
         val problems = CatalogProblems()
+        var catalogFingerprint: String? = null
 
         fun keepPreviousEntries() {
             previous.forEach { (key, entry) ->
@@ -139,6 +157,7 @@ class NpcCatalogRepository(
                     repos.forEach { repo ->
                         val path = repo.path.validRepositoryPath() ?: return@forEach
                         val key = path.catalogKey()
+                        directoryRepos[key] = repo
                         if (repo.isSecretRepository) {
                             hiddenPaths += key
                             entries.remove(key)
@@ -157,6 +176,8 @@ class NpcCatalogRepository(
                                 roles = if (sameBranch) cached?.roles.orEmpty() else emptyList(),
                                 defaultRole = if (sameBranch) cached?.defaultRole else null,
                                 defaultBranch = defaultBranch,
+                                repositoryUpdatedAt = (repo.updatedAt ?: repo.lastActivity)
+                                    ?.takeIf(String::isNotBlank),
                                 avatarUrl = repo.group?.avatar ?: repo.owner?.avatar ?: cached?.avatarUrl,
                                 avatarUsername = repo.owner?.username?.takeIf { repo.group == null }
                                     ?: cached?.avatarUsername,
@@ -172,6 +193,8 @@ class NpcCatalogRepository(
                 if (!completed) {
                     problems.starredUnavailable = true
                     keepPreviousEntries()
+                } else {
+                    catalogFingerprint = directoryFingerprint(directoryRepos.values)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -188,9 +211,21 @@ class NpcCatalogRepository(
             }
             publish(requestGeneration, entries.values.toList(), problems)
 
+            val directoryUnchanged = catalogFingerprint != null &&
+                catalogFingerprint == previousSnapshot?.fingerprint
             for ((key, entry) in entries.toMap()) {
                 currentCoroutineContext().ensureActive()
                 val staleSettings = readCachedSettings(entry.path)
+                val directoryRepo = directoryRepos[key]
+                val unchangedRevisionCache = directoryUnchanged &&
+                    directoryRepo?.let { it.updatedAt ?: it.lastActivity }?.isNotBlank() == true &&
+                    staleSettings != null &&
+                    staleSettings.repositoryUpdatedAt == entry.repositoryUpdatedAt &&
+                    settingsMatchBranch(staleSettings, entry)
+                if (unchangedRevisionCache) {
+                    if (staleSettings?.configurationFound == false) problems.missingConfigurations++
+                    continue
+                }
                 if (staleSettings != null && settingsMatchBranch(staleSettings, entry)) {
                     entries[key] = applySettings(entry, staleSettings)
                     publish(requestGeneration, entries.values.toList(), problems)
@@ -208,6 +243,7 @@ class NpcCatalogRepository(
                             entry.path,
                             CachedNpcSettings(
                                 defaultBranch = entry.defaultBranch,
+                                repositoryUpdatedAt = entry.repositoryUpdatedAt,
                                 configurationFound = false,
                                 fetchedAtMillis = System.currentTimeMillis(),
                             ),
@@ -224,11 +260,22 @@ class NpcCatalogRepository(
                 entries[key] = updated
                 publish(requestGeneration, entries.values.toList(), problems)
             }
+            publish(requestGeneration, entries.values.toList(), problems)
 
+            val completedSuccessfully = !problems.starredUnavailable && problems.failedConfigurations == 0
+            val snapshot = catalogFingerprint?.takeIf { completedSuccessfully }?.let { fingerprint ->
+                CachedNpcCatalogSnapshot(
+                    fingerprint = fingerprint,
+                    checkedAtMillis = System.currentTimeMillis(),
+                    entries = entries.values.map { CachedNpcCatalogEntry.from(it) },
+                )
+            }
             synchronized(lock) {
                 ensureCurrent(requestGeneration)
-                if (!problems.starredUnavailable && problems.failedConfigurations == 0) {
-                    lastSuccessAt = monotonicMillis()
+                if (snapshot != null) {
+                    catalogSnapshotCache.writeCatalogSnapshot(json.encodeToString(snapshot))
+                    persistedCatalogSnapshot = snapshot
+                    lastSuccessAt = snapshot.checkedAtMillis
                 } else {
                     lastSuccessAt = null
                     retryAfterAt = maxOf(retryAfterAt, monotonicMillis() + FAILURE_RETRY_MILLIS)
@@ -252,9 +299,7 @@ class NpcCatalogRepository(
     ): NpcRepositoryEntry {
         val cached = readCachedSettings(entry.path)
         val now = System.currentTimeMillis()
-        if (!force && cached != null && settingsMatchBranch(cached, entry) &&
-            isSettingsCacheFresh(cached.fetchedAtMillis, now)
-        ) {
+        if (cached != null && isCachedSettingsUsable(cached, entry, now, force)) {
             if (!cached.configurationFound) problems.missingConfigurations++
             return applySettings(entry, cached)
         }
@@ -274,6 +319,7 @@ class NpcCatalogRepository(
         require(source.toByteArray(Charsets.UTF_8).size <= MAX_CONFIG_BYTES)
         val settings = parseNpcSettings(source, entry).copy(
             defaultBranch = entry.defaultBranch,
+            repositoryUpdatedAt = entry.repositoryUpdatedAt,
             fetchedAtMillis = System.currentTimeMillis(),
         )
         writeCachedSettings(entry.path, settings)
@@ -313,6 +359,70 @@ class NpcCatalogRepository(
 
     private fun settingsMatchBranch(settings: CachedNpcSettings, entry: NpcRepositoryEntry): Boolean =
         settings.defaultBranch == entry.defaultBranch
+
+    private fun isCachedSettingsUsable(
+        settings: CachedNpcSettings,
+        entry: NpcRepositoryEntry,
+        nowMillis: Long,
+        force: Boolean,
+    ): Boolean {
+        if (!settingsMatchBranch(settings, entry)) return false
+        val repositoryUpdatedAt = entry.repositoryUpdatedAt
+        if (!repositoryUpdatedAt.isNullOrBlank() && !settings.repositoryUpdatedAt.isNullOrBlank()) {
+            return repositoryUpdatedAt == settings.repositoryUpdatedAt
+        }
+        return !force && isSettingsCacheFresh(settings.fetchedAtMillis, nowMillis)
+    }
+
+    private fun readCatalogSnapshot(): CachedNpcCatalogSnapshot? {
+        val serialized = catalogSnapshotCache.readCatalogSnapshot() ?: return null
+        return try {
+            json.decodeFromString<CachedNpcCatalogSnapshot>(serialized)
+        } catch (_: SerializationException) {
+            catalogSnapshotCache.clearCatalogSnapshot()
+            null
+        } catch (_: IllegalArgumentException) {
+            catalogSnapshotCache.clearCatalogSnapshot()
+            null
+        }
+    }
+
+    private fun restoreEntry(cached: CachedNpcCatalogEntry): NpcRepositoryEntry {
+        val entry = cached.toEntry()
+        val settings = readCachedSettings(entry.path)
+        return if (settings != null && settingsMatchBranch(settings, entry)) applySettings(entry, settings) else entry
+    }
+
+    private fun isSnapshotCacheComplete(snapshot: CachedNpcCatalogSnapshot): Boolean {
+        val now = System.currentTimeMillis()
+        return snapshot.entries.all { cached ->
+            val entry = cached.toEntry()
+            val settings = readCachedSettings(entry.path) ?: return@all false
+            isCachedSettingsUsable(settings, entry, now, force = false)
+        }
+    }
+
+    private fun directoryFingerprint(repositories: Collection<NpcStarredRepo>): String {
+        val records = repositories.mapNotNull { repo ->
+            val path = repo.path.validRepositoryPath() ?: return@mapNotNull null
+            NpcDirectoryFingerprintEntry(
+                path = path.lowercase(Locale.ROOT),
+                visibility = repo.visibilityLevel ?: repo.visibility,
+                defaultBranch = repo.defaultBranch,
+                updatedAt = repo.updatedAt,
+                lastActivity = repo.lastActivity,
+                description = repo.description,
+                ownerUsername = repo.owner?.username,
+                ownerAvatar = repo.owner?.avatar,
+                groupPath = repo.group?.path,
+                groupAvatar = repo.group?.avatar,
+            )
+        }.sortedBy(NpcDirectoryFingerprintEntry::path)
+        val source = json.encodeToString(records).toByteArray(Charsets.UTF_8)
+        return MessageDigest.getInstance("SHA-256")
+            .digest(source)
+            .joinToString("") { byte -> "%02x".format(Locale.ROOT, byte.toInt() and 0xff) }
+    }
 
     private suspend fun <T> request(requestGeneration: Long, action: suspend () -> T): T {
         while (true) {
@@ -376,6 +486,60 @@ private class CatalogProblems {
         if (rateLimited) add("NPC 请求已限流，请稍后刷新")
     }.takeIf { it.isNotEmpty() }?.joinToString("；")
 }
+
+@Serializable
+private data class CachedNpcCatalogSnapshot(
+    val fingerprint: String,
+    val checkedAtMillis: Long,
+    val entries: List<CachedNpcCatalogEntry>,
+)
+
+@Serializable
+private data class CachedNpcCatalogEntry(
+    val path: String,
+    val description: String? = null,
+    val defaultBranch: String? = null,
+    val repositoryUpdatedAt: String? = null,
+    val avatarUrl: String? = null,
+    val avatarUsername: String? = null,
+    val avatarGroupPath: String? = null,
+) {
+    fun toEntry() = NpcRepositoryEntry(
+        path = path,
+        description = description,
+        defaultBranch = defaultBranch,
+        repositoryUpdatedAt = repositoryUpdatedAt,
+        avatarUrl = avatarUrl,
+        avatarUsername = avatarUsername,
+        avatarGroupPath = avatarGroupPath,
+    )
+
+    companion object {
+        fun from(entry: NpcRepositoryEntry) = CachedNpcCatalogEntry(
+            path = entry.path,
+            description = entry.description,
+            defaultBranch = entry.defaultBranch,
+            repositoryUpdatedAt = entry.repositoryUpdatedAt,
+            avatarUrl = entry.avatarUrl,
+            avatarUsername = entry.avatarUsername,
+            avatarGroupPath = entry.avatarGroupPath,
+        )
+    }
+}
+
+@Serializable
+private data class NpcDirectoryFingerprintEntry(
+    val path: String,
+    val visibility: String? = null,
+    val defaultBranch: String? = null,
+    val updatedAt: String? = null,
+    val lastActivity: String? = null,
+    val description: String? = null,
+    val ownerUsername: String? = null,
+    val ownerAvatar: String? = null,
+    val groupPath: String? = null,
+    val groupAvatar: String? = null,
+)
 
 private fun defaultEntries() = DefaultNpcRepositoryPaths.map { NpcRepositoryEntry(path = it) }
 
@@ -475,8 +639,8 @@ private fun retryAfterMillis(value: String?): Long {
 
 private const val PAGE_SIZE = 100
 private const val MAX_PAGE_COUNT = 1_000
-private const val CACHE_TTL_MILLIS = 12L * 60 * 60 * 1_000
-private const val SETTINGS_CACHE_TTL_MILLIS = 30L * 24 * 60 * 60 * 1_000
+private const val CACHE_TTL_MILLIS = 7L * 24 * 60 * 60 * 1_000
+private const val SETTINGS_CACHE_TTL_MILLIS = 90L * 24 * 60 * 60 * 1_000
 private const val MIN_REFRESH_INTERVAL_MILLIS = 30_000L
 private const val FAILURE_RETRY_MILLIS = 60_000L
 private const val REQUEST_INTERVAL_MILLIS = 500L
