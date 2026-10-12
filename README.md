@@ -255,7 +255,11 @@ Debug 构建包含独立的演示截图页面，页面标有“Debug 功能预�
 
 ### 2. 应用更新服务
 
-更新页位于“我的 → 应用更新”，默认检查 Release，也可以切换到 Alpha。Alpha 包首次启动时必须先登记有效邀请码，验证通过后才能进入登录页和主界面；Release 包不受此门禁影响。Alpha 邀请码只在安装登记请求中发送，并以加密方式保存用于后续资格验证；Auth-Service 为安装实例返回可用通道。客户端下载前会校验 HTTPS 下载主机、MIME 类型、文件大小、SHA-256、包名、versionCode 和签名证书，之后交给 Android 系统安装器确认。
+更新页位于“我的 → 应用更新”，可选 Release 和 Alpha。Alpha 启动顺序为“CNB 登录 → Auth-Service 账号会话 → 安装登记确认账号资格 → 主界面”。服务端确认无资格时才显示邀请码认领；网络、会话恢复或服务暂不支持时显示恢复入口。Release 登记和检查保持匿名。客户端下载前继续校验 HTTPS 下载主机、MIME 类型、文件大小、SHA-256、包名、versionCode 和签名证书，之后交给 Android 系统安装器确认。
+
+账号资格实现依据共同协议 `cnb-android-app-account-eligibility-contract.md` v1，需具备该协议的后端才能真实联调。OAuth poll 在嵌套 CNB `token` 的同层交付 `account_session`，refresh 在顶层交付；客户端先保存 CNB 凭据与轮换的 refresh token，再处理账号会话结果。两类凭据使用独立加密存储，所有刷新共用协调器。缺少会话字段不能视为账号无资格。
+
+安装 ID 用于安装索引和限流；重装、清除数据或换设备后，登录已有资格账号即可恢复，无需复制旧安装 ID 或邀请码。邀请码只在用户明确认领时提交，不长期保存；覆盖升级会清除旧邀请码并重新确认账号资格。退出和切换账号清理会话、资格与旧请求结果；Alpha 后台预加载在当前账号资格确认后启动。
 
 安装登记请求：
 
@@ -264,6 +268,7 @@ POST /v1/apps/{app_id}/installations
 Content-Type: application/json
 X-App-ID: cnb-android-app
 X-Installation-ID: <本机安装实例 ID>
+Authorization: Bearer <Auth-Service 账号会话，仅 Alpha 登记或认领时使用>
 
 {
   "package_name": "top.maimaioo.cnbapp.android",
@@ -283,7 +288,9 @@ X-App-ID: cnb-android-app
 X-Installation-ID: <本机安装实例 ID>
 ```
 
-检查响应包含当前通道、安装资格、是否有更新、是否必须更新、更新版本和更新说明，以及 APK 的下载地址、大小、MIME 类型、SHA-256 和签名证书指纹。Auth-Service 是更新策略和版本元数据服务，不接收或保存 CNB 用户的 OAuth access token。
+Alpha 检查添加 `Authorization: Bearer <Auth-Service 账号会话>`；匿名 Release 省略该 header。更新检查不发送邀请码或 CNB token，APK 下载也不携带账号会话。账号资格由有效会话下安装登记的 `eligible_channels` 确认，与是否有新版本或 Alpha 发布记录无关。
+
+检查响应继续包含通道、是否有更新、是否必须更新、更新版本和更新说明，以及 APK 的下载地址、大小、MIME 类型、SHA-256 和签名证书指纹。账号会话只发给签发它的 Auth-Service 源，禁止随重定向传递；服务异常和限流不会自动切换通道。实现与验证状态见 [账号资格交付记录](docs/account-eligibility-handoff.md)。
 
 流水线版本规则：除 `main` 外的分支 push 在 Android App 或构建配置文件变更时发布 Alpha；只有指向 `main` 历史中提交的稳定 `vX.Y.Z` tag 才发布正式版本。CNB 的 `tag_push` 规则按 tag 名匹配，不携带创建 tag 时所在分支的信息，因此流水线会在构建前验证 tag 格式和提交是否可从 `main` 到达。当前 Alpha 基线 `0.1.14` 由 `.cnb.yml` 同时用于 Auth-Service 版本分配和 CNB Release 标签。构建前流水线将 release line、通道、Git commit SHA 和幂等键提交给 Auth-Service；服务端返回并负责生成 `versionName` 与全局单调的 `versionCode`。Alpha 版本名为 `0.1.14-alpha.<序号>`，正式版为 `0.1.14`。同一 commit 重试会复用原 allocation。CNB 新分支首次 push 无法计算文件差异，可能忽略 `ifModify` 筛选并执行 Alpha 流水线。
 
