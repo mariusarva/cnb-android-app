@@ -34,6 +34,7 @@ class CNBApiRepository(
 ) {
 
     val npcCatalog = NpcCatalogRepository(api, npcSettingsCache)
+    private val pullRequestGate = PullRequestRequestGate()
 
     private val currentUserRequest = CachedRequest<User>(ACCOUNT_CACHE_TTL_NANOS)
     private val reposRequest = CachedRequest<List<Repo>>(ACCOUNT_CACHE_TTL_NANOS)
@@ -256,21 +257,23 @@ class CNBApiRepository(
         page: Int = 1,
         pageSize: Int = 20,
     ): List<PullRequest> = withContext(Dispatchers.IO) {
-        api.getPulls(
-            repoPath,
-            state = state,
-            authors = authors,
-            assignees = assignees,
-            page = page,
-            pageSize = pageSize,
-        )
+        pullRequestGate.execute {
+            api.getPulls(
+                repoPath,
+                state = state,
+                authors = authors,
+                assignees = assignees,
+                page = page,
+                pageSize = pageSize,
+            )
+        }
     }
 
     suspend fun getPull(repoPath: String, number: Int): PullRequest =
-        withContext(Dispatchers.IO) { api.getPull(repoPath, number) }
+        withContext(Dispatchers.IO) { pullRequestGate.execute { api.getPull(repoPath, number) } }
 
     suspend fun getPullFiles(repoPath: String, number: Int): List<ChangedFile> =
-        withContext(Dispatchers.IO) { api.getPullFiles(repoPath, number) }
+        withContext(Dispatchers.IO) { pullRequestGate.execute { api.getPullFiles(repoPath, number) } }
 
     suspend fun getPullComments(
         repoPath: String,
@@ -278,16 +281,16 @@ class CNBApiRepository(
         page: Int = 1,
         pageSize: Int = 20,
     ): List<Note> = withContext(Dispatchers.IO) {
-        api.getPullComments(repoPath, number, page = page, pageSize = pageSize)
+        pullRequestGate.execute { api.getPullComments(repoPath, number, page = page, pageSize = pageSize) }
     }
 
     suspend fun createPullComment(repoPath: String, number: Int, body: String): Note =
         withContext(Dispatchers.IO) {
-            api.createPullComment(repoPath, number, CreateCommentRequest(body))
+            pullRequestGate.execute { api.createPullComment(repoPath, number, CreateCommentRequest(body)) }
         }
 
     suspend fun getPullCommits(repoPath: String, number: Int): List<Commit> =
-        withContext(Dispatchers.IO) { api.getPullCommits(repoPath, number) }
+        withContext(Dispatchers.IO) { pullRequestGate.execute { api.getPullCommits(repoPath, number) } }
 
     suspend fun getRecentBuilds(repoPath: String, limit: Int): List<Build> = withContext(Dispatchers.IO) {
         require(limit in 1..100) { "构建记录数量必须在 1 到 100 之间" }

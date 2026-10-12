@@ -6,11 +6,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
@@ -20,8 +21,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import retrofit2.HttpException
-import java.text.SimpleDateFormat
-import java.util.Locale
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.PullRequest
 import top.maimaioo.cnbapp.android.data.model.targetRepoPath
@@ -86,25 +85,30 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
 
     private val resultMutex = Mutex()
     private val requestSemaphore = Semaphore(PR_REQUEST_CONCURRENCY)
-    private val requestScheduleMutex = Mutex()
+    private val pendingPages = linkedMapOf<PullRequestQuery, Int>()
     private val queriesWithMore = linkedSetOf<PullRequestQuery>()
     private val nextPageByQuery = linkedMapOf<PullRequestQuery, Int>()
     private val failedPageByQuery = linkedMapOf<PullRequestQuery, PullRequestRepositoryFailure>()
-    private var nextRequestAtMillis = 0L
-    private var requestIntervalMillis = PR_REQUEST_INTERVAL_MILLIS
+    private var loadJob: Job? = null
+    private var active = false
+    private var activeVersion = 0L
     private var currentUsername = ""
     private var loaded = false
 
     fun loadIfNeeded(username: String) {
-        if (username.isBlank() || _loading.value || _loadingMore.value) return
+        if (!active || username.isBlank() || _loading.value || _loadingMore.value) return
+        if (currentUsername.equals(username, ignoreCase = true) && pendingPages.isNotEmpty()) {
+            resumePendingPages()
+            return
+        }
         if (loaded && currentUsername.equals(username, ignoreCase = true)) return
         refresh(username)
     }
 
     fun refresh(username: String) {
-        if (username.isBlank() || _loading.value || _loadingMore.value) return
-        viewModelScope.launch {
-            _loading.value = true
+        if (!active || username.isBlank() || _loading.value || _loadingMore.value) return
+        _loading.value = true
+        loadJob = viewModelScope.launch {
             _error.value = null
             _pullRequests.value = emptyList()
             _failedRepositories.value = emptyList()
@@ -112,6 +116,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
             failedPageByQuery.clear()
             queriesWithMore.clear()
             nextPageByQuery.clear()
+            pendingPages.clear()
             loaded = false
             currentUsername = username
             try {
@@ -132,12 +137,12 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun retryFailedRepositories() {
-        if (_loading.value || _loadingMore.value || failedPageByQuery.isEmpty()) return
+        if (!active || _loading.value || _loadingMore.value || failedPageByQuery.isEmpty()) return
         val requests = failedPageByQuery.values.associate { failure ->
             PullRequestQuery(failure.repoPath, failure.scope) to failure.page
         }
-        viewModelScope.launch {
-            _loadingMore.value = true
+        _loadingMore.value = true
+        loadJob = viewModelScope.launch {
             try {
                 fetchPage(requests, currentUsername)
             } finally {
@@ -147,13 +152,41 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadMore() {
-        if (_loading.value || _loadingMore.value || failedPageByQuery.isNotEmpty()) return
+        if (!active || _loading.value || _loadingMore.value || failedPageByQuery.isNotEmpty()) return
         val requests = queriesWithMore.associateWith { query -> nextPageByQuery.getValue(query) }
         if (requests.isEmpty()) return
-        viewModelScope.launch {
-            _loadingMore.value = true
+        _loadingMore.value = true
+        loadJob = viewModelScope.launch {
             try {
                 fetchPage(requests, currentUsername)
+            } finally {
+                _loadingMore.value = false
+            }
+        }
+    }
+
+    /** 离开 PR 列表时停止扫描；返回后只续载取消前未完成的查询。 */
+    fun setActive(value: Boolean, username: String = currentUsername) {
+        val version = ++activeVersion
+        active = value
+        if (!value) {
+            loadJob?.cancel()
+            return
+        }
+        val previousJob = loadJob
+        viewModelScope.launch {
+            previousJob?.join()
+            if (active && activeVersion == version) loadIfNeeded(username)
+        }
+    }
+
+    private fun resumePendingPages() {
+        _loadingMore.value = true
+        loadJob = viewModelScope.launch {
+            try {
+                val requests = resultMutex.withLock { pendingPages.toMap() }
+                fetchPage(requests, currentUsername)
+                loaded = true
             } finally {
                 _loadingMore.value = false
             }
@@ -168,8 +201,10 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
             updateHasMore()
             return@coroutineScope
         }
+        resultMutex.withLock { pendingPages.putAll(requests) }
         requests.map { (query, page) ->
-            async(Dispatchers.IO) {
+            // 仓库层负责 IO 调度；在当前上下文按目录顺序排队，避免上游查询被后续仓库抢占。
+            async {
                 var fetchFailure: PullRequestRepositoryFailure? = null
                 val pulls = try {
                     requestSemaphore.withPermit {
@@ -183,6 +218,8 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                 }
 
                 resultMutex.withLock {
+                    currentCoroutineContext().ensureActive()
+                    pendingPages.remove(query)
                     if (pulls == null) {
                         failedPageByQuery[query] = checkNotNull(fetchFailure)
                     } else {
@@ -227,7 +264,6 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     ): List<PullRequest> {
         var retriedAfterRateLimit = false
         while (true) {
-            awaitRequestWindow()
             try {
                 return repository.getPulls(
                     query.repoPath,
@@ -240,37 +276,9 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
             } catch (error: HttpException) {
                 if (error.code() != HTTP_TOO_MANY_REQUESTS) throw error
 
-                val retryAfterMillis = error.retryAfterMillis()
-                deferRequests(retryAfterMillis)
                 if (retriedAfterRateLimit) throw error
                 retriedAfterRateLimit = true
             }
-        }
-    }
-
-    /** 排开跨仓库请求；429 后所有尚未发出的 PR 请求都等待服务端给出的冷却时间。 */
-    private suspend fun awaitRequestWindow() {
-        while (true) {
-            val waitMillis = requestScheduleMutex.withLock {
-                val now = System.nanoTime() / NANOS_PER_MILLISECOND
-                val remaining = nextRequestAtMillis - now
-                if (remaining <= 0L) {
-                    nextRequestAtMillis = now + requestIntervalMillis
-                    0L
-                } else {
-                    remaining
-                }
-            }
-            if (waitMillis <= 0L) return
-            delay(waitMillis)
-        }
-    }
-
-    private suspend fun deferRequests(delayMillis: Long) {
-        requestScheduleMutex.withLock {
-            val now = System.nanoTime() / NANOS_PER_MILLISECOND
-            nextRequestAtMillis = maxOf(nextRequestAtMillis, now + delayMillis)
-            requestIntervalMillis = maxOf(requestIntervalMillis, RATE_LIMITED_REQUEST_INTERVAL_MILLIS)
         }
     }
 
@@ -336,28 +344,4 @@ class PullRequestListViewModelFactory(
 
 private const val PR_PAGE_SIZE = 20
 private const val PR_REQUEST_CONCURRENCY = 2
-private const val PR_REQUEST_INTERVAL_MILLIS = 300L
-private const val RATE_LIMITED_REQUEST_INTERVAL_MILLIS = 1_000L
-private const val DEFAULT_RATE_LIMIT_RETRY_MILLIS = 5_000L
-private const val MAX_AUTOMATIC_RETRY_AFTER_MILLIS = 120_000L
 private const val HTTP_TOO_MANY_REQUESTS = 429
-private const val NANOS_PER_MILLISECOND = 1_000_000L
-
-private fun HttpException.retryAfterMillis(): Long {
-    val retryAfter = response()?.headers()?.get("Retry-After")?.trim()
-    val requestedDelay = retryAfter?.toLongOrNull()?.let { seconds ->
-        seconds.coerceAtLeast(0L).saturatedMultiply(1_000L)
-    } ?: retryAfter?.let(::parseHttpDateDelayMillis)
-
-    return (requestedDelay ?: DEFAULT_RATE_LIMIT_RETRY_MILLIS)
-        .coerceIn(1L, MAX_AUTOMATIC_RETRY_AFTER_MILLIS)
-}
-
-private fun parseHttpDateDelayMillis(value: String): Long? = runCatching {
-    val formatter = SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US)
-    formatter.isLenient = false
-    formatter.parse(value)?.time?.minus(System.currentTimeMillis())
-}.getOrNull()
-
-private fun Long.saturatedMultiply(multiplier: Long): Long =
-    if (this > Long.MAX_VALUE / multiplier) Long.MAX_VALUE else this * multiplier

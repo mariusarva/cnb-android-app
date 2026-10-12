@@ -7,6 +7,7 @@ import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
 import top.maimaioo.cnbapp.android.diagnostics.toSafeDiagnosticIdentifier
+import top.maimaioo.cnbapp.android.utils.parseRetryAfterMillis
 
 /** 只记录请求摘要，不记录 query、headers 或 body。 */
 class DiagnosticInterceptor(
@@ -41,9 +42,13 @@ class DiagnosticInterceptor(
                 ?.let { " request_id=$it" }
                 .orEmpty()
             val failed = response.code >= 400
+            val retryAfterSuffix = if (response.code == 429) {
+                parseRetryAfterMillis(response.header("Retry-After"))?.let { " retry_after_ms=$it" }
+                    ?: " retry_after_ms=unspecified"
+            } else ""
             AppDiagnostics.record(
                 category,
-                "HTTP ${response.code} (${elapsed}ms) $endpoint$requestIdSuffix",
+                "HTTP ${response.code} (${elapsed}ms) $endpoint$requestIdSuffix$retryAfterSuffix",
                 level = when {
                     response.code >= 500 -> DiagnosticLevel.ERROR
                     failed -> DiagnosticLevel.WARN

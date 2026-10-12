@@ -25,7 +25,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavController
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.distinctUntilChanged
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Issue
@@ -131,16 +134,28 @@ fun CollaborationScreen(navController: NavController, authViewModel: AuthViewMod
     val currentUser by authViewModel.currentUser.collectAsState()
     val issueLabel = rememberIssueTabLabel()
     var selectedSection by rememberSaveable { mutableIntStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(selectedSection, currentUser?.username) {
         if (selectedSection == 0) {
             mainViewModel.refreshIssues()
-        } else {
-            pullRequestViewModel.loadIfNeeded(currentUser?.username.orEmpty())
         }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (selectedSection == 0) mainViewModel.refreshIssues()
+    }
+    LaunchedEffect(selectedSection, currentUser?.username, lifecycleOwner) {
+        pullRequestViewModel.setActive(false)
+        if (selectedSection == 1) {
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                pullRequestViewModel.setActive(true, currentUser?.username.orEmpty())
+                try {
+                    awaitCancellation()
+                } finally {
+                    pullRequestViewModel.setActive(false)
+                }
+            }
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
