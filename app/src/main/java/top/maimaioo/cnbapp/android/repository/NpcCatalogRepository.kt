@@ -64,7 +64,14 @@ class NpcCatalogRepository(
         val requestGeneration = synchronized(lock) {
             val now = monotonicMillis()
             val wallNow = System.currentTimeMillis()
-            if (mutableState.value.loading) return@withContext
+            if (mutableState.value.loading) {
+                if (loadingJob?.isActive != false) return@withContext
+                // 前台资格重验会取消预热；取消中的旧任务不能挡住恢复后的新任务。
+                generation += 1L
+                lastAttemptAt = null
+                loadingJob = null
+                mutableState.value = mutableState.value.copy(loading = false)
+            }
             if (now < retryAfterAt) {
                 if (force && mutableState.value.error == null) {
                     mutableState.value = mutableState.value.copy(error = "NPC 请求暂不可用，请稍后刷新")
@@ -90,6 +97,11 @@ class NpcCatalogRepository(
 
         try {
             loadCatalog(requestGeneration, force)
+        } catch (cancelled: CancellationException) {
+            synchronized(lock) {
+                if (generation == requestGeneration && loadingJob === currentJob) lastAttemptAt = null
+            }
+            throw cancelled
         } finally {
             // clear() 后的新会话可能已开始另一轮加载，旧请求不能改写其状态。
             synchronized(lock) {
@@ -445,7 +457,7 @@ class NpcCatalogRepository(
             delay(waitMillis)
         }
         return try {
-            action()
+            action().also { currentCoroutineContext().ensureActive() }
         } catch (error: HttpException) {
             if (error.code() != 429) throw error
             val retryMillis = retryAfterMillis(error.response()?.headers()?.get("Retry-After"))

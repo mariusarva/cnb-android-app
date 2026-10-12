@@ -10,6 +10,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import top.maimaioo.cnbapp.android.data.model.NpcRepositoryEntry
@@ -154,9 +158,27 @@ internal class NpcAvatarPrefetcher(
     private val prefetchedUrls = LinkedHashMap<String, Unit>()
     private val rateLimitRetryAttempts = LinkedHashMap<String, Int>()
     private var worker: Job? = null
+    private var generation = 0L
+    private var sessionScope = newSessionScope()
 
-    fun enqueue(urls: List<String>) {
+    private fun newSessionScope() = CoroutineScope(
+        scope.coroutineContext + SupervisorJob(scope.coroutineContext[Job]),
+    )
+
+    /** 连同限流延迟重试一起取消，退出后不能重新启动旧账号的预取队列。 */
+    fun stop() = synchronized(lock) {
+        ++generation
+        sessionScope.cancel()
+        sessionScope = newSessionScope()
+        worker = null
+        pending.clear()
+        queuedUrls.clear()
+        rateLimitRetryAttempts.clear()
+    }
+
+    fun enqueue(urls: List<String>, expectedGeneration: Long? = null) {
         synchronized(lock) {
+            if (expectedGeneration != null && expectedGeneration != generation) return
             urls.mapNotNull(::normalizeCnbImageUrl).forEach { url ->
                 if (cachePolicy.keyFor(url) in prefetchedUrls || url in queuedUrls) {
                     return@forEach
@@ -165,15 +187,19 @@ internal class NpcAvatarPrefetcher(
                 pending.addLast(url)
             }
             if (worker?.isActive != true && pending.isNotEmpty()) {
-                worker = scope.launch(Dispatchers.IO) { drainQueue() }
+                val requestGeneration = generation
+                worker = sessionScope.launch(Dispatchers.IO) { drainQueue(requestGeneration) }
             }
         }
     }
 
-    private suspend fun drainQueue() {
+    private suspend fun drainQueue(requestGeneration: Long) {
         try {
             while (true) {
-                val url = synchronized(lock) { pending.pollFirst() } ?: return
+                currentCoroutineContext().ensureActive()
+                val url = synchronized(lock) {
+                    if (requestGeneration == generation) pending.pollFirst() else null
+                } ?: return
                 val cacheKey = cachePolicy.keyFor(url)
                 var deferred = false
                 try {
@@ -181,16 +207,14 @@ internal class NpcAvatarPrefetcher(
                     if (cachedResult == null) {
                         val retryDelay = AvatarFailureBackoff.retryDelayMillis(url)
                         if (retryDelay > 0L) {
-                            deferUrl(url, retryDelay)
-                            deferred = true
+                            deferred = deferUrl(url, retryDelay, requestGeneration)
                             continue
                         }
                         NpcAvatarRequestThrottle.awaitRequestSlot()
                         // 等待期间可见头像可能已加载成功，避免再次请求相同图片。
                         cachedResult = warmCnbAvatarFromCache(context, imageLoader, url, cacheKey)
                         if (cachedResult == null && AvatarFailureBackoff.isBlocked(url)) {
-                            deferUrl(url, AvatarFailureBackoff.retryDelayMillis(url))
-                            deferred = true
+                            deferred = deferUrl(url, AvatarFailureBackoff.retryDelayMillis(url), requestGeneration)
                             continue
                         }
                     }
@@ -198,12 +222,13 @@ internal class NpcAvatarPrefetcher(
                     val result = cachedResult ?: imageLoader.execute(
                         buildCnbAvatarRequest(context, url, cacheKey = cacheKey),
                     )
+                    currentCoroutineContext().ensureActive()
                     if (result is ErrorResult) {
                         AvatarFailureBackoff.recordFailure(url)
                         val status = imageHttpStatus(result.throwable)
                         if (status == "429") {
                             NpcAvatarRequestThrottle.backoffAfterRateLimit()
-                            deferred = scheduleRateLimitRetry(url)
+                            deferred = scheduleRateLimitRetry(url, requestGeneration)
                         }
                         AppDiagnostics.record(
                             "avatar",
@@ -215,7 +240,10 @@ internal class NpcAvatarPrefetcher(
                     } else {
                         AvatarFailureBackoff.clearFailure(url)
                         val success = result as SuccessResult
-                        cachePolicy.recordSuccess(url, cacheKey, success.dataSource == coil.decode.DataSource.NETWORK)
+                        synchronized(lock) {
+                            if (requestGeneration != generation) throw CancellationException("旧头像预取已取消")
+                            cachePolicy.recordSuccess(url, cacheKey, success.dataSource == coil.decode.DataSource.NETWORK)
+                        }
                         AppDiagnostics.record(
                             "avatar",
                             "后台头像预取成功 来源=${imageReferenceSummary(url)} cache=${cachedResult != null} " +
@@ -223,6 +251,7 @@ internal class NpcAvatarPrefetcher(
                             result = DiagnosticResult.SUCCESS,
                         )
                         synchronized(lock) {
+                            if (requestGeneration != generation) throw CancellationException("旧头像预取已取消")
                             rateLimitRetryAttempts.remove(url)
                             prefetchedUrls[cacheKey] = Unit
                             while (prefetchedUrls.size > MAX_TRACKED_PREFETCHED_AVATARS) {
@@ -242,23 +271,30 @@ internal class NpcAvatarPrefetcher(
                     )
                 } finally {
                     if (!deferred) {
-                        synchronized(lock) { queuedUrls.remove(url) }
+                        synchronized(lock) {
+                            if (requestGeneration == generation) queuedUrls.remove(url)
+                        }
                         // 目录在请求途中变更时补取新版本；旧响应只写入自己的缓存键。
-                        if (cacheKey != cachePolicy.keyFor(url)) enqueue(listOf(url))
+                        if (cacheKey != cachePolicy.keyFor(url)) enqueue(listOf(url), requestGeneration)
                     }
                 }
             }
         } finally {
             synchronized(lock) {
-                worker = null
-                if (pending.isNotEmpty()) worker = scope.launch(Dispatchers.IO) { drainQueue() }
+                if (requestGeneration == generation) {
+                    worker = null
+                    if (pending.isNotEmpty()) {
+                        worker = sessionScope.launch(Dispatchers.IO) { drainQueue(requestGeneration) }
+                    }
+                }
             }
         }
     }
 
     /** 429 最多补两次后台请求，延迟任务保留去重标记，不阻塞其他缓存读取。 */
-    private fun scheduleRateLimitRetry(url: String): Boolean {
+    private fun scheduleRateLimitRetry(url: String, requestGeneration: Long): Boolean {
         synchronized(lock) {
+            if (requestGeneration != generation) return false
             val attempts = rateLimitRetryAttempts[url] ?: 0
             if (attempts >= 2) return false
             rateLimitRetryAttempts[url] = attempts + 1
@@ -266,21 +302,25 @@ internal class NpcAvatarPrefetcher(
                 rateLimitRetryAttempts.remove(rateLimitRetryAttempts.keys.first())
             }
         }
-        deferUrl(url, maxOf(
+        return deferUrl(url, maxOf(
             AvatarFailureBackoff.retryDelayMillis(url),
             NpcAvatarRequestThrottle.requestDelayMillis(),
-        ))
-        return true
+        ), requestGeneration)
     }
 
-    private fun deferUrl(url: String, waitMillis: Long) {
-        scope.launch(Dispatchers.IO) {
+    private fun deferUrl(url: String, waitMillis: Long, requestGeneration: Long): Boolean = synchronized(lock) {
+        if (requestGeneration != generation) return@synchronized false
+        sessionScope.launch(Dispatchers.IO) {
             delay(waitMillis.coerceAtLeast(1L))
             synchronized(lock) {
+                if (requestGeneration != generation) return@synchronized
                 pending.addLast(url)
-                if (worker?.isActive != true) worker = scope.launch(Dispatchers.IO) { drainQueue() }
+                if (worker?.isActive != true) {
+                    worker = sessionScope.launch(Dispatchers.IO) { drainQueue(requestGeneration) }
+                }
             }
         }
+        true
     }
 }
 
