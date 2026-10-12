@@ -177,10 +177,10 @@ private fun IssueListContent(mainViewModel: MainViewModel, navController: NavCon
     val createdClosedIssues by mainViewModel.createdClosedIssues.collectAsState()
     val issuesRefreshing by mainViewModel.issuesRefreshing.collectAsState()
     val issuesError by mainViewModel.issuesError.collectAsState()
-    var includeAssigned by remember { mutableStateOf(false) }
-    var includeCreated by remember { mutableStateOf(false) }
-    var includeOpen by remember { mutableStateOf(false) }
-    var includeClosed by remember { mutableStateOf(false) }
+    var includeAssigned by rememberSaveable { mutableStateOf(false) }
+    var includeCreated by rememberSaveable { mutableStateOf(false) }
+    var includeOpen by rememberSaveable { mutableStateOf(false) }
+    var includeClosed by rememberSaveable { mutableStateOf(false) }
 
     val issues = filterIssueLists(
         assignedOpen = assignedOpenIssues,
@@ -302,10 +302,10 @@ private fun PullRequestListContent(
     val failures by viewModel.failedRepositories.collectAsState()
     val timeZone = rememberDeviceTimeZone()
     val listState = rememberLazyListState()
-    var includeAssigned by remember { mutableStateOf(false) }
-    var includeCreated by remember { mutableStateOf(false) }
-    var includeOpen by remember { mutableStateOf(false) }
-    var includeClosed by remember { mutableStateOf(false) }
+    var includeAssigned by rememberSaveable { mutableStateOf(false) }
+    var includeCreated by rememberSaveable { mutableStateOf(false) }
+    var includeOpen by rememberSaveable { mutableStateOf(false) }
+    var includeClosed by rememberSaveable { mutableStateOf(false) }
     var showFailureDetails by rememberSaveable { mutableStateOf(false) }
 
     val visiblePullRequests = filterPullRequestList(

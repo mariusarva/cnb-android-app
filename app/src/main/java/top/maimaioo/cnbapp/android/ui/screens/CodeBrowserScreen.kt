@@ -1,15 +1,18 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -32,26 +35,28 @@ fun CodeBrowserScreen(repoPath: String, ref: String, path: String, navController
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as CNBApplication
     val viewModel: CodeBrowserViewModel = viewModel(factory = CodeBrowserViewModelFactory(app))
     LaunchedEffect(repoPath, ref, path) {
-        if (path.isBlank()) {
-            viewModel.loadDir(repoPath, ref.ifBlank { null }, null)
-        } else {
-            viewModel.loadDir(repoPath, ref.ifBlank { null }, path)
-        }
+        viewModel.open(repoPath, ref.ifBlank { null }, path.takeIf(String::isNotBlank))
     }
 
     val items by viewModel.items.collectAsState()
     val fileContent by viewModel.fileContent.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val error by viewModel.error.collectAsState()
+    val currentDir by viewModel.currentDir.collectAsState()
+    val currentFile by viewModel.currentFile.collectAsState()
 
-    var currentDir by remember { mutableStateOf(path) }
+    val scrollStates = rememberSaveableStateHolder()
+    val onBack: () -> Unit = {
+        if (!viewModel.navigateBack()) navController.popBackStack()
+    }
+    BackHandler(onBack = onBack)
 
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(currentDir.ifBlank { "/" }, maxLines = 1) },
+                title = { Text(currentFile ?: currentDir.ifBlank { "/" }, maxLines = 1) },
                 navigationIcon = {
-                    IconButton(onClick = { navController.popBackStack() }) {
+                    IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                     }
                 },
@@ -77,29 +82,34 @@ fun CodeBrowserScreen(repoPath: String, ref: String, path: String, navController
                         .padding(16.dp),
                     color = MaterialTheme.colorScheme.error
                 )
-                fileContent != null -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp)
-                ) {
-                    items(fileContent.orEmpty().lines()) { line ->
-                        Text(
-                            text = line,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 13.sp
-                        )
+                fileContent != null -> scrollStates.SaveableStateProvider("file:$repoPath:$ref:$currentFile") {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        state = rememberLazyListState(),
+                        contentPadding = PaddingValues(16.dp),
+                    ) {
+                        items(fileContent.orEmpty().lines()) { line ->
+                            Text(
+                                text = line,
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                            )
+                        }
                     }
                 }
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(8.dp)
-                ) {
-                    items(items, key = { it.path }) { item ->
-                        DirectoryItem(item) {
-                            if (item.type == "dir" || item.type == "tree") {
-                                currentDir = item.path
-                                viewModel.loadDir(repoPath, ref.ifBlank { null }, item.path)
-                            } else {
-                                viewModel.loadFile(repoPath, ref.ifBlank { null }, item.path)
+                else -> scrollStates.SaveableStateProvider("directory:$repoPath:$ref:$currentDir") {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        state = rememberLazyListState(),
+                        contentPadding = PaddingValues(8.dp),
+                    ) {
+                        items(items, key = { it.path }) { item ->
+                            DirectoryItem(item) {
+                                if (item.type == "dir" || item.type == "tree") {
+                                    viewModel.loadDir(repoPath, ref.ifBlank { null }, item.path)
+                                } else {
+                                    viewModel.loadFile(repoPath, ref.ifBlank { null }, item.path)
+                                }
                             }
                         }
                     }
