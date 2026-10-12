@@ -45,6 +45,10 @@ import top.maimaioo.cnbapp.android.MainActivity
 import top.maimaioo.cnbapp.android.data.model.ChannelEligibility
 import top.maimaioo.cnbapp.android.data.model.InstallationRegistrationRequest
 import top.maimaioo.cnbapp.android.data.model.InstallationRegistrationResponse
+import top.maimaioo.cnbapp.android.data.model.PullRequest
+import top.maimaioo.cnbapp.android.data.model.PullRef
+import top.maimaioo.cnbapp.android.data.model.Repo
+import top.maimaioo.cnbapp.android.data.model.RepoInfo
 import top.maimaioo.cnbapp.android.data.model.UpdateCheckResponse
 import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.network.CNBApiService
@@ -71,6 +75,9 @@ class AccountEligibilityStartupTest {
     private var generationResetScope: CoroutineScope? = null
     private var generationResetJob: Job? = null
     private val npcRequests = AtomicInteger()
+    @Volatile private var crossRepoPullEnabled = false
+    private val pullQueries = CopyOnWriteArrayList<PullQuery>()
+    private val pullDetailPaths = CopyOnWriteArrayList<String>()
 
     @Before
     fun prepareIsolatedApplication() {
@@ -89,6 +96,28 @@ class AccountEligibilityStartupTest {
         ) { _, method, arguments ->
             when (method.name) {
                 "getCurrentUser", "getUser" -> User(id = 1234L, username = "fixture-user", nickname = "Fixture User")
+                "getMyRepos", "getUserRepos" -> {
+                    val pageIndex = if (method.name == "getMyRepos") 0 else 1
+                    if (crossRepoPullEnabled && arguments?.get(pageIndex) == 1) {
+                        listOf(Repo(id = 1L, path = "fixture/fork", visibilityLevel = "Public",
+                            forkedFromRepo = RepoInfo(path = "fixture/upstream")))
+                    } else emptyList<Repo>()
+                }
+                "getPulls" -> {
+                    checkNotNull(arguments)
+                    val query = PullQuery(arguments[0] as String, arguments[1] as String?,
+                        arguments[2] as String?, arguments[3] as String?)
+                    pullQueries += query
+                    if (crossRepoPullEnabled && query.repoPath == "fixture/upstream" &&
+                        query.authors == "fixture-user" && arguments[4] == 1
+                    ) listOf(crossRepoPull()) else emptyList<PullRequest>()
+                }
+                "getPull" -> {
+                    check(crossRepoPullEnabled)
+                    checkNotNull(arguments)
+                    pullDetailPaths += arguments[0] as String
+                    crossRepoPull()
+                }
                 "getStarredNpcRepos" -> { npcRequests.incrementAndGet(); emptyList<Any>() }
                 "toString" -> "CNBApiService(test fixture)"
                 "hashCode" -> System.identityHashCode(this)
@@ -159,6 +188,37 @@ class AccountEligibilityStartupTest {
         assertRegistrationUsedAccountSession("a")
         assertNull(app.installationIdStore.getAlphaInvitation())
     }
+
+    @Test
+    fun createdCrossRepoPullAppearsInCollaborationAndOpensTargetRepository() {
+        crossRepoPullEnabled = true
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("协作")
+        composeRule.onNodeWithText("协作").performClick()
+        waitForText("PR")
+        composeRule.onNodeWithText("PR").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.onNodeWithText("我创建的").performClick()
+        composeRule.onNodeWithText("跨仓 PR 回归").assertIsDisplayed()
+        composeRule.onNodeWithText("fixture/upstream").assertIsDisplayed()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size >= 4 }
+        assertEquals(setOf("fixture/fork", "fixture/upstream"), pullQueries.map { it.repoPath }.toSet())
+        assertTrue(pullQueries.all { it.state == "all" &&
+            ((it.authors == "fixture-user" && it.assignees == null) ||
+                (it.authors == null && it.assignees == "fixture-user")) })
+        composeRule.onNodeWithText("跨仓 PR 回归").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullDetailPaths.isNotEmpty() }
+        assertEquals(listOf("fixture/upstream"), pullDetailPaths.toList())
+    }
+
+    private fun crossRepoPull() = PullRequest(number = "2", title = "跨仓 PR 回归", state = "open",
+        author = User(username = "fixture-user"), repo = RepoInfo(path = "fixture/upstream"),
+        head = PullRef(ref = "refs/heads/feature", repo = RepoInfo(path = "fixture/fork")),
+        base = PullRef(ref = "refs/heads/main", repo = RepoInfo(path = "fixture/upstream")))
+
+    private data class PullQuery(val repoPath: String, val state: String?, val authors: String?, val assignees: String?)
 
     @Test
     fun sameAccountOnNewInstallationRestoresGrantWithoutInvitation() {

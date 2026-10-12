@@ -97,6 +97,9 @@ class CNBApiRepository(
         }
     }
 
+    /** 复用账号仓库缓存，并补入 fork 的上游；跨仓 PR 保存在目标仓库。 */
+    suspend fun getPullRequestRepoPaths(): List<String> = pullRequestRepositoryPaths(getMyRepos())
+
     suspend fun getMyAssignedIssues(state: String? = null): List<Issue> =
         loadMyIssues(state, filter = "assigned")
 
@@ -647,9 +650,29 @@ internal fun mergeRepos(primary: List<Repo>, secondary: List<Repo>): List<Repo> 
     (primary + secondary).forEach { repo ->
         val key = repo.id.takeIf { it != 0L }?.toString()
             ?: repo.path.ifBlank { repo.name }
-        if (key.isNotBlank()) result.putIfAbsent(key, repo)
+        if (key.isNotBlank()) {
+            val existing = result[key]
+            result[key] = if (existing != null && existing.forkedFromRepo?.path.isNullOrBlank() &&
+                !repo.forkedFromRepo?.path.isNullOrBlank()
+            ) {
+                existing.copy(forkedFromRepo = repo.forkedFromRepo)
+            } else {
+                existing ?: repo
+            }
+        }
     }
     return result.values.toList()
+}
+
+/** 只扩大查询的目标仓库集合，作者/处理人过滤仍由每次 PR 请求约束。 */
+internal fun pullRequestRepositoryPaths(repos: List<Repo>): List<String> {
+    val secretPaths = repos.filter(Repo::isSecretRepository).map { it.path }.toSet()
+    return repos.asSequence()
+        .filterNot(Repo::isSecretRepository)
+        .flatMap { sequenceOf(it.path, it.forkedFromRepo?.path.orEmpty()) }
+        .filter { it.isNotBlank() && it !in secretPaths }
+        .distinct()
+        .toList()
 }
 
 internal fun decodeBase64Utf8(value: String): String {

@@ -65,13 +65,14 @@ data class Repo(
     val created_at: String? = null,
     val updated_at: String? = null,
     val last_activity: String? = null,
+    @SerialName("forked_from_repo") val forkedFromRepo: RepoInfo? = null,
 ) {
     /** CNB 以 visibility_level=Secret 标识加密仓库，旧接口仅返回 visibility 时兼容读取。 */
     val isSecretRepository: Boolean
         get() = (visibilityLevel ?: visibility).equals("Secret", ignoreCase = true)
 }
 
-/** 跨仓库 Issue 列表中的仓库摘要。 */
+/** Issue、PR 和 fork 来源中的仓库路径摘要。 */
 @Serializable
 data class RepoInfo(
     val id: String = "",
@@ -152,8 +153,15 @@ data class PullRequest(
     val commits: Int = 0,
     @SerialName("comment_count") val comments: Int = 0,
     val created_at: String? = null,
-    val updated_at: String? = null
+    val updated_at: String? = null,
+    val repo: RepoInfo? = null,
 )
+
+/** 跨仓 PR 的编号和详情均属于目标仓库，不能用 fork 源仓库替代。 */
+fun PullRequest.targetRepoPath(fallback: String): String =
+    repo?.path?.takeIf(String::isNotBlank)
+        ?: base?.repo?.path?.takeIf(String::isNotBlank)
+        ?: fallback
 
 /** 提交信息 */
 @Serializable
@@ -202,6 +210,7 @@ data class CommitSignature(
 @Serializable
 data class PullRef(
     val ref: String? = null,
+    val repo: RepoInfo? = null,
 )
 
 /** 分支 */

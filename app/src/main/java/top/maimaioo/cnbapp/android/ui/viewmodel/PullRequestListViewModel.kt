@@ -24,7 +24,7 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.PullRequest
-import top.maimaioo.cnbapp.android.data.model.Repo
+import top.maimaioo.cnbapp.android.data.model.targetRepoPath
 import top.maimaioo.cnbapp.android.diagnostics.toSafeDiagnosticIdentifier
 import top.maimaioo.cnbapp.android.repository.BuildLoadFailureKind
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
@@ -115,11 +115,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
             loaded = false
             currentUsername = username
             try {
-                val repoPaths = repository.getMyRepos()
-                    .filterNot(Repo::isSecretRepository)
-                    .map(Repo::path)
-                    .filter(String::isNotBlank)
-                    .distinct()
+                val repoPaths = repository.getPullRequestRepoPaths()
                 val queries = repoPaths.flatMap { repoPath ->
                     PullRequestScope.values().map { scope -> PullRequestQuery(repoPath, scope) }
                 }
@@ -202,7 +198,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                             _pullRequests.update { existing ->
                                 val byIdentity = existing.associateByTo(linkedMapOf()) { it.identity }
                                 pulls.forEach { pull ->
-                                    val item = PullRequestListItem(query.repoPath, pull, setOf(query.scope))
+                                    val item = PullRequestListItem(pull.targetRepoPath(query.repoPath), pull, setOf(query.scope))
                                     val existingItem = byIdentity[item.identity]
                                     byIdentity[item.identity] = existingItem?.copy(
                                         pullRequest = pull,
@@ -235,6 +231,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 return repository.getPulls(
                     query.repoPath,
+                    state = "all",
                     authors = username.takeIf { query.scope == PullRequestScope.CREATED },
                     assignees = username.takeIf { query.scope == PullRequestScope.ASSIGNED },
                     page = page,
