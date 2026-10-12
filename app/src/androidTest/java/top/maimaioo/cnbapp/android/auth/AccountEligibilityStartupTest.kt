@@ -10,6 +10,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -82,6 +83,8 @@ class AccountEligibilityStartupTest {
     private val npcRequests = AtomicInteger()
     @Volatile private var crossRepoPullEnabled = false
     private var pullFiles = emptyList<ChangedFile>()
+    private var extraPullRepositories = 0
+    private val pullFileRequests = AtomicInteger()
     private val pullQueries = CopyOnWriteArrayList<PullQuery>()
     private val pullDetailPaths = CopyOnWriteArrayList<String>()
 
@@ -97,6 +100,8 @@ class AccountEligibilityStartupTest {
         npcRequests.set(0)
         crossRepoPullEnabled = false
         pullFiles = emptyList()
+        extraPullRepositories = 0
+        pullFileRequests.set(0)
         fixture = UpdateFixture()
         val cnb = Proxy.newProxyInstance(
             CNBApiService::class.java.classLoader,
@@ -108,7 +113,8 @@ class AccountEligibilityStartupTest {
                     val pageIndex = if (method.name == "getMyRepos") 0 else 1
                     if (crossRepoPullEnabled && arguments?.get(pageIndex) == 1) {
                         listOf(Repo(id = 1L, path = "fixture/fork", visibilityLevel = "Public",
-                            forkedFromRepo = RepoInfo(path = "fixture/upstream")))
+                            forkedFromRepo = RepoInfo(path = "fixture/upstream"))) +
+                            (1..extraPullRepositories).map { Repo(id = 10L + it, path = "fixture/extra-$it") }
                     } else emptyList<Repo>()
                 }
                 "getPulls" -> {
@@ -128,6 +134,7 @@ class AccountEligibilityStartupTest {
                 }
                 "getPullFiles" -> {
                     check(arguments?.get(0) == "fixture/upstream")
+                    pullFileRequests.incrementAndGet()
                     pullFiles
                 }
                 "getStarredNpcRepos" -> { npcRequests.incrementAndGet(); emptyList<Any>() }
@@ -247,9 +254,57 @@ class AccountEligibilityStartupTest {
         composeRule.onNodeWithText("delete · +0 / -3").assertIsDisplayed()
         composeRule.onNodeWithText("rename · +4 / -0").assertIsDisplayed()
         composeRule.onNodeWithText("assets/icon.png").assertIsDisplayed()
+        val before = pullFileRequests.get()
+        composeRule.onNodeWithText("assets/icon.png").performClick()
+        composeRule.onNodeWithText("接口未提供文本差异，可能是二进制文件或差异内容受限。").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回文件列表").performClick()
+        assertEquals(before, pullFileRequests.get())
     }
 
-    private fun openCrossRepoPull() {
+    @Test
+    fun tappingDuplicateFileRowsShowsTheirOwnPatchWithoutMoreRequests() {
+        pullFiles = listOf(
+            ChangedFile(filename = "README.md", status = "modify", additions = 1,
+                patch = "@@ -10 +20 @@\n-old line\n+new line"),
+            ChangedFile(filename = "README.md", status = "add", additions = 2,
+                patch = "@@ -0,0 +1,2 @@\n+second file\n+中文内容"),
+        )
+        openCrossRepoPull()
+        waitForText("文件")
+        composeRule.onNodeWithText("文件").performClick()
+        waitForText("README.md")
+        val requestsBefore = pullFileRequests.get()
+        composeRule.onNodeWithText("modify · +1 / -0").performClick()
+        composeRule.onNodeWithText("-old line").assertIsDisplayed()
+        composeRule.onNodeWithText("+new line").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回文件列表").performClick()
+        composeRule.onNodeWithText("add · +2 / -0").performClick()
+        composeRule.onNodeWithText("+second file").assertIsDisplayed()
+        composeRule.onNodeWithText("+中文内容").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回文件列表").performClick()
+        composeRule.onAllNodesWithText("README.md").assertCountEquals(2)
+        assertEquals(requestsBefore, pullFileRequests.get())
+    }
+
+    @Test
+    fun upstreamDetailPausesRepositoryScanAndReturningResumesPendingQueries() {
+        extraPullRepositories = 20
+        openCrossRepoPull(waitForAllPulls = false)
+        waitForText("文件")
+        composeRule.waitForIdle()
+        val pausedCount = pullQueries.size
+        // 等待超过三个正常请求间隔，确保详情页没有继续消耗列表请求配额。
+        Thread.sleep(1_600L)
+        assertEquals(pausedCount, pullQueries.size)
+        assertTrue(pausedCount < 44)
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size > pausedCount }
+        assertEquals("成功读取的第一页不能重新扫描", 1,
+            pullQueries.count { it.repoPath == "fixture/fork" && it.authors == "fixture-user" })
+    }
+
+    private fun openCrossRepoPull(waitForAllPulls: Boolean = true) {
         crossRepoPullEnabled = true
         fixture.grantedSessions += "account-session-a"
         authorize("a")
@@ -262,6 +317,7 @@ class AccountEligibilityStartupTest {
         composeRule.onNodeWithText("我创建的").performClick()
         composeRule.onNodeWithText("跨仓 PR 回归").assertIsDisplayed()
         composeRule.onNodeWithText("fixture/upstream").assertIsDisplayed()
+        if (waitForAllPulls) composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size >= 4 }
         composeRule.onNodeWithText("跨仓 PR 回归").performClick()
         composeRule.waitUntil(timeoutMillis = 5_000L) { pullDetailPaths.isNotEmpty() }
     }

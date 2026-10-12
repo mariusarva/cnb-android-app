@@ -26,6 +26,7 @@ import top.maimaioo.cnbapp.android.data.model.Note
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
+import top.maimaioo.cnbapp.android.ui.components.FileDiffDialog
 import top.maimaioo.cnbapp.android.ui.mentions.commentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.mentions.combineCommentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.mentions.userCommentMentionCandidates
@@ -310,6 +311,8 @@ private fun PRCommits(commits: List<Commit>) {
 
 @Composable
 private fun PRFiles(files: List<ChangedFile>) {
+    var selectedFile by remember { mutableStateOf<ChangedFile?>(null) }
+    selectedFile?.let { FileDiffDialog(it, onDismiss = { selectedFile = null }) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -317,7 +320,7 @@ private fun PRFiles(files: List<ChangedFile>) {
     ) {
         // 接口可能返回同名文件记录；本页一次性加载，使用位置键保留全部变更并避免键冲突。
         items(files) { file ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(onClick = { selectedFile = file }, modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(12.dp)) {
                     Text(file.filename, fontWeight = FontWeight.Medium)
                     Spacer(modifier = Modifier.height(4.dp))
@@ -326,6 +329,7 @@ private fun PRFiles(files: List<ChangedFile>) {
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    Text("查看修改", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
                 }
             }
         }

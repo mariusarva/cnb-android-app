@@ -17,6 +17,33 @@ import retrofit2.converter.kotlinx.serialization.asConverterFactory
 class CNBApiServiceTest {
 
     @Test
+    fun pullFilesDecodeSeparatePatchesForRepeatedFilenames() = runBlocking {
+        var requestUrl: String? = null
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requestUrl = chain.request().url.toString()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("""
+                    [{"filename":"README.md","status":"modify","additions":1,"deletions":1,
+                      "patch":"@@ -1 +1 @@\n-old\n+new","sha":"first"},
+                     {"filename":"README.md","status":"add","additions":1,
+                      "patch":"@@ -0,0 +1 @@\n+other","sha":"second"},
+                     {"filename":"icon.png","status":"add","patch":null}]
+                """.trimIndent().toResponseBody("application/json; charset=utf-8".toMediaType())).build()
+        }.build()
+        val service = Retrofit.Builder().baseUrl("https://api.cnb.cool/").client(client)
+            .addConverterFactory(Json { ignoreUnknownKeys = true }
+                .asConverterFactory("application/json; charset=utf-8".toMediaType()))
+            .build().create(CNBApiService::class.java)
+
+        val files = service.getPullFiles("org/team/upstream", 2)
+        assertEquals("https://api.cnb.cool/org/team/upstream/-/pulls/2/files", requestUrl)
+        assertEquals(3, files.size)
+        assertEquals("@@ -1 +1 @@\n-old\n+new", files[0].patch)
+        assertEquals("@@ -0,0 +1 @@\n+other", files[1].patch)
+        assertEquals(null, files[2].patch)
+    }
+
+    @Test
     fun pullCommentsUseCommentEndpointAndPostTheBody() = runBlocking {
         val requests = mutableListOf<Triple<String, String, String>>()
         val client = OkHttpClient.Builder()
