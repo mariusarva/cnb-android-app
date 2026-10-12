@@ -108,6 +108,60 @@ class CNBApiRepositoryPullRequestTest {
         assertEquals(listOf("my/fork", "upstream/project"), pullRequestRepositoryPaths(merged))
     }
 
+    @Test
+    fun pullPagesUseExactFiltersAndDetailsReuseSuccessButNotListSummaries() = runBlocking {
+        val requests = CopyOnWriteArrayList<HttpUrl>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests += request.url
+            val body = when {
+                request.url.encodedPath.endsWith("/files") -> """[{"filename":"README.md","patch":"+content"}]"""
+                request.url.encodedPath.endsWith("/commits") || request.url.encodedPath.endsWith("/comments") -> "[]"
+                request.url.encodedPath.endsWith("/pulls") -> """[{"number":"2","title":"summary","repo":{"path":"upstream/project"}}]"""
+                else -> """{"number":"2","title":"detail","description":"full body"}"""
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(body.toResponseBody(JSON_MEDIA_TYPE)).build()
+        }.build()
+        val repository = CNBApiRepository(Retrofit.Builder().baseUrl("https://api.example/").client(client)
+            .addConverterFactory(json.asConverterFactory(JSON_MEDIA_TYPE)).build().create(CNBApiService::class.java))
+
+        repository.getPulls("upstream/project", state = "open", authors = "me")
+        repository.getPulls("upstream/project", state = "open", authors = "me")
+        assertEquals(1, requests.size)
+        assertEquals("summary", repository.getCachedPull("upstream/project", 2)?.title)
+        assertNull(repository.getCachedPull("my/fork", 2))
+        assertEquals("full body", repository.getPull("upstream/project", 2).description)
+        repository.getPull("upstream/project", 2)
+        assertEquals(2, requests.size)
+        repository.getPull("upstream/project", 2, forceRefresh = true)
+        assertEquals(3, requests.size)
+
+        repository.getPulls("upstream/project", state = "open", assignees = "me")
+        repository.getPulls("upstream/project", state = "closed", authors = "me")
+        repository.getPulls("upstream/project", state = "open", authors = "me", page = 2)
+        repository.getPulls("upstream/project", state = "open", authors = "me", pageSize = 100)
+        repository.getPulls("another/project", state = "open", authors = "me")
+        assertEquals(8, requests.size)
+        assertEquals(6, repository.getCachedPullPages().size)
+
+        repeat(2) {
+            repository.getPullFiles("upstream/project", 2)
+            repository.getPullCommits("upstream/project", 2)
+            repository.getPullComments("upstream/project", 2)
+        }
+        assertEquals(12, requests.size)
+        assertEquals("+content", repository.getCachedPullFiles("upstream/project", 2)?.single()?.patch)
+        assertEquals(emptyList<Any>(), repository.getCachedPullCommits("upstream/project", 2))
+        repository.clearSessionCache()
+        assertTrue(repository.getCachedPullPages().isEmpty())
+        assertNull(repository.getCachedPull("upstream/project", 2))
+        assertNull(repository.getCachedPullFiles("upstream/project", 2))
+        assertNull(repository.getCachedPullCommits("upstream/project", 2))
+        repository.getPull("upstream/project", 2)
+        assertEquals(13, requests.size)
+    }
+
     private companion object {
         val json = Json { ignoreUnknownKeys = true }
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()

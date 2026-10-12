@@ -19,7 +19,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
 import retrofit2.HttpException
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.PullRequest
@@ -101,6 +100,9 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     private var activeVersion = 0L
     private var currentUsername = ""
     private var loaded = false
+    private var lastLoadedAtNanos = 0L
+    private var forceRefreshPending = false
+    private val queryPages = linkedMapOf<PullRequestQuery, MutableMap<Int, List<PullRequest>>>()
 
     fun loadIfNeeded(username: String) {
         if (!active || username.isBlank() || _loading.value || _loadingMore.value) return
@@ -108,16 +110,31 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
             resumePendingPages()
             return
         }
-        if (loaded && currentUsername.equals(username, ignoreCase = true)) return
-        refresh(username)
+        if (loaded && currentUsername.equals(username, ignoreCase = true) &&
+            System.nanoTime() - lastLoadedAtNanos < PR_LIST_FRESH_NANOS) return
+        refresh(username, force = false)
     }
 
-    fun refresh(username: String) {
+    fun refresh(username: String, force: Boolean = true) {
         if (!active || username.isBlank() || _loading.value || _loadingMore.value) return
         _loading.value = true
+        forceRefreshPending = force
+        // 新页面也能立即复用共享分页缓存；刷新期间保留旧值，成功页按查询替换。
+        if (!currentUsername.equals(username, ignoreCase = true)) queryPages.clear()
+        repository.getCachedPullPages().forEach { (key, pulls) ->
+            val scope = when {
+                key.authors == username && key.assignees == null -> PullRequestScope.CREATED
+                key.assignees == username && key.authors == null -> PullRequestScope.ASSIGNED
+                else -> null
+            }
+            val state = PullRequestLoadState.values().firstOrNull { it.apiValue == key.state }
+            if (scope != null && state != null && key.pageSize == PR_PAGE_SIZE) {
+                queryPages.getOrPut(PullRequestQuery(key.repoPath, scope, state)) { linkedMapOf() }[key.page] = pulls
+            }
+        }
+        publishPages()
         loadJob = viewModelScope.launch {
             _error.value = null
-            _pullRequests.value = emptyList()
             _failedRepositories.value = emptyList()
             _hasMore.value = false
             failedPageByQuery.clear()
@@ -128,6 +145,8 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
             currentUsername = username
             try {
                 val repoPaths = repository.getPullRequestRepoPaths()
+                queryPages.keys.retainAll { it.repoPath in repoPaths }
+                publishPages()
                 val queries = PullRequestLoadState.values().flatMap { state ->
                     repoPaths.flatMap { repoPath ->
                         PullRequestScope.values().map { scope -> PullRequestQuery(repoPath, scope, state) }
@@ -135,6 +154,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 fetchPage(queries.associateWith { 1 }, username)
                 loaded = true
+                lastLoadedAtNanos = System.nanoTime()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
@@ -196,6 +216,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                 val requests = resultMutex.withLock { pendingPages.toMap() }
                 fetchPage(requests, currentUsername)
                 loaded = true
+                lastLoadedAtNanos = System.nanoTime()
             } finally {
                 _loadingMore.value = false
             }
@@ -245,7 +266,12 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                     currentCoroutineContext().ensureActive()
                     pendingPages.remove(query)
                     if (pulls == null) {
-                        failedPageByQuery[query] = checkNotNull(fetchFailure)
+                        val failure = checkNotNull(fetchFailure)
+                        failedPageByQuery[query] = failure
+                        if (failure.statusCode in listOf(401, 403, 404)) {
+                            queryPages.remove(query)
+                            publishPages()
+                        }
                     } else {
                         failedPageByQuery.remove(query)
                         if (pulls.size < PR_PAGE_SIZE) {
@@ -256,20 +282,9 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                             nextPageByQuery[query] = page + 1
                             if (query.state == PullRequestLoadState.OPEN) pendingPages[query] = page + 1
                         }
-                        if (pulls.isNotEmpty()) {
-                            _pullRequests.update { existing ->
-                                val byIdentity = existing.associateByTo(linkedMapOf()) { it.identity }
-                                pulls.forEach { pull ->
-                                    val item = PullRequestListItem(pull.targetRepoPath(query.repoPath), pull, setOf(query.scope))
-                                    val existingItem = byIdentity[item.identity]
-                                    byIdentity[item.identity] = existingItem?.copy(
-                                        pullRequest = pull,
-                                        matchingScopes = existingItem.matchingScopes + query.scope,
-                                    ) ?: item
-                                }
-                                byIdentity.values.sortedPullRequests()
-                            }
-                        }
+                        if (page == 1) queryPages.remove(query)
+                        queryPages.getOrPut(query) { linkedMapOf() }[page] = pulls
+                        publishPages()
                     }
                     _failedRepositories.value = failedPageByQuery.values
                         .sortedWith(
@@ -298,6 +313,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                     assignees = username.takeIf { query.scope == PullRequestScope.ASSIGNED },
                     page = page,
                     pageSize = PR_PAGE_SIZE,
+                    forceRefresh = forceRefreshPending,
                 )
             } catch (error: HttpException) {
                 if (error.code() != HTTP_TOO_MANY_REQUESTS) throw error
@@ -306,6 +322,18 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                 retriedAfterRateLimit = true
             }
         }
+    }
+
+    private fun publishPages() {
+        val items = linkedMapOf<String, PullRequestListItem>()
+        queryPages.forEach { (query, pages) ->
+            pages.toSortedMap().values.flatten().forEach { pull ->
+                val item = PullRequestListItem(pull.targetRepoPath(query.repoPath), pull, setOf(query.scope))
+                val previous = items[item.identity]
+                items[item.identity] = item.copy(matchingScopes = previous?.matchingScopes.orEmpty() + query.scope)
+            }
+        }
+        _pullRequests.value = items.values.sortedPullRequests()
     }
 
     private fun updateHasMore() {
@@ -372,3 +400,5 @@ class PullRequestListViewModelFactory(
 private const val PR_PAGE_SIZE = 20
 private const val PR_REQUEST_CONCURRENCY = 2
 private const val HTTP_TOO_MANY_REQUESTS = 429
+
+private const val PR_LIST_FRESH_NANOS = 5 * 60_000_000_000L

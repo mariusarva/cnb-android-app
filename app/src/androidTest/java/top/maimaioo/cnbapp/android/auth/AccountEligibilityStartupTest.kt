@@ -94,6 +94,7 @@ class AccountEligibilityStartupTest {
     private var extraPullRepositories = 0
     private var paginatedOpenPulls = false
     private val pullFileRequests = AtomicInteger()
+    private val pullCommitRequests = AtomicInteger()
     private val pullQueries = CopyOnWriteArrayList<PullQuery>()
     private val pullDetailPaths = CopyOnWriteArrayList<String>()
 
@@ -112,6 +113,9 @@ class AccountEligibilityStartupTest {
         extraPullRepositories = 0
         paginatedOpenPulls = false
         pullFileRequests.set(0)
+        pullCommitRequests.set(0)
+        pullQueries.clear()
+        pullDetailPaths.clear()
         fixture = UpdateFixture()
         val cnb = Proxy.newProxyInstance(
             CNBApiService::class.java.classLoader,
@@ -160,6 +164,7 @@ class AccountEligibilityStartupTest {
                     pullDetailPaths += arguments[0] as String
                     crossRepoPull()
                 }
+                "getPullCommits" -> { pullCommitRequests.incrementAndGet(); emptyList<Any>() }
                 "getPullFiles" -> {
                     check(arguments?.get(0) == "fixture/upstream")
                     pullFileRequests.incrementAndGet()
@@ -302,6 +307,48 @@ class AccountEligibilityStartupTest {
             ((it.authors == "fixture-user" && it.assignees == null) ||
                 (it.authors == null && it.assignees == "fixture-user")) })
         assertEquals(listOf("fixture/upstream"), pullDetailPaths.toList())
+    }
+
+    @Test
+    fun reopeningPullUsesSharedCacheAndOnlyRequestsSelectedTabs() {
+        pullFiles = listOf(ChangedFile(filename = "cached.kt", patch = "+cached"))
+        openCrossRepoPull()
+        assertEquals(0, pullFileRequests.get())
+        assertEquals(0, pullCommitRequests.get())
+        composeRule.onNodeWithText("提交").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullCommitRequests.get() == 1 }
+        composeRule.onNodeWithText("文件").performClick()
+        waitForText("cached.kt")
+        assertEquals(1, pullFileRequests.get())
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.onNodeWithText("跨仓 PR 回归").performClick()
+        waitForText("概览")
+        composeRule.waitForIdle()
+        assertEquals(1, pullDetailPaths.size)
+        composeRule.onNodeWithText("文件").performClick()
+        waitForText("cached.kt")
+        assertEquals(1, pullFileRequests.get())
+        composeRule.onNodeWithContentDescription("刷新 PR 详情").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullFileRequests.get() == 2 }
+        waitForText("cached.kt")
+    }
+
+    @Test
+    fun recreatedCollaborationReusesPagesAndExplicitRefreshReadsAgain() {
+        openCrossRepoPull()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 8 }
+        composeRule.onNodeWithText("首页").performClick()
+        composeRule.onNodeWithText("协作").performClick()
+        composeRule.onNodeWithText("PR").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.waitForIdle()
+        assertEquals(8, pullQueries.size)
+        composeRule.onNodeWithContentDescription("刷新 PR").performClick()
+        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 16 }
+        waitForText("跨仓 PR 回归")
     }
 
     @Test

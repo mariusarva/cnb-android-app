@@ -44,6 +44,15 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
 
+    private val _commitsLoading = MutableStateFlow(false)
+    val commitsLoading: StateFlow<Boolean> = _commitsLoading
+    private val _filesLoading = MutableStateFlow(false)
+    val filesLoading: StateFlow<Boolean> = _filesLoading
+    private val _commitsError = MutableStateFlow<String?>(null)
+    val commitsError: StateFlow<String?> = _commitsError
+    private val _filesError = MutableStateFlow<String?>(null)
+    val filesError: StateFlow<String?> = _filesError
+
     private val _commentsLoading = MutableStateFlow(false)
     val commentsLoading: StateFlow<Boolean> = _commentsLoading
 
@@ -72,21 +81,76 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
     private val unconfirmedComments = mutableListOf<Note>()
     private var lastCommentPage = 0
 
-    fun load(repoPath: String, number: Int) {
-        selectComments(repoPath, number)
+    private var detailKey: String? = null
+    private var detailVersion = 0L
+    private val detailJobs = arrayOfNulls<Job>(3)
+    private val tabVersions = LongArray(3)
 
-        viewModelScope.launch {
-            _loading.value = true
+    fun load(repoPath: String, number: Int) {
+        selectDetail(repoPath, number)
+        loadTab(repoPath, number, 0)
+    }
+
+    private fun selectDetail(repoPath: String, number: Int) {
+        selectComments(repoPath, number)
+        val key = commentKey(repoPath, number)
+        if (detailKey == key) return
+        detailJobs.forEach { it?.cancel() }
+        detailKey = key
+        detailVersion++
+        _pr.value = repository.getCachedPull(repoPath, number)
+        _commits.value = repository.getCachedPullCommits(repoPath, number).orEmpty()
+        _files.value = repository.getCachedPullFiles(repoPath, number).orEmpty()
+        _loading.value = false
+        _commitsLoading.value = false
+        _filesLoading.value = false
+        _error.value = null
+        _commitsError.value = null
+        _filesError.value = null
+    }
+
+    /** 概览先显示列表摘要；提交与文件只在对应页被打开时读取，显式刷新绕过有效期。 */
+    fun loadTab(repoPath: String, number: Int, tab: Int, force: Boolean = false) {
+        if (tab !in 0..2) return
+        selectDetail(repoPath, number)
+        if (detailJobs[tab]?.isActive == true && !force) return
+        detailJobs[tab]?.cancel()
+        val version = detailVersion
+        val tabVersion = ++tabVersions[tab]
+        val loading = when (tab) { 1 -> _commitsLoading; 2 -> _filesLoading; else -> _loading }
+        val error = when (tab) { 1 -> _commitsError; 2 -> _filesError; else -> _error }
+        loading.value = true
+        error.value = null
+        detailJobs[tab] = viewModelScope.launch {
             try {
-                _pr.value = repository.getPull(repoPath, number)
-                _commits.value = repository.getPullCommits(repoPath, number)
-                _files.value = repository.getPullFiles(repoPath, number)
+                when (tab) {
+                    0 -> {
+                        val value = repository.getPull(repoPath, number, force)
+                        currentCoroutineContext().ensureActive()
+                        if (version == detailVersion && tabVersion == tabVersions[tab]) _pr.value = value
+                    }
+                    1 -> {
+                        val value = repository.getPullCommits(repoPath, number, force)
+                        currentCoroutineContext().ensureActive()
+                        if (version == detailVersion && tabVersion == tabVersions[tab]) _commits.value = value
+                    }
+                    2 -> {
+                        val value = repository.getPullFiles(repoPath, number, force)
+                        currentCoroutineContext().ensureActive()
+                        if (version == detailVersion && tabVersion == tabVersions[tab]) _files.value = value
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (e: Exception) {
-                _error.value = e.message ?: "加载 PR 失败"
+            } catch (failure: Exception) {
+                if (version == detailVersion && tabVersion == tabVersions[tab]) {
+                    error.value = failure.toPullFailureMessage()
+                    if (failure is HttpException && failure.code() in listOf(401, 403, 404)) {
+                        when (tab) { 0 -> _pr.value = null; 1 -> _commits.value = emptyList(); 2 -> _files.value = emptyList() }
+                    }
+                }
             } finally {
-                _loading.value = false
+                if (version == detailVersion && tabVersion == tabVersions[tab]) loading.value = false
             }
         }
     }
@@ -282,6 +346,17 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
     private fun commentKey(repoPath: String, number: Int): String = "$repoPath#$number"
 
     private fun Note.commentIdentity(): String = if (id > 0L) "id:$id" else "$created_at:${author?.username}:$body"
+
+    private fun Exception.toPullFailureMessage(): String = when (this) {
+        is HttpException -> when (code()) {
+            401 -> "登录状态已失效，请重新登录后重试（HTTP 401）"
+            403 -> "当前账号没有读取 PR 的权限（HTTP 403）"
+            404 -> "PR 或接口不存在（HTTP 404）"
+            429 -> "请求过于频繁，请稍后重试（HTTP 429）"
+            else -> "加载 PR 失败（HTTP ${code()}）"
+        }
+        else -> "加载 PR 失败，请检查网络后重试"
+    }
 
     private fun Exception.toCommentFailureMessage(submitting: Boolean): String = when (this) {
         is HttpException -> when (code()) {

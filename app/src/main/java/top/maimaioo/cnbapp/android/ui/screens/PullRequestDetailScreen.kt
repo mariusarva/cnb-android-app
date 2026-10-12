@@ -77,6 +77,11 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
     val commits by viewModel.commits.collectAsState()
     val files by viewModel.files.collectAsState()
     val loading by viewModel.loading.collectAsState()
+    val commitsLoading by viewModel.commitsLoading.collectAsState()
+    val filesLoading by viewModel.filesLoading.collectAsState()
+    val error by viewModel.error.collectAsState()
+    val commitsError by viewModel.commitsError.collectAsState()
+    val filesError by viewModel.filesError.collectAsState()
     val commentsLoading by viewModel.commentsLoading.collectAsState()
     val commentsRefreshing by viewModel.commentsRefreshing.collectAsState()
     val submittingComment by viewModel.submittingComment.collectAsState()
@@ -84,13 +89,17 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
     val commentSubmissionError by viewModel.commentSubmissionError.collectAsState()
     val timeZone = rememberDeviceTimeZone()
 
-    var selectedTab by remember { mutableStateOf(0) }
+    var selectedTab by rememberSaveable(repoPath, number) { mutableStateOf(0) }
+    val tabLoading = when (selectedTab) { 1 -> commitsLoading; 2 -> filesLoading; else -> loading }
+    val tabError = when (selectedTab) { 1 -> commitsError; 2 -> filesError; else -> error }
+    val tabEmpty = when (selectedTab) { 1 -> commits.isEmpty(); 2 -> files.isEmpty(); else -> pr == null }
     var commentText by rememberSaveable(repoPath, number, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue())
     }
     val tabs = listOf("概览", "提交", "文件", "评论")
 
     LaunchedEffect(repoPath, number, selectedTab, lifecycleOwner) {
+        viewModel.loadTab(repoPath, number, selectedTab)
         if (selectedTab == PR_COMMENTS_TAB_INDEX) {
             lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 viewModel.observeComments(repoPath, number)
@@ -105,6 +114,16 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                actions = {
+                    if (selectedTab != PR_COMMENTS_TAB_INDEX) {
+                        IconButton(
+                            onClick = { viewModel.loadTab(repoPath, number, selectedTab, force = true) },
+                            enabled = !tabLoading,
+                        ) {
+                            Icon(Icons.Filled.Refresh, contentDescription = "刷新 PR 详情")
+                        }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -157,7 +176,20 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
                 }
             }
 
-            if (loading && pr == null) {
+            if (selectedTab != PR_COMMENTS_TAB_INDEX && tabError != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(tabError.orEmpty(), modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.error)
+                    TextButton(
+                        onClick = { viewModel.loadTab(repoPath, number, selectedTab, force = true) },
+                        enabled = !tabLoading,
+                    ) { Text("重试") }
+                }
+            }
+
+            if (selectedTab != PR_COMMENTS_TAB_INDEX && tabLoading && tabEmpty) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
