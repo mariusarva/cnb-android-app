@@ -121,7 +121,7 @@ fun CnbAvatar(
     }
 }
 
-private fun imageReferenceSummary(value: String): String =
+internal fun imageReferenceSummary(value: String): String =
     value.substringBefore('?').substringAfter("https://").substringAfter("http://")
 
 @Composable
