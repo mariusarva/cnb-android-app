@@ -53,6 +53,10 @@ fun commentMentionCandidates(entries: List<NpcRepositoryEntry>): List<CommentMen
         )
     }
     val codeBuddyRepository = dynamic.find { it.handle.equals("npc/CodeBuddy", ignoreCase = true) }
+    val codeBuddyRoleAvatar = codeBuddyRepository?.let { repository ->
+        repository.roles.find { it.name == repository.defaultRole && !it.avatarUrl.isNullOrBlank() }?.avatarUrl
+            ?: repository.roles.firstOrNull { !it.avatarUrl.isNullOrBlank() }?.avatarUrl
+    }
     return DefaultCommentMentionCandidates.map { default ->
         dynamic.find { it.handle.equals(default.handle, ignoreCase = true) }
             ?: if (default.handle.equals("CodeBuddy", ignoreCase = true) && codeBuddyRepository != null) {
@@ -61,8 +65,8 @@ fun commentMentionCandidates(entries: List<NpcRepositoryEntry>): List<CommentMen
                         ?: default.targetHandle,
                     roles = codeBuddyRepository.roles,
                     defaultRole = codeBuddyRepository.defaultRole,
-                    avatarUrl = codeBuddyRepository.avatarUrl,
-                    avatarUsername = codeBuddyRepository.avatarUsername,
+                    avatarUrl = codeBuddyRoleAvatar ?: codeBuddyRepository.avatarUrl,
+                    avatarUsername = codeBuddyRepository.avatarUsername.takeIf { codeBuddyRoleAvatar == null },
                     avatarGroupPath = codeBuddyRepository.avatarGroupPath ?: default.avatarGroupPath,
                 )
             } else {
@@ -107,7 +111,53 @@ fun combineCommentMentionCandidates(
 /** 正在编辑的提及范围，替换时保留其前后的正文。 */
 data class CommentMentionQuery(val handle: String, val start: Int, val end: Int)
 
-private val mentionPattern = Regex("(?:^|\\s)@([^\\s@()]*)$")
+private val mentionPattern = Regex("(?:^|\\s)@([^\\s@)]*)$")
+
+/** npc 是仓库命名空间；其他文字可匹配仓库名称、用户昵称或角色名。 */
+fun filterCommentMentionCandidates(
+    candidates: List<CommentMentionCandidate>,
+    query: String,
+): List<CommentMentionCandidate> {
+    val handleQuery = query.substringBefore('(')
+    val roleQuery = query.substringAfter('(', "")
+    val npcNamespaceSearch = handleQuery.equals("npc", ignoreCase = true) ||
+        handleQuery.startsWith("npc/", ignoreCase = true)
+    return candidates.filter { candidate ->
+        val handleMatches = when {
+            npcNamespaceSearch -> !candidate.isUser &&
+                candidate.handle.startsWith("npc/", ignoreCase = true) &&
+                (handleQuery.equals("npc", ignoreCase = true) ||
+                    candidate.handle.contains(handleQuery, ignoreCase = true))
+            else -> candidate.handle.contains(handleQuery, ignoreCase = true) ||
+                candidate.displayName.contains(handleQuery, ignoreCase = true)
+        }
+        if ('(' in query) {
+            !candidate.isUser && handleMatches &&
+                (roleQuery.isEmpty() || candidate.roles.any { it.name.contains(roleQuery, ignoreCase = true) })
+        } else {
+            handleMatches || (!npcNamespaceSearch &&
+                candidate.roles.any { it.name.contains(handleQuery, ignoreCase = true) })
+        }
+    }
+}
+
+/** 二级列表继续使用评论输入框筛选，仓库前缀之后的括号内容对应角色名。 */
+fun commentMentionRoleSearch(candidate: CommentMentionCandidate, query: String): String =
+    if ('(' in query) {
+        query.substringAfter('(')
+    } else if (candidate.handle.contains(query, ignoreCase = true) ||
+        candidate.targetHandle.contains(query, ignoreCase = true)
+    ) {
+        ""
+    } else {
+        query
+    }
+
+/** 角色筛选保留原始名称，选中后仍使用仓库配置的调用参数。 */
+fun filterCommentMentionRoles(candidate: CommentMentionCandidate, query: String): List<NpcRole> {
+    val roleQuery = commentMentionRoleSearch(candidate, query)
+    return candidate.roles.filter { it.name.contains(roleQuery, ignoreCase = true) }
+}
 
 /** 只在完整光标处识别提及；中文组词或选择文字时不展示、改写候选。 */
 fun commentMentionQuery(value: TextFieldValue): CommentMentionQuery? {
@@ -119,6 +169,16 @@ fun commentMentionQuery(value: TextFieldValue): CommentMentionQuery? {
         handle = match.groupValues[1],
         start = match.range.first + match.value.indexOf('@'),
         end = cursor,
+    )
+}
+
+/** 切换仓库/角色层级时只改写光标处的提及前缀，不添加正文分隔空格。 */
+fun replaceCommentMentionQuery(value: TextFieldValue, handle: String): TextFieldValue {
+    val query = commentMentionQuery(value) ?: return value
+    val mention = "@$handle"
+    return TextFieldValue(
+        text = value.text.take(query.start) + mention + value.text.substring(query.end),
+        selection = TextRange(query.start + mention.length),
     )
 }
 

@@ -43,8 +43,12 @@ import androidx.compose.ui.unit.dp
 import top.maimaioo.cnbapp.android.ui.mentions.CommentMentionCandidate
 import top.maimaioo.cnbapp.android.ui.mentions.DefaultCommentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.mentions.commentMentionQuery
+import top.maimaioo.cnbapp.android.ui.mentions.commentMentionRoleSearch
+import top.maimaioo.cnbapp.android.ui.mentions.filterCommentMentionCandidates
+import top.maimaioo.cnbapp.android.ui.mentions.filterCommentMentionRoles
 import top.maimaioo.cnbapp.android.ui.mentions.insertCommentMention
 import top.maimaioo.cnbapp.android.ui.mentions.isValidCommentUsername
+import top.maimaioo.cnbapp.android.ui.mentions.replaceCommentMentionQuery
 
 /** Issue 与 PR 共用的评论输入框，保留输入法组合态并支持光标处的用户和 NPC 提及。 */
 @Composable
@@ -69,23 +73,46 @@ fun CommentComposer(
     val focusRequester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
     var dismissed by remember(value) { mutableStateOf(false) }
-    var roleCandidateHandle by remember(value) { mutableStateOf<String?>(null) }
-    val roleCandidate = candidates.find { !it.isUser && it.handle == roleCandidateHandle }
+    var roleCandidateHandle by remember { mutableStateOf<String?>(null) }
+    var parentMentionQuery by remember { mutableStateOf("") }
+    var previousCandidatesQuery by remember { mutableStateOf<String?>(null) }
+    val selectedRoleCandidate = candidates.find { !it.isUser && it.handle == roleCandidateHandle }
+    val roleCandidate = selectedRoleCandidate?.takeIf { candidate ->
+        value.composition != null || !value.selection.collapsed ||
+            (query != null && '(' in query.handle &&
+                query.handle.substringBefore('(').equals(candidate.targetHandle, ignoreCase = true))
+    }
     val candidatesListState = rememberLazyListState()
     val rolesListState = rememberLazyListState()
     val matches = remember(query, candidates) {
-        if (query == null) emptyList() else candidates.filter { candidate ->
-            candidate.handle.contains(query.handle, ignoreCase = true) ||
-                candidate.displayName.contains(query.handle, ignoreCase = true) ||
-                candidate.roles.any { it.name.contains(query.handle, ignoreCase = true) }
-        }
+        if (query == null) emptyList() else filterCommentMentionCandidates(candidates, query.handle)
+    }
+    val matchingRoles = remember(query, roleCandidate) {
+        if (query == null || roleCandidate == null) emptyList()
+        else filterCommentMentionRoles(roleCandidate, query.handle)
     }
     val showCandidates = focused && enabled && !sending && !dismissed && query != null
     LaunchedEffect(showCandidates) {
         if (showCandidates) onMentionRequested()
     }
-    LaunchedEffect(roleCandidateHandle) {
-        if (roleCandidate != null && roleCandidate.roles.isNotEmpty()) rolesListState.scrollToItem(0)
+    LaunchedEffect(showCandidates, roleCandidateHandle, query?.handle) {
+        if (showCandidates) {
+            if (roleCandidate != null) {
+                rolesListState.scrollToItem(0)
+            } else if (previousCandidatesQuery != query?.handle) {
+                candidatesListState.scrollToItem(0)
+                previousCandidatesQuery = query?.handle
+            }
+        }
+    }
+    LaunchedEffect(query, value.composition, value.selection, selectedRoleCandidate) {
+        // 输入法组词期间暂时隐藏候选，保持当前角色层级。
+        // 删除角色前缀或改为另一个仓库时返回一级，避免插入此前仓库的角色。
+        if (value.composition == null && value.selection.collapsed &&
+            (query == null || (selectedRoleCandidate != null && roleCandidate == null))
+        ) {
+            roleCandidateHandle = null
+        }
     }
 
     Surface(modifier = modifier, color = MaterialTheme.colorScheme.surface) {
@@ -98,7 +125,11 @@ fun CommentComposer(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (roleCandidate != null) {
-                            IconButton(onClick = { roleCandidateHandle = null }) {
+                            IconButton(onClick = {
+                                roleCandidateHandle = null
+                                onValueChange(replaceCommentMentionQuery(value, parentMentionQuery))
+                                focusRequester.requestFocus()
+                            }) {
                                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回 NPC 列表")
                             }
                         }
@@ -135,7 +166,16 @@ fun CommentComposer(
                         }
                         val candidate = roleCandidate
                         if (candidate != null) {
-                            items(candidate.roles, key = { "role:${it.name}" }) { role ->
+                            if (matchingRoles.isEmpty() && !candidatesLoading) {
+                                item(key = "no-matching-roles") {
+                                    Text(
+                                        "暂无匹配角色，可继续修改输入或返回 NPC 列表",
+                                        modifier = Modifier.padding(16.dp),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
+                            items(matchingRoles, key = { "role:${it.name}" }) { role ->
                                 DropdownMenuItem(
                                     text = {
                                         Column {
@@ -176,7 +216,16 @@ fun CommentComposer(
                                     candidate = match,
                                     onClick = {
                                         if (!match.isUser && match.targetHandle.contains('/')) {
+                                            parentMentionQuery = query?.handle.orEmpty()
                                             roleCandidateHandle = match.handle
+                                            val rolePrefix = commentMentionRoleSearch(match, query?.handle.orEmpty())
+                                            onValueChange(
+                                                replaceCommentMentionQuery(
+                                                    value,
+                                                    "${match.targetHandle}($rolePrefix",
+                                                ),
+                                            )
+                                            focusRequester.requestFocus()
                                         } else {
                                             onValueChange(insertCommentMention(value, match.targetHandle))
                                             focusRequester.requestFocus()
@@ -263,7 +312,7 @@ private fun MentionCandidateItem(
     val sourceContent: @Composable () -> Unit = {
         Text(candidate.source, style = MaterialTheme.typography.labelSmall)
     }
-    if (candidate.isUser) {
+    if (candidate.isUser || candidate.handle.equals("CodeBuddy", ignoreCase = true)) {
         DropdownMenuItem(
             text = textContent,
             leadingIcon = { CommentMentionAvatar(candidate) },
@@ -283,11 +332,12 @@ private fun MentionCandidateItem(
 private fun CommentMentionAvatar(candidate: CommentMentionCandidate, roleAvatarUrl: String? = null) {
     val username = if (candidate.isUser) candidate.handle else candidate.avatarUsername
     CnbAvatar(
-        avatarUrl = roleAvatarUrl ?: username?.let { cnbUserAvatarUrl(it) } ?: candidate.avatarUrl,
+        avatarUrl = normalizeCnbImageUrl(roleAvatarUrl) ?: normalizeCnbImageUrl(candidate.avatarUrl)
+            ?: username?.let { cnbUserAvatarUrl(it) },
         identityPath = if (candidate.isUser) null else candidate.avatarGroupPath,
         displayName = candidate.displayName,
         modifier = Modifier.size(28.dp),
         useLogoFallback = !candidate.isUser,
-        throttleNetworkRequests = roleAvatarUrl != null,
+        throttleNetworkRequests = !candidate.isUser,
     )
 }
