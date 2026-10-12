@@ -62,11 +62,12 @@ import top.maimaioo.cnbapp.android.utils.formatIssueDate
 import top.maimaioo.cnbapp.android.utils.ISSUE_PRIORITIES
 import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_ASSIGNEES
 import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_LABELS
+import top.maimaioo.cnbapp.android.utils.IssueManagementAvailability
 import top.maimaioo.cnbapp.android.ui.mentions.isValidCommentUsername
 
 private enum class IssueManagementDialog { STATE, ASSIGNEES, LABELS, PRIORITY, DATES }
 
-/** Issue 属性与独立编辑对话框；写入成功回调才关闭对话框，失败保留草稿。 */
+/** Issue 属性展示；管理开放后启用编辑，写入成功才关闭对话框，失败保留草稿。 */
 @Composable
 fun IssueManagementCard(
     issue: Issue,
@@ -89,7 +90,9 @@ fun IssueManagementCard(
     onSetDates: (String?, String?, () -> Unit) -> Unit,
 ) {
     var dialog by remember(issue.id, issue.number) { mutableStateOf<IssueManagementDialog?>(null) }
+    val editingEnabled = enabled && IssueManagementAvailability.isEnabled
     fun openEditor(selected: IssueManagementDialog) {
+        if (!editingEnabled) return
         onEditRequested()
         dialog = selected
     }
@@ -105,32 +108,40 @@ fun IssueManagementCard(
     }
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-            IssuePropertyRow("状态", stateLabel, enabled, "修改状态") {
+            IssuePropertyRow("状态", stateLabel, editingEnabled, "修改状态") {
                 openEditor(IssueManagementDialog.STATE)
             }
             HorizontalDivider()
             IssuePropertyRow(
                 "处理人", issue.assignees.joinToString { "@${it.username}" }.ifBlank { "暂未指定" },
-                enabled, "编辑处理人",
+                editingEnabled, "编辑处理人",
             ) { openEditor(IssueManagementDialog.ASSIGNEES) }
             HorizontalDivider()
             IssuePropertyRow(
-                "标签", issue.labels.joinToString { it.name }.ifBlank { "暂未指定" }, enabled, "编辑标签",
+                "标签", issue.labels.joinToString { it.name }.ifBlank { "暂未指定" }, editingEnabled, "编辑标签",
             ) { openEditor(IssueManagementDialog.LABELS) }
             HorizontalDivider()
-            IssuePropertyRow("优先级", issue.priority?.takeIf(String::isNotBlank) ?: "暂未指定", enabled, "编辑优先级") {
+            IssuePropertyRow("优先级", issue.priority?.takeIf(String::isNotBlank) ?: "暂未指定", editingEnabled, "编辑优先级") {
                 openEditor(IssueManagementDialog.PRIORITY)
             }
             HorizontalDivider()
             val dates = "${formatIssueDate(issue.startedAt) ?: "未设置"} 至 ${formatIssueDate(issue.endedAt) ?: "未设置"}"
-            IssuePropertyRow("起止日期", dates, enabled, "编辑起止日期") { openEditor(IssueManagementDialog.DATES) }
-            if (dialog == null) operationError?.let {
+            IssuePropertyRow("起止日期", dates, editingEnabled, "编辑起止日期") { openEditor(IssueManagementDialog.DATES) }
+            if (!IssueManagementAvailability.isEnabled) {
+                Text(
+                    IssueManagementAvailability.readOnlyMessage,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (IssueManagementAvailability.isEnabled && dialog == null) operationError?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
             }
         }
     }
     val dismiss = { dialog = null }
-    when (dialog) {
+    when (if (IssueManagementAvailability.isEnabled) dialog else null) {
         IssueManagementDialog.STATE -> IssueStateDialog(closed, enabled, saving, operationError, dismiss, onSetState)
         IssueManagementDialog.ASSIGNEES -> IssueAssigneesDialog(
             issue.assignees, users, enabled, saving, userLookupLoading, userLookupError, operationError,

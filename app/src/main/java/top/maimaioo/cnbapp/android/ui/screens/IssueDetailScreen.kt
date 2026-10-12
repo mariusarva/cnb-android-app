@@ -33,9 +33,10 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.UserMentionsViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.UserMentionsViewModelFactory
 import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModelFactory
+import top.maimaioo.cnbapp.android.utils.IssueManagementAvailability
 
 /**
- * Issue 详情页：展示内容与评论，并管理状态、处理人、标签、优先级和起止日期。
+ * Issue 详情页：展示内容、评论和属性；管理权限开放后启用属性编辑。
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,13 +81,17 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
         combineCommentMentionCandidates(userCandidates, npcCandidates)
     }
     val assigneeCandidates = remember(userMentionsState, issue, comments) {
-        buildList {
-            addAll(issue?.assignees.orEmpty())
-            userMentionsState.currentUser?.let(::add)
-            issue?.author?.let(::add)
-            addAll(userMentionsState.users)
-            addAll(comments.mapNotNull { it.author })
-        }.filter { it.username.isNotBlank() }.distinctBy { it.username.lowercase(java.util.Locale.ROOT) }
+        if (IssueManagementAvailability.isEnabled) {
+            buildList {
+                addAll(issue?.assignees.orEmpty())
+                userMentionsState.currentUser?.let(::add)
+                issue?.author?.let(::add)
+                addAll(userMentionsState.users)
+                addAll(comments.mapNotNull { it.author })
+            }.filter { it.username.isNotBlank() }.distinctBy { it.username.lowercase(java.util.Locale.ROOT) }
+        } else {
+            emptyList()
+        }
     }
     LaunchedEffect(Unit) { userMentionsViewModel.loadCurrentUser() }
     LaunchedEffect(repoPath, number) { viewModel.load(repoPath, number) }
@@ -207,7 +212,8 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
                 item(key = "issue-management") {
                     IssueManagementCard(
                         issue = i,
-                        enabled = !loading && !updating && !commentSending && retryAfterSeconds == 0L,
+                        enabled = IssueManagementAvailability.isEnabled &&
+                            !loading && !updating && !commentSending && retryAfterSeconds == 0L,
                         saving = updating,
                         operationError = updateError,
                         onEditRequested = viewModel::clearUpdateError,
@@ -217,7 +223,9 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
                         users = assigneeCandidates,
                         userLookupLoading = userMentionsState.lookupLoading,
                         userLookupError = userMentionsState.lookupError,
-                        onSearchUser = userMentionsViewModel::search,
+                        onSearchUser = { username ->
+                            if (IssueManagementAvailability.isEnabled) userMentionsViewModel.search(username)
+                        },
                         onLoadLabels = { viewModel.loadLabels(repoPath) },
                         onSetState = { state, reason, onDone ->
                             viewModel.setState(repoPath, number, state, reason, onDone)

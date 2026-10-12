@@ -27,6 +27,7 @@ import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_ASSIGNEES
 import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_LABELS
 import top.maimaioo.cnbapp.android.utils.isValidIssueStateChange
 import top.maimaioo.cnbapp.android.utils.parseRetryAfterMillis
+import top.maimaioo.cnbapp.android.utils.IssueManagementAvailability
 
 /** Issue 详情与管理；分别保留详情、评论和修改错误，失败时不清空编辑草稿。 */
 class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
@@ -118,6 +119,7 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 仓库标签按完整分页结果缓存，显式刷新才重复读取。 */
     fun loadLabels(repoPath: String, force: Boolean = false) {
+        if (!IssueManagementAvailability.isEnabled) return
         if (requestingLabelsRepo == repoPath || (!force && loadedLabelsRepo == repoPath)) return
         if (remainingCooldownSeconds() > 0L) {
             _labelsError.value = cooldownMessage()
@@ -226,6 +228,10 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
         onDone: () -> Unit,
         operation: suspend () -> Issue,
     ) {
+        if (!IssueManagementAvailability.isEnabled) {
+            _updateError.value = IssueManagementAvailability.readOnlyMessage
+            return
+        }
         if (_updating.value || _commentSending.value) return
         if (remainingCooldownSeconds() > 0L) {
             _updateError.value = cooldownMessage()

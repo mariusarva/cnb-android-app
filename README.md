@@ -7,7 +7,7 @@
 - 🔐 **CNB 授权登录**：支持 AuthService Broker 与 CNB public client 两种显式 OAuth 2.0 Device Authorization Grant 模式
 - 🏠 **首页**：欢迎卡片、我的组织、最近仓库
 - 📦 **仓库**：仓库列表、仓库详情、代码浏览（目录树 + 文件内容）、分支、Tag
-- 🗂 **Issue**：分配给我和我创建的 Issue（开启/已关闭）、仓库归属、详情与评论，以及关闭/重新打开、处理人、标签、优先级和起止日期管理
+- 🗂 **Issue**：分配给我和我创建的 Issue（开启/已关闭）、仓库归属、详情与评论，状态、处理人、标签、优先级及起止日期展示（管理编辑待开放）
 - 🔀 **Pull Request**：PR 列表、PR 详情、提交记录、文件变更
 - 🏗 **流水线构建**：最近构建记录、构建状态
 - 🔎 **搜索**：搜索公开仓库
@@ -342,9 +342,9 @@ Android 构建镜像由 `.cnb/Dockerfile` 在 CNB 流水线中自行构建，基
 
 ### Issue 管理
 
-Issue 详情支持关闭（已完成/未计划）与重新打开、多选处理人、多选仓库标签、优先级及起止日期。修改需要 OAuth `repo-issue:rw` 和仓库对应的写入/Triage 权限；读取仓库标签需要 `repo-notes:r`。没有权限时会显示服务端拒绝原因并保留编辑内容，新增授权后需重新登录。
+当前 Issue 管理为只读占位：显示状态、处理人、标签、优先级及起止日期，编辑按钮暂不可用，不请求管理写入接口或用于编辑的仓库标签列表。评论保持现有能力。管理功能已预留完整实现，由 `IssueManagementAvailability.isEnabled` 统一控制；后续取得写入授权后再启用。
 
-处理人支持从已知用户中筛选或按精确用户名查找，最多 8 人；是否符合仓库协作者/组织成员资格由服务端验证。标签最多 10 个；处理人和标签可全部清空。起止日期作为 `YYYY-MM-DD` 日历日期保存，不随设备时区偏移；暂不支持清空日期或优先级，因为官方接口未明确空值语义。修改成功后同步详情，遇到 429 时按 `Retry-After` 冷却，不自动重复写入。
+预留管理功能包括关闭（已完成/未计划）与重新打开、多选处理人、多选仓库标签、优先级及起止日期。修改需要 OAuth `repo-issue:rw` 和仓库对应的写入/Triage 权限；读取仓库标签需要 `repo-notes:r`。处理人最多 8 人，其资格由服务端校验；标签最多 10 个。起止日期作为 `YYYY-MM-DD` 日历日期保存，不随设备时区偏移；日期或优先级清空语义尚待确认。启用管理后，保存失败保留草稿，429 遵守 `Retry-After`，返回上级时同步 Issue 列表。
 
 本轮本地验证：`git diff --check` 通过；尝试 `gradle compileDebugKotlin -PcnbSkipBuildConfigValidation=true -PcnbSkipOAuthClientIdCheck=true --no-daemon --offline`，因临时 SDK 缺少可识别的 Android 34 平台包（`Failed to find target with hash string 'android-34'`）未能编译。测试与 APK 构建结果以对应提交的 CI/CD 为准。
 
