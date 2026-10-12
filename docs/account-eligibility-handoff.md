@@ -102,3 +102,15 @@ CI 继续仅使用 Release / Alpha 通道；版本分配、发布元数据和 Ta
 新增设备回归使用真实 Compose 点击“退出并切换账号”及登录按钮，循环三次无资格账号退出/重新授权，并同时运行后台账号代次重置；检查凭据、会话和旧资格清除、账号代次变化及认领页重新显示。OAuth 请求/轮询/撤销均由 test-only provider 拦截，假凭据不发送到生产服务。仍使用独立 `.eligibilitytest` 包，不清除日常 App 数据。LG 设备首轮因屏幕锁定，8 项 Compose 场景未能取得页面而失败；解锁后清空独立包数据重跑 `AccountEligibilityStartupTest,ApkValidationTest`，11 项全部通过（15.585 秒），包括新增真实按钮的三次退出/重新授权及 3 项 APK 校验。该结果验证真实界面与并发状态流，OAuth 和服务端资格仍为 mock，不代替真实账号的线上联调。
 
 修复提交 `b9ff94f5cb064f29e3c5bdfe46e48f3f0a248d8c` 已推送；[Alpha CI/CD](https://cnb.cool/wuyin.keji/Project/cnb-android-app/-/build/logs/cnb-itg-1k4o3658m) 全部通过，包括单测、构建、固定签名及 APK 校验、上传与更新元数据发布，产出 `0.1.14-alpha.63` / `140063`。后续验证记录提交只更新本文档，不改变经过验证的 Android 源码或 APK。
+
+## Alpha 待验证状态自动恢复回归
+
+在 `feat/issue-management` / `a75c6b6` 基线上排查“测试后停留在资格页，点重新验证才能进入”的反馈。日常 Alpha 的现存脱敏日志没有保留资格请求失败证据，不能据此断言用户当次中断的具体来源。代码和隔离手机回归确认了一条恢复缺口：资格请求取消、或 429 冷却结束后，仓库回到 `NotChecked`；根导航只在登录代次变化或 Activity `ON_START` 时触发验证，同一前台页面的待验证状态不能自动恢复，展示还把待验证误写成正在验证。
+
+资格页改为在导航页面 `RESUMED` 时观察待验证状态，并调用现有 ViewModel 重试入口；请求去重、忙碌检查、登录代次和 Retry-After 限制继续由原入口处理。打开公开更新页时，下层资格页停止自动触发，返回后自动续验。服务异常、明确无资格和授权终态不按待验证状态循环请求；手动恢复和换账号入口仍可用。待验证文案改为“账号 Alpha 资格尚未验证”，仅真正验证或恢复会话时显示转圈。
+
+新增设备用例覆盖取消登记后进入匿名 Release 更新页再返回、429 冷却结束自动恢复且不提前请求，以及 503 服务异常等待显式重试。fixture 增加仅测试使用的可取消阻塞和响应队列，并允许匿名 Release 登记；匿名结果只包含 Release，不能产生 Alpha 资格。修复前在独立手机包执行，返回资格页和冷却结束两项均在等待主界面时失败；修复后的这两项通过。
+
+本地 Alpha 与 Release 分别执行 `testDebugUnitTest lintDebug compileDebugKotlin assembleDebug assembleRelease`，Alpha 另加 `assembleDebugAndroidTest` 和隔离包 init script；两通道均为 224 项单测通过，Kotlin、Debug 及 unsigned Release 构建通过，lint 0 错误。最终隔离 Alpha 的 lint 为 16 项警告。构建使用上文配置参数并追加 `--no-build-cache`；跨通道或隔离包切换使用 `clean`。本轮确认构建缓存曾恢复内联了普通包名的 Kotlin class，单独 `clean` 仍会命中该缓存；隔离包验证须同时禁用构建缓存，以免测试更新响应被错误包名拒绝。
+
+Mi MIX 2S 清空独立 `.eligibilitytest` 包数据后，运行完整 `AndroidJUnitRunner`，25 项全部通过（67.643 秒），包含新增三项恢复用例、首次登录/资格恢复、换账号/资格撤销、PR 页面及 APK 校验。首轮手动重试用例把后续 Alpha 更新检查的正常登记也计入了两次恢复登记断言；校正为完整三次请求后重跑全套通过。测试包与日常 Alpha 包隔离；资格/OAuth 使用 fixture，结果不替代用户当次真实服务请求的日志证据。`git diff --check` 通过；推送后另核对当前提交 CI 和固定发布签名校验。

@@ -2,6 +2,7 @@ package top.maimaioo.cnbapp.android.auth
 
 import android.content.Intent
 import android.content.SharedPreferences
+import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertCountEquals
@@ -25,8 +26,10 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.lang.reflect.Proxy
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -44,6 +47,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
 import retrofit2.Response
 import top.maimaioo.cnbapp.android.AppIdentity
 import top.maimaioo.cnbapp.android.BuildConfig
@@ -229,6 +234,63 @@ class AccountEligibilityStartupTest {
         composeRule.onNodeWithText("邀请码").assertDoesNotExist()
         assertRegistrationUsedAccountSession("a")
         assertNull(app.installationIdStore.getAlphaInvitation())
+    }
+
+    @Test
+    fun cancelledEligibilityResumesWhenReturningFromPublicUpdates() {
+        fixture.grantedSessions += "account-session-a"
+        fixture.firstRegistrationBarrier = CompletableDeferred()
+        authorize("a")
+        launchActivity()
+        waitForText("正在验证账号 Alpha 资格")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { fixture.authenticatedRegistrations.size == 1 }
+        composeRule.onNodeWithText("检查 Release 更新").performClick()
+        waitForText("没有可直接覆盖安装的 Release 更新")
+        assertEquals(AlphaEligibilityState.NotChecked, app.updateRepository.alphaEligibility.value)
+        assertTrue(fixture.requests.any { it.authorization == null })
+        assertEquals(0, npcRequests.get())
+        // 资格页在更新页下面时不能自动启动验证；返回后无需再点重试。
+        Thread.sleep(1_200L)
+        assertEquals(1, fixture.authenticatedRegistrations.size)
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("协作")
+        assertEquals(2, fixture.authenticatedRegistrations.size)
+        assertRegistrationUsedAccountSession("a")
+        assertNull(app.installationIdStore.getAlphaInvitation())
+    }
+
+    @Test
+    fun eligibilityResumesAfterRateLimitCooldownWithoutEarlyRequests() {
+        fixture.grantedSessions += "account-session-a"
+        fixture.registrationResponses += registrationError(429, retryAfter = "2")
+        authorize("a")
+        launchActivity()
+        waitForText("资格验证请求过于频繁", substring = true)
+        assertEquals(1, fixture.authenticatedRegistrations.size)
+        assertEquals(0, npcRequests.get())
+        waitForText("协作")
+        val registrations = fixture.authenticatedRegistrations
+        assertEquals(2, registrations.size)
+        assertTrue("不能在 Retry-After 到期前发送资格请求",
+            registrations[1].startedAtMillis - registrations[0].startedAtMillis >= 2_000L)
+        assertRegistrationUsedAccountSession("a")
+    }
+
+    @Test
+    fun unavailableEligibilityWaitsForExplicitRetry() {
+        fixture.grantedSessions += "account-session-a"
+        fixture.registrationResponses += registrationError(503)
+        authorize("a")
+        launchActivity()
+        waitForText("暂时无法验证账号资格", substring = true)
+        // 服务异常不当作待验证反复请求，也不误判成需要邀请码。
+        Thread.sleep(1_200L)
+        assertEquals(1, fixture.authenticatedRegistrations.size)
+        composeRule.onNodeWithText("邀请码").assertDoesNotExist()
+        composeRule.onNodeWithText("重新验证账号资格").assertIsEnabled().performClick()
+        waitForText("协作")
+        // 手动按钮还会检查 Alpha 更新，其登记是现有更新安全校验的一部分。
+        composeRule.waitUntil(timeoutMillis = 5_000L) { fixture.authenticatedRegistrations.size == 3 }
     }
 
     @Test
@@ -661,14 +723,21 @@ class AccountEligibilityStartupTest {
     private class UpdateFixture : UpdateApiService {
         val grantedSessions = CopyOnWriteArrayList<String>()
         val requests = CopyOnWriteArrayList<Registration>()
+        val registrationResponses = ConcurrentLinkedQueue<Response<InstallationRegistrationResponse>>()
+        var firstRegistrationBarrier: CompletableDeferred<Unit>? = null
+        val authenticatedRegistrations: List<Registration> get() = requests.filter { it.authorization != null }
 
         override suspend fun registerInstallation(
             appId: String, appHeader: String, installationId: String,
             request: InstallationRegistrationRequest, authorization: String?,
         ): Response<InstallationRegistrationResponse> {
             check(appId == AppIdentity.cnbAppId && appHeader == AppIdentity.cnbAppId)
-            check(authorization?.startsWith("Bearer account-session-") == true)
-            requests += Registration(authorization, installationId, request)
+            check(authorization == null || authorization.startsWith("Bearer account-session-"))
+            requests += Registration(authorization, installationId, request, SystemClock.elapsedRealtime())
+            if (authorization != null) {
+                if (authenticatedRegistrations.size == 1) firstRegistrationBarrier?.await()
+                registrationResponses.poll()?.let { return it }
+            }
             val channels = buildList {
                 add(ChannelEligibility("release", "public"))
                 if (authorization?.removePrefix("Bearer ") in grantedSessions) add(ChannelEligibility("alpha", "invitation"))
@@ -692,5 +761,14 @@ class AccountEligibilityStartupTest {
 
     private data class Registration(
         val authorization: String?, val installationId: String, val body: InstallationRegistrationRequest,
+        val startedAtMillis: Long,
     )
+
+    private fun registrationError(status: Int, retryAfter: String? = null): Response<InstallationRegistrationResponse> {
+        val raw = okhttp3.Response.Builder()
+            .request(okhttp3.Request.Builder().url("https://auth.example.test/").build())
+            .protocol(okhttp3.Protocol.HTTP_1_1).code(status).message("fixture failure")
+            .apply { retryAfter?.let { header("Retry-After", it) } }.build()
+        return Response.error("{\"error\":\"service_unavailable\"}".toResponseBody("application/json".toMediaType()), raw)
+    }
 }
