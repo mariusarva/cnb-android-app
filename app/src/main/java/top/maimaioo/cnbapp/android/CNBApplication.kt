@@ -11,6 +11,8 @@ import top.maimaioo.cnbapp.android.auth.InstallationIdStore
 import top.maimaioo.cnbapp.android.auth.OAuthManager
 import top.maimaioo.cnbapp.android.data.local.TokenStore
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
 import top.maimaioo.cnbapp.android.network.ApiClient
 import top.maimaioo.cnbapp.android.network.UpdateApiClient
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
@@ -18,6 +20,7 @@ import top.maimaioo.cnbapp.android.repository.NpcCatalogPreloader
 import top.maimaioo.cnbapp.android.repository.SharedPreferencesNpcSettingsCache
 import top.maimaioo.cnbapp.android.repository.UpdateRepository
 import top.maimaioo.cnbapp.android.ui.components.NpcAvatarPrefetcher
+import top.maimaioo.cnbapp.android.ui.components.NpcAvatarCachePolicy
 import top.maimaioo.cnbapp.android.ui.components.npcRoleAvatarUrls
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,13 +34,21 @@ import kotlinx.coroutines.launch
 class CNBApplication : Application(), ImageLoaderFactory {
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val npcAvatarPrefetcher by lazy { NpcAvatarPrefetcher(this, imageLoader, applicationScope) }
+    /** 公开 NPC 图片按本地缓存复用；进程重启后也能读取 no-cache 响应已保存的图片。 */
+    val npcAvatarImageLoader by lazy { imageLoader.newBuilder().respectCacheHeaders(false).build() }
+    internal val npcAvatarCachePolicy by lazy { NpcAvatarCachePolicy(this) }
+    private val npcAvatarPrefetcher by lazy {
+        NpcAvatarPrefetcher(this, npcAvatarImageLoader, applicationScope, npcAvatarCachePolicy)
+    }
     private val npcCatalogPreloader by lazy {
         NpcCatalogPreloader(
             applicationScope,
             apiRepository.npcCatalog.state,
             loadCatalog = { force -> apiRepository.npcCatalog.load(force) },
-            preloadEntries = { entries -> preloadNpcAvatars(npcRoleAvatarUrls(entries)) },
+            preloadEntries = { entries ->
+                npcAvatarCachePolicy.updateCatalog(entries)
+                preloadNpcAvatars(npcRoleAvatarUrls(entries))
+            },
         )
     }
 
@@ -65,7 +76,7 @@ class CNBApplication : Application(), ImageLoaderFactory {
         }
         .diskCache {
             DiskCache.Builder()
-                .directory(cacheDir.resolve("coil_image_cache"))
+                .directory(avatarCacheDirectory())
                 .maxSizeBytes(48L * 1024 * 1024)
                 .build()
         }
@@ -73,6 +84,21 @@ class CNBApplication : Application(), ImageLoaderFactory {
             add(SvgDecoder.Factory())
         }
         .build()
+
+    /** 覆盖更新保留固定目录；原目录原子迁移失败时继续复用旧缓存，避免重新下载。 */
+    private fun avatarCacheDirectory(): java.io.File {
+        val persistentDirectory = filesDir.resolve("coil_image_cache")
+        val legacyDirectory = cacheDir.resolve("coil_image_cache")
+        if (persistentDirectory.exists() || !legacyDirectory.isDirectory) return persistentDirectory
+        val migrated = runCatching { legacyDirectory.renameTo(persistentDirectory) }.getOrDefault(false)
+        AppDiagnostics.record(
+            "avatar",
+            "头像缓存目录迁移 ${if (migrated) "成功 storage=files" else "暂不可用 storage=legacy"}",
+            if (migrated) DiagnosticLevel.INFO else DiagnosticLevel.WARN,
+            result = if (migrated) DiagnosticResult.SUCCESS else DiagnosticResult.FAILURE,
+        )
+        return if (migrated) persistentDirectory else legacyDirectory
+    }
 
     lateinit var tokenStore: TokenStore
         private set

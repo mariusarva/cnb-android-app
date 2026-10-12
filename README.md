@@ -213,7 +213,27 @@ Debug 诊断控制台：
    - 仅 Debug APK 的登录页显示“打开 Debug 控制台”入口，Release 不合并对应 Activity 和 Manifest；
    - 控制台显示 OAuth、更新和 API 请求的阶段、HTTP 状态、耗时、异常类型和公开 client_id 脱敏指纹；
    - 不记录请求体、Authorization、任何 secret、access token、refresh token、device code、poll_token 或授权码；
-   - 可用“复制脱敏日志”导出诊断内容，提交日志前仍应人工检查是否包含业务隐私。
+   - 诊断同时记录开始、成功和失败事件，每条包含稳定字段 `category`、`level`、`result`；内存最多保留最近 200 条，进程退出后不保留日志；
+   - 筛选框支持 `category=avatar result=success`、`level=warn,error`、`query=后台`；字段之间按 AND 匹配，`category/level/result` 的逗号值按 OR 匹配，多个 `query` 和普通关键词按 AND 匹配；带空格的文字可写为 `query="HTTP 429"`；
+   - “复制脱敏日志”只导出当前筛选后的事件，提交日志前仍应人工检查是否包含业务隐私。
+
+Alpha 发行包保留 CNB API 与头像的脱敏摘要，也包含头像成功事件；不包含 Debug 控制台 Activity。Release 发行包关闭这些诊断。摘要不记录请求 query 值、请求/响应正文或原始异常消息。可通过 ADB 导出，并按稳定字段筛选：
+
+```sh
+# 所有 Alpha 诊断
+adb logcat -v threadtime -s CNBDebug:I
+# 头像成功、头像失败、API 429（需本机安装 rg）
+adb logcat -d -v threadtime -s CNBDebug:I | rg 'category=avatar .*result=success'
+adb logcat -d -v threadtime -s CNBDebug:I | rg 'category=avatar .*result=success .*cache_source=disk'
+adb logcat -d -v threadtime -s CNBDebug:I | rg 'category=avatar .*result=failure'
+adb logcat -d -v threadtime -s CNBDebug:I | rg 'category=cnb-api .*result=failure .*HTTP 429'
+# Debug 构建可通过参数预设控制台筛选
+adb shell 'am start -n top.maimaioo.cnbapp.android/.debug.DebugConsoleActivity --es diagnostic_filter "category=avatar result=success"'
+```
+
+`level` 为 `INFO/WARN/ERROR`，`result` 为 `event/start/success/failure`；API 4xx、5xx 分别记为 WARN、ERROR，均属于 failure。头像成功事件的 `cache_source` 为 `memory_cache/disk/network`，记录首次读取来源，避免磁盘预热到内存后误判为仅命中内存；日志不保存图片内容。
+
+NPC 头像缓存在固定的 `filesDir/coil_image_cache` 目录，沿用 48 MiB 容量上限；首次升级将旧 `cacheDir/coil_image_cache` 原子迁移，迁移失败时继续使用旧目录。NPC 图片按本地期限复用，避免公开源的 `Cache-Control: no-cache` 导致每次重启重新联网验证。缓存键与 App 版本无关，首次接管沿用旧 URL 键；在登录预热或目录刷新时，仅对对应仓库版本、头像配置有变化或上次成功读取已超过 90 天的图片更新缓存。首次命中旧磁盘缓存补记时间，常规缓存命中和失败不会续期；系统容量淘汰、清除应用数据或卸载后仍需重新下载。
 
 端点实测（2026-09-19，`https://cnb.cool`）：
 

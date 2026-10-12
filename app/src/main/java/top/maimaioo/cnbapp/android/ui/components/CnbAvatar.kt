@@ -9,6 +9,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,10 +22,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import coil.decode.DataSource
 import coil.imageLoader
 import kotlinx.coroutines.delay
+import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
+import java.net.URI
 import java.net.URLEncoder
 
 private const val CNB_WEB_BASE_URL = "https://cnb.cool"
@@ -65,30 +70,40 @@ fun CnbAvatar(
     throttleNetworkRequests: Boolean = false,
 ) {
     val context = LocalContext.current
+    val npcApp = (context.applicationContext as? CNBApplication).takeIf { throttleNetworkRequests }
+    val imageLoader = npcApp?.npcAvatarImageLoader ?: context.imageLoader
+    val cacheKeys = npcApp?.npcAvatarCachePolicy?.keys?.collectAsState()?.value
     val explicitModel = remember(avatarUrl) { normalizeCnbImageUrl(avatarUrl) }
+    val explicitCacheKey = explicitModel?.let { cacheKeys?.get(it) ?: it }
     val fallbackModel = remember(identityPath, logoSize, useLogoFallback) {
         if (useLogoFallback) cnbLogoUrl(identityPath, logoSize) else null
     }
-    var useFallback by remember(explicitModel, fallbackModel, throttleNetworkRequests) {
+    var useFallback by remember(explicitModel, fallbackModel, throttleNetworkRequests, explicitCacheKey) {
         mutableStateOf(!throttleNetworkRequests && explicitModel?.let(AvatarFailureBackoff::isBlocked) == true)
     }
     val model = if (!useFallback) explicitModel ?: fallbackModel else fallbackModel
+    val cacheKey = model?.let { cacheKeys?.get(it) ?: it }
     val shouldThrottleRequest = throttleNetworkRequests && model != null
-    var requestReady by remember(model, shouldThrottleRequest) {
+    var requestReady by remember(model, shouldThrottleRequest, cacheKey) {
         mutableStateOf(false)
     }
-    var cacheHit by remember(model) { mutableStateOf(false) }
-    var retryAttempt by remember(model) { mutableStateOf(0) }
-    val request = remember(model, context, cacheHit) {
-        model?.let { buildCnbAvatarRequest(context, it, allowNetwork = !cacheHit) }
+    var cacheHit by remember(model, cacheKey) { mutableStateOf(false) }
+    var cachedDataSource by remember(model, cacheKey) { mutableStateOf<DataSource?>(null) }
+    var retryAttempt by remember(model, cacheKey) { mutableStateOf(0) }
+    val request = remember(model, context, cacheHit, cacheKey) {
+        model?.let {
+            buildCnbAvatarRequest(context, it, allowNetwork = !cacheHit, cacheKey = requireNotNull(cacheKey))
+        }
     }
 
-    LaunchedEffect(model, shouldThrottleRequest, retryAttempt) {
+    LaunchedEffect(model, shouldThrottleRequest, retryAttempt, imageLoader, cacheKey) {
         if (model == null) return@LaunchedEffect
         requestReady = false
         while (true) {
             if (shouldThrottleRequest || AvatarFailureBackoff.isBlocked(model)) {
-                cacheHit = warmCnbAvatarFromCache(context, context.imageLoader, model)
+                val cached = warmCnbAvatarFromCache(context, imageLoader, model, requireNotNull(cacheKey))
+                cacheHit = cached != null
+                cachedDataSource = cached?.dataSource
                 if (cacheHit) break
             }
             val retryDelay = AvatarFailureBackoff.retryDelayMillis(model)
@@ -99,13 +114,19 @@ fun CnbAvatar(
             if (shouldThrottleRequest) {
                 NpcAvatarRequestThrottle.awaitRequestSlot()
                 // 等待期间后台预取可能已完成；读取缓存可以避免重复网络请求。
-                cacheHit = warmCnbAvatarFromCache(context, context.imageLoader, model)
+                val cached = warmCnbAvatarFromCache(context, imageLoader, model, requireNotNull(cacheKey))
+                cacheHit = cached != null
+                cachedDataSource = cached?.dataSource
                 if (!cacheHit && AvatarFailureBackoff.isBlocked(model)) continue
             }
             break
         }
         requestReady = true
-        AppDiagnostics.record("avatar", "开始加载头像 来源=${imageReferenceSummary(model)} cache=$cacheHit")
+        AppDiagnostics.record(
+            "avatar",
+            "开始加载头像 来源=${imageReferenceSummary(model)} cache=$cacheHit",
+            result = DiagnosticResult.START,
+        )
     }
 
     if (model == null || !requestReady) {
@@ -113,12 +134,25 @@ fun CnbAvatar(
     } else {
         SubcomposeAsyncImage(
             model = requireNotNull(request),
+            imageLoader = imageLoader,
             contentDescription = if (displayName.isBlank()) "头像" else "${displayName}头像",
             modifier = modifier.clip(CircleShape),
             contentScale = ContentScale.Crop,
             onSuccess = { state ->
                 model?.let(AvatarFailureBackoff::clearFailure)
-                AppDiagnostics.record("avatar", "头像加载成功 来源=${state.result.dataSource}")
+                if (model != null && cacheKey != null) {
+                    npcApp?.npcAvatarCachePolicy?.recordSuccess(
+                        model,
+                        cacheKey,
+                        state.result.dataSource == DataSource.NETWORK,
+                    )
+                }
+                AppDiagnostics.record(
+                    "avatar",
+                    "头像加载成功 来源=${model?.let(::imageReferenceSummary) ?: "unknown"} " +
+                        "cache_source=${(cachedDataSource ?: state.result.dataSource).name.lowercase(java.util.Locale.ROOT)}",
+                    result = DiagnosticResult.SUCCESS,
+                )
             },
             onError = { error ->
                 model?.let(AvatarFailureBackoff::recordFailure)
@@ -131,6 +165,7 @@ fun CnbAvatar(
                     "图片加载失败 来源=${model?.let(::imageReferenceSummary) ?: "unknown"} " +
                         "error=${error.result.throwable::class.java.simpleName} http=${status ?: "unknown"}",
                     DiagnosticLevel.WARN,
+                    result = DiagnosticResult.FAILURE,
                 )
                 if (status == "429" && shouldThrottleRequest && retryAttempt < 2) {
                     retryAttempt++
@@ -144,8 +179,11 @@ fun CnbAvatar(
     }
 }
 
-internal fun imageReferenceSummary(value: String): String =
-    value.substringBefore('?').substringAfter("https://").substringAfter("http://")
+internal fun imageReferenceSummary(value: String): String = runCatching {
+    val uri = URI(value)
+    val host = uri.host ?: return@runCatching "invalid-url"
+    host + uri.rawPath.orEmpty()
+}.getOrDefault("invalid-url")
 
 @Composable
 private fun AvatarPlaceholder(displayName: String, modifier: Modifier) {

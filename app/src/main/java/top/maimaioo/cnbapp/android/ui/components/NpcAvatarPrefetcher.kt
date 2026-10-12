@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import top.maimaioo.cnbapp.android.data.model.NpcRepositoryEntry
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
 import java.util.ArrayDeque
 import java.util.LinkedHashMap
 
@@ -100,24 +101,30 @@ internal fun buildCnbAvatarRequest(
     context: Context,
     url: String,
     allowNetwork: Boolean = true,
+    cacheKey: String = url,
 ): ImageRequest =
     ImageRequest.Builder(context)
         .data(url)
         // 预取和可见头像使用相同尺寸、缓存键，避免打开候选后再次解码大图。
         .size(AVATAR_CACHE_SIZE_PX)
-        .memoryCacheKey(url)
-        .diskCacheKey(url)
+        .memoryCacheKey(cacheKey)
+        .diskCacheKey(cacheKey)
         .memoryCachePolicy(CachePolicy.ENABLED)
         .diskCachePolicy(CachePolicy.ENABLED)
         .networkCachePolicy(if (allowNetwork) CachePolicy.ENABLED else CachePolicy.DISABLED)
         .build()
 
 /** 只读内存/磁盘缓存；成功命中无需等待网络限频，即使服务端此前返回过 429。 */
-internal suspend fun warmCnbAvatarFromCache(context: Context, imageLoader: ImageLoader, url: String): Boolean {
-    val result = imageLoader.execute(buildCnbAvatarRequest(context, url, allowNetwork = false))
-    if (result !is SuccessResult) return false
+internal suspend fun warmCnbAvatarFromCache(
+    context: Context,
+    imageLoader: ImageLoader,
+    url: String,
+    cacheKey: String = url,
+): SuccessResult? {
+    val result = imageLoader.execute(buildCnbAvatarRequest(context, url, allowNetwork = false, cacheKey = cacheKey))
+    if (result !is SuccessResult) return null
     AvatarFailureBackoff.clearFailure(url)
-    return true
+    return result
 }
 
 /** 返回角色选择器实际使用的头像地址；没有角色头像时预热仓库头像作为回退。 */
@@ -139,6 +146,7 @@ internal class NpcAvatarPrefetcher(
     private val context: Context,
     private val imageLoader: ImageLoader,
     private val scope: CoroutineScope,
+    private val cachePolicy: NpcAvatarCachePolicy,
 ) {
     private val lock = Any()
     private val pending = ArrayDeque<String>()
@@ -150,7 +158,7 @@ internal class NpcAvatarPrefetcher(
     fun enqueue(urls: List<String>) {
         synchronized(lock) {
             urls.mapNotNull(::normalizeCnbImageUrl).forEach { url ->
-                if (url in prefetchedUrls || url in queuedUrls) {
+                if (cachePolicy.keyFor(url) in prefetchedUrls || url in queuedUrls) {
                     return@forEach
                 }
                 queuedUrls += url
@@ -166,10 +174,11 @@ internal class NpcAvatarPrefetcher(
         try {
             while (true) {
                 val url = synchronized(lock) { pending.pollFirst() } ?: return
+                val cacheKey = cachePolicy.keyFor(url)
                 var deferred = false
                 try {
-                    var cacheHit = warmCnbAvatarFromCache(context, imageLoader, url)
-                    if (!cacheHit) {
+                    var cachedResult = warmCnbAvatarFromCache(context, imageLoader, url, cacheKey)
+                    if (cachedResult == null) {
                         val retryDelay = AvatarFailureBackoff.retryDelayMillis(url)
                         if (retryDelay > 0L) {
                             deferUrl(url, retryDelay)
@@ -178,15 +187,17 @@ internal class NpcAvatarPrefetcher(
                         }
                         NpcAvatarRequestThrottle.awaitRequestSlot()
                         // 等待期间可见头像可能已加载成功，避免再次请求相同图片。
-                        cacheHit = warmCnbAvatarFromCache(context, imageLoader, url)
-                        if (!cacheHit && AvatarFailureBackoff.isBlocked(url)) {
+                        cachedResult = warmCnbAvatarFromCache(context, imageLoader, url, cacheKey)
+                        if (cachedResult == null && AvatarFailureBackoff.isBlocked(url)) {
                             deferUrl(url, AvatarFailureBackoff.retryDelayMillis(url))
                             deferred = true
                             continue
                         }
                     }
 
-                    val result = imageLoader.execute(buildCnbAvatarRequest(context, url, allowNetwork = !cacheHit))
+                    val result = cachedResult ?: imageLoader.execute(
+                        buildCnbAvatarRequest(context, url, cacheKey = cacheKey),
+                    )
                     if (result is ErrorResult) {
                         AvatarFailureBackoff.recordFailure(url)
                         val status = imageHttpStatus(result.throwable)
@@ -199,13 +210,21 @@ internal class NpcAvatarPrefetcher(
                             "后台头像预取失败 来源=${imageReferenceSummary(url)} " +
                                 "error=${result.throwable::class.java.simpleName} http=${status ?: "unknown"}",
                             DiagnosticLevel.WARN,
+                            result = DiagnosticResult.FAILURE,
                         )
                     } else {
                         AvatarFailureBackoff.clearFailure(url)
-                        AppDiagnostics.record("avatar", "后台头像预取成功 来源=${imageReferenceSummary(url)} cache=$cacheHit")
+                        val success = result as SuccessResult
+                        cachePolicy.recordSuccess(url, cacheKey, success.dataSource == coil.decode.DataSource.NETWORK)
+                        AppDiagnostics.record(
+                            "avatar",
+                            "后台头像预取成功 来源=${imageReferenceSummary(url)} cache=${cachedResult != null} " +
+                                "cache_source=${success.dataSource.name.lowercase(java.util.Locale.ROOT)}",
+                            result = DiagnosticResult.SUCCESS,
+                        )
                         synchronized(lock) {
                             rateLimitRetryAttempts.remove(url)
-                            prefetchedUrls[url] = Unit
+                            prefetchedUrls[cacheKey] = Unit
                             while (prefetchedUrls.size > MAX_TRACKED_PREFETCHED_AVATARS) {
                                 prefetchedUrls.remove(prefetchedUrls.keys.first())
                             }
@@ -219,9 +238,14 @@ internal class NpcAvatarPrefetcher(
                         "avatar",
                         "后台头像预取失败 来源=${imageReferenceSummary(url)} error=${error::class.java.simpleName}",
                         DiagnosticLevel.WARN,
+                        result = DiagnosticResult.FAILURE,
                     )
                 } finally {
-                    if (!deferred) synchronized(lock) { queuedUrls.remove(url) }
+                    if (!deferred) {
+                        synchronized(lock) { queuedUrls.remove(url) }
+                        // 目录在请求途中变更时补取新版本；旧响应只写入自己的缓存键。
+                        if (cacheKey != cachePolicy.keyFor(url)) enqueue(listOf(url))
+                    }
                 }
             }
         } finally {
