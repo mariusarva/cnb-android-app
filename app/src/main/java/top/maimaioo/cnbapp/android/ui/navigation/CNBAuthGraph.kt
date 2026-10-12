@@ -4,12 +4,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import top.maimaioo.cnbapp.android.ui.screens.CodeBrowserScreen
 import top.maimaioo.cnbapp.android.BuildConfig
+import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.ui.screens.AlphaAccessScreen
 import top.maimaioo.cnbapp.android.ui.screens.BuildDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.IssueDetailScreen
@@ -39,6 +41,7 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
     }
 
     val navController = rememberNavController()
+    val app = LocalContext.current.applicationContext as CNBApplication
     val isLoggedIn by authViewModel.isLoggedIn.collectAsState()
     val currentRoute = navController.currentBackStackEntryAsState().value?.destination?.route
 
@@ -46,6 +49,7 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
 
     // 登录态变化时自动跳转；Alpha 包在进入这里前已经完成资格验证。
     LaunchedEffect(isLoggedIn) {
+        if (isLoggedIn) app.startNpcPreloading() else app.stopNpcPreloading()
         val targetRoute = if (isLoggedIn) Routes.MAIN else Routes.LOGIN
         if (currentRoute == targetRoute) return@LaunchedEffect
 

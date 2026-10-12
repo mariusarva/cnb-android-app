@@ -41,7 +41,7 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as CNBApplication
     val viewModel: IssueDetailViewModel = viewModel(factory = IssueDetailViewModelFactory(app))
     val npcViewModel: NpcMentionsViewModel = viewModel(
-        factory = NpcMentionsViewModelFactory(app.apiRepository.npcCatalog, app::preloadNpcAvatars),
+        factory = NpcMentionsViewModelFactory(app.apiRepository.npcCatalog, app::refreshNpcCatalog),
     )
     val userMentionsViewModel: UserMentionsViewModel = viewModel(
         factory = UserMentionsViewModelFactory(app.apiRepository),

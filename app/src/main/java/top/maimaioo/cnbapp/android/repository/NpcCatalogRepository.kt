@@ -45,7 +45,7 @@ class NpcCatalogRepository(
     private val mutableState = MutableStateFlow(
         NpcCatalogState(
             entries = persistedCatalogSnapshot?.entries?.map(::restoreEntry)
-                ?.takeIf { it.isNotEmpty() } ?: defaultEntries(),
+                ?.takeIf { it.isNotEmpty() } ?: restoredDefaultEntries(),
         ),
     )
     val state: StateFlow<NpcCatalogState> = mutableState.asStateFlow()
@@ -223,6 +223,7 @@ class NpcCatalogRepository(
                     staleSettings.repositoryUpdatedAt == entry.repositoryUpdatedAt &&
                     settingsMatchBranch(staleSettings, entry)
                 if (unchangedRevisionCache) {
+                    entries[key] = applySettings(entry, requireNotNull(staleSettings))
                     if (staleSettings?.configurationFound == false) problems.missingConfigurations++
                     continue
                 }
@@ -391,6 +392,12 @@ class NpcCatalogRepository(
         val entry = cached.toEntry()
         val settings = readCachedSettings(entry.path)
         return if (settings != null && settingsMatchBranch(settings, entry)) applySettings(entry, settings) else entry
+    }
+
+    /** 老版本只有配置缓存时也先恢复内置角色，不必等待 Star 目录请求完成。 */
+    private fun restoredDefaultEntries(): List<NpcRepositoryEntry> = defaultEntries().map { entry ->
+        val settings = readCachedSettings(entry.path) ?: return@map entry
+        applySettings(entry.copy(defaultBranch = settings.defaultBranch), settings)
     }
 
     private fun isSnapshotCacheComplete(snapshot: CachedNpcCatalogSnapshot): Boolean {

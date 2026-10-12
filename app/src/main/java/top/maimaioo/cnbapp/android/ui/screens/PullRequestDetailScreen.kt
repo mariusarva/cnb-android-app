@@ -45,7 +45,7 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as CNBApplication
     val viewModel: PullRequestDetailViewModel = viewModel(factory = PullRequestDetailViewModelFactory(app))
     val npcViewModel: NpcMentionsViewModel = viewModel(
-        factory = NpcMentionsViewModelFactory(app.apiRepository.npcCatalog, app::preloadNpcAvatars),
+        factory = NpcMentionsViewModelFactory(app.apiRepository.npcCatalog, app::refreshNpcCatalog),
     )
     val userMentionsViewModel: UserMentionsViewModel = viewModel(
         factory = UserMentionsViewModelFactory(app.apiRepository),

@@ -84,6 +84,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun handleSessionInvalidation() {
         if (!_isLoggedIn.value || cnbApp.tokenStore.isLoggedIn) return
+        cnbApp.stopNpcPreloading()
         repository.clearSessionCache()
         clearProfile()
         _isLoggedIn.value = false
@@ -243,6 +244,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                 when (result) {
                     is DeviceTokenResult.Authorized -> {
                         clearProfile()
+                        cnbApp.stopNpcPreloading()
                         repository.clearSessionCache()
                         oauthManager.persistToken(result.token)
                         pendingAuthorization = null
@@ -313,6 +315,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
 
     fun logout() {
         if (!_isLoggedIn.value) return
+        cnbApp.stopNpcPreloading()
         repository.clearSessionCache()
         clearProfile()
         _isLoggedIn.value = false

@@ -21,6 +21,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import coil.compose.SubcomposeAsyncImage
+import coil.imageLoader
+import kotlinx.coroutines.delay
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import java.net.URLEncoder
@@ -67,28 +69,46 @@ fun CnbAvatar(
     val fallbackModel = remember(identityPath, logoSize, useLogoFallback) {
         if (useLogoFallback) cnbLogoUrl(identityPath, logoSize) else null
     }
-    var useFallback by remember(explicitModel, fallbackModel) {
-        mutableStateOf(explicitModel?.let(AvatarFailureBackoff::isBlocked) == true)
+    var useFallback by remember(explicitModel, fallbackModel, throttleNetworkRequests) {
+        mutableStateOf(!throttleNetworkRequests && explicitModel?.let(AvatarFailureBackoff::isBlocked) == true)
     }
     val model = if (!useFallback) explicitModel ?: fallbackModel else fallbackModel
-    val requestBlocked = remember(model) { model?.let(AvatarFailureBackoff::isBlocked) == true }
-    val shouldThrottleRequest = throttleNetworkRequests && model != null && model == explicitModel
+    val shouldThrottleRequest = throttleNetworkRequests && model != null
     var requestReady by remember(model, shouldThrottleRequest) {
-        mutableStateOf(!shouldThrottleRequest)
+        mutableStateOf(false)
     }
-    val request = remember(model, context) { model?.let { buildCnbAvatarRequest(context, it) } }
+    var cacheHit by remember(model) { mutableStateOf(false) }
+    var retryAttempt by remember(model) { mutableStateOf(0) }
+    val request = remember(model, context, cacheHit) {
+        model?.let { buildCnbAvatarRequest(context, it, allowNetwork = !cacheHit) }
+    }
 
-    LaunchedEffect(model, requestBlocked, shouldThrottleRequest) {
-        if (model != null && !requestBlocked) {
-            if (shouldThrottleRequest) NpcAvatarRequestThrottle.awaitRequestSlot()
-            requestReady = true
-            AppDiagnostics.record("avatar", "开始加载头像 来源=${imageReferenceSummary(model)}")
-        } else if (model != null) {
-            AppDiagnostics.record("avatar", "头像处于短时失败退避，跳过重复请求 来源=${imageReferenceSummary(model)}")
+    LaunchedEffect(model, shouldThrottleRequest, retryAttempt) {
+        if (model == null) return@LaunchedEffect
+        requestReady = false
+        while (true) {
+            if (shouldThrottleRequest || AvatarFailureBackoff.isBlocked(model)) {
+                cacheHit = warmCnbAvatarFromCache(context, context.imageLoader, model)
+                if (cacheHit) break
+            }
+            val retryDelay = AvatarFailureBackoff.retryDelayMillis(model)
+            if (retryDelay > 0) {
+                delay(retryDelay)
+                continue
+            }
+            if (shouldThrottleRequest) {
+                NpcAvatarRequestThrottle.awaitRequestSlot()
+                // 等待期间后台预取可能已完成；读取缓存可以避免重复网络请求。
+                cacheHit = warmCnbAvatarFromCache(context, context.imageLoader, model)
+                if (!cacheHit && AvatarFailureBackoff.isBlocked(model)) continue
+            }
+            break
         }
+        requestReady = true
+        AppDiagnostics.record("avatar", "开始加载头像 来源=${imageReferenceSummary(model)} cache=$cacheHit")
     }
 
-    if (model == null || requestBlocked || !requestReady) {
+    if (model == null || !requestReady) {
         AvatarPlaceholder(displayName, modifier)
     } else {
         SubcomposeAsyncImage(
@@ -97,6 +117,7 @@ fun CnbAvatar(
             modifier = modifier.clip(CircleShape),
             contentScale = ContentScale.Crop,
             onSuccess = { state ->
+                model?.let(AvatarFailureBackoff::clearFailure)
                 AppDiagnostics.record("avatar", "头像加载成功 来源=${state.result.dataSource}")
             },
             onError = { error ->
@@ -111,7 +132,9 @@ fun CnbAvatar(
                         "error=${error.result.throwable::class.java.simpleName} http=${status ?: "unknown"}",
                     DiagnosticLevel.WARN,
                 )
-                if (!useFallback && explicitModel != null) {
+                if (status == "429" && shouldThrottleRequest && retryAttempt < 2) {
+                    retryAttempt++
+                } else if (!useFallback && explicitModel != null) {
                     useFallback = true
                 }
             },

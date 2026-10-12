@@ -14,9 +14,11 @@ import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.network.ApiClient
 import top.maimaioo.cnbapp.android.network.UpdateApiClient
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
+import top.maimaioo.cnbapp.android.repository.NpcCatalogPreloader
 import top.maimaioo.cnbapp.android.repository.SharedPreferencesNpcSettingsCache
 import top.maimaioo.cnbapp.android.repository.UpdateRepository
 import top.maimaioo.cnbapp.android.ui.components.NpcAvatarPrefetcher
+import top.maimaioo.cnbapp.android.ui.components.npcRoleAvatarUrls
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -30,6 +32,26 @@ class CNBApplication : Application(), ImageLoaderFactory {
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val npcAvatarPrefetcher by lazy { NpcAvatarPrefetcher(this, imageLoader, applicationScope) }
+    private val npcCatalogPreloader by lazy {
+        NpcCatalogPreloader(
+            applicationScope,
+            apiRepository.npcCatalog.state,
+            loadCatalog = { force -> apiRepository.npcCatalog.load(force) },
+            preloadEntries = { entries -> preloadNpcAvatars(npcRoleAvatarUrls(entries)) },
+        )
+    }
+
+    fun startNpcPreloading() {
+        if (tokenStore.isLoggedIn) npcCatalogPreloader.start()
+    }
+
+    fun stopNpcPreloading() {
+        npcCatalogPreloader.stop()
+    }
+
+    fun refreshNpcCatalog(force: Boolean = false) {
+        if (tokenStore.isLoggedIn) npcCatalogPreloader.refresh(force)
+    }
 
     fun preloadNpcAvatars(urls: List<String>) {
         npcAvatarPrefetcher.enqueue(urls)
