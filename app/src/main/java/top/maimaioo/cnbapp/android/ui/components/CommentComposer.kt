@@ -48,6 +48,7 @@ import top.maimaioo.cnbapp.android.ui.mentions.filterCommentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.mentions.filterCommentMentionRoles
 import top.maimaioo.cnbapp.android.ui.mentions.insertCommentMention
 import top.maimaioo.cnbapp.android.ui.mentions.isValidCommentUsername
+import top.maimaioo.cnbapp.android.ui.mentions.isNpcNamespaceMentionQuery
 import top.maimaioo.cnbapp.android.ui.mentions.replaceCommentMentionQuery
 
 /** Issue 与 PR 共用的评论输入框，保留输入法组合态并支持光标处的用户和 NPC 提及。 */
@@ -234,7 +235,8 @@ fun CommentComposer(
                                 )
                             }
                             val username = query?.handle.orEmpty()
-                            if (onSearchUser != null && isValidCommentUsername(username) &&
+                            val showUserLookup = !isNpcNamespaceMentionQuery(username)
+                            if (showUserLookup && onSearchUser != null && isValidCommentUsername(username) &&
                                 matches.none { it.isUser && it.handle.equals(username, ignoreCase = true) }
                             ) {
                                 val searching = userLookupLoading && userLookupQuery == username
@@ -246,7 +248,7 @@ fun CommentComposer(
                                     )
                                 }
                             }
-                            if (userLookupQuery == username) {
+                            if (showUserLookup && userLookupQuery == username) {
                                 userLookupError?.let {
                                     item(key = "user-lookup-error:$username") {
                                         Text(it, Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error,

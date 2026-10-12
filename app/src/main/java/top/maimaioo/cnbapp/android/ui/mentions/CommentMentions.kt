@@ -113,6 +113,12 @@ data class CommentMentionQuery(val handle: String, val start: Int, val end: Int)
 
 private val mentionPattern = Regex("(?:^|\\s)@([^\\s@)]*)$")
 
+/** npc 命名空间查询只展示仓库候选，避免同时被当成用户名查找。 */
+fun isNpcNamespaceMentionQuery(query: String): Boolean {
+    val handle = query.substringBefore('(')
+    return handle.equals("npc", ignoreCase = true) || handle.startsWith("npc/", ignoreCase = true)
+}
+
 /** npc 是仓库命名空间；其他文字可匹配仓库名称、用户昵称或角色名。 */
 fun filterCommentMentionCandidates(
     candidates: List<CommentMentionCandidate>,
@@ -120,8 +126,7 @@ fun filterCommentMentionCandidates(
 ): List<CommentMentionCandidate> {
     val handleQuery = query.substringBefore('(')
     val roleQuery = query.substringAfter('(', "")
-    val npcNamespaceSearch = handleQuery.equals("npc", ignoreCase = true) ||
-        handleQuery.startsWith("npc/", ignoreCase = true)
+    val npcNamespaceSearch = isNpcNamespaceMentionQuery(query)
     return candidates.filter { candidate ->
         val handleMatches = when {
             npcNamespaceSearch -> !candidate.isUser &&
