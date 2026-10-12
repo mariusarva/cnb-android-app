@@ -5,6 +5,7 @@ import okhttp3.Response
 import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
 import top.maimaioo.cnbapp.android.diagnostics.toSafeDiagnosticIdentifier
 
 /** 只记录请求摘要，不记录 query、headers 或 body。 */
@@ -26,7 +27,11 @@ class DiagnosticInterceptor(
             "${request.url.host}${request.url.encodedPath}"
         }
         val startedAt = System.nanoTime()
-        AppDiagnostics.record(category, "${request.method} $endpoint")
+        AppDiagnostics.record(
+            category,
+            "${request.method} $endpoint",
+            result = DiagnosticResult.START,
+        )
         return try {
             val response = chain.proceed(request)
             val elapsed = (System.nanoTime() - startedAt) / 1_000_000L
@@ -35,7 +40,17 @@ class DiagnosticInterceptor(
             val requestIdSuffix = requestId.toSafeDiagnosticIdentifier()
                 ?.let { " request_id=$it" }
                 .orEmpty()
-            AppDiagnostics.record(category, "HTTP ${response.code} (${elapsed}ms) $endpoint$requestIdSuffix")
+            val failed = response.code >= 400
+            AppDiagnostics.record(
+                category,
+                "HTTP ${response.code} (${elapsed}ms) $endpoint$requestIdSuffix",
+                level = when {
+                    response.code >= 500 -> DiagnosticLevel.ERROR
+                    failed -> DiagnosticLevel.WARN
+                    else -> DiagnosticLevel.INFO
+                },
+                result = if (failed) DiagnosticResult.FAILURE else DiagnosticResult.SUCCESS,
+            )
             response
         } catch (error: Exception) {
             val elapsed = (System.nanoTime() - startedAt) / 1_000_000L

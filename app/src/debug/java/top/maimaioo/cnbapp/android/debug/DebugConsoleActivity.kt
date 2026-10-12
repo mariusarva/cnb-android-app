@@ -9,7 +9,6 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -25,6 +24,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -32,6 +32,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticEntry
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticFilter
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import top.maimaioo.cnbapp.android.ui.theme.CNBTheme
 import java.text.SimpleDateFormat
@@ -51,7 +56,10 @@ class DebugConsoleActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             CNBTheme {
-                DebugConsoleScreen(onBack = ::finish)
+                DebugConsoleScreen(
+                    initialFilter = intent.getStringExtra("diagnostic_filter").orEmpty().take(512),
+                    onBack = ::finish,
+                )
             }
         }
     }
@@ -59,10 +67,13 @@ class DebugConsoleActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DebugConsoleScreen(onBack: () -> Unit) {
+private fun DebugConsoleScreen(initialFilter: String, onBack: () -> Unit) {
     val entries by AppDiagnostics.entries.collectAsState()
+    var filterParameters by rememberSaveable { mutableStateOf(initialFilter) }
+    val filter = remember(filterParameters) { DiagnosticFilter.parse(filterParameters) }
+    val filteredEntries = remember(entries, filter) { entries.filter(filter::matches) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val logText = entries.joinToString("\n") { it.asLine() }
+    val logText = filteredEntries.joinToString("\n") { it.asLine() }
 
     Scaffold(
         topBar = {
@@ -84,9 +95,9 @@ private fun DebugConsoleScreen(onBack: () -> Unit) {
                             val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             clipboard.setPrimaryClip(ClipData.newPlainText("CNB Debug Log", logText))
                         },
-                        enabled = entries.isNotEmpty(),
+                        enabled = filteredEntries.isNotEmpty(),
                     ) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = "复制脱敏日志")
+                        Icon(Icons.Filled.ContentCopy, contentDescription = "复制筛选后的脱敏日志")
                     }
                     IconButton(onClick = AppDiagnostics::clear, enabled = entries.isNotEmpty()) {
                         Icon(Icons.Filled.DeleteSweep, contentDescription = "清空日志")
@@ -109,20 +120,68 @@ private fun DebugConsoleScreen(onBack: () -> Unit) {
             item {
                 ConfigurationCard()
             }
-            if (entries.isEmpty()) {
+            item {
+                DiagnosticFilterCard(
+                    parameters = filterParameters,
+                    onParametersChange = { filterParameters = it },
+                    isValid = filter.isValid,
+                    shownCount = filteredEntries.size,
+                    totalCount = entries.size,
+                )
+            }
+            if (filteredEntries.isEmpty()) {
                 item {
                     Text(
-                        "暂无诊断事件。返回登录页后重新发起一次操作。",
+                        if (entries.isEmpty()) {
+                            "暂无诊断事件。返回登录页后重新发起一次操作。"
+                        } else {
+                            "暂无符合筛选条件的诊断事件。"
+                        },
                         modifier = Modifier.padding(8.dp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             } else {
-                itemsIndexed(entries.asReversed()) { _, entry ->
+                itemsIndexed(filteredEntries.asReversed()) { _, entry ->
                     DiagnosticRow(entry)
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DiagnosticFilterCard(
+    parameters: String,
+    onParametersChange: (String) -> Unit,
+    isValid: Boolean,
+    shownCount: Int,
+    totalCount: Int,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        OutlinedTextField(
+            value = parameters,
+            onValueChange = onParametersChange,
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text("筛选参数") },
+            placeholder = { Text("category=avatar result=success") },
+            supportingText = {
+                Text(
+                    if (isValid) {
+                        "category、level、result 支持逗号多值；query 筛选文字，留空显示全部。"
+                    } else {
+                        "level 支持 info/warn/error，result 支持 event/start/success/failure。"
+                    },
+                )
+            },
+            isError = !isValid,
+            maxLines = 3,
+        )
+        Text(
+            "显示 $shownCount / $totalCount 条；复制会使用当前筛选条件。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 12.sp,
+        )
     }
 }
 
@@ -175,5 +234,5 @@ private fun DiagnosticRow(entry: DiagnosticEntry) {
 
 private fun DiagnosticEntry.asLine(): String {
     val time = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date(timestampMillis))
-    return "$time ${level.name.padEnd(5)} [$category] $message"
+    return "$time ${asLogMessage()}"
 }
