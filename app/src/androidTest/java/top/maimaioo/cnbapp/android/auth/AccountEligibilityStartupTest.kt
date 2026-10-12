@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -56,6 +58,7 @@ import top.maimaioo.cnbapp.android.data.model.Repo
 import top.maimaioo.cnbapp.android.data.model.RepoInfo
 import top.maimaioo.cnbapp.android.data.model.UpdateCheckResponse
 import top.maimaioo.cnbapp.android.data.model.User
+import top.maimaioo.cnbapp.android.data.model.Issue
 import top.maimaioo.cnbapp.android.network.CNBApiService
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.network.UpdateApiService
@@ -84,6 +87,7 @@ class AccountEligibilityStartupTest {
     @Volatile private var crossRepoPullEnabled = false
     private var pullFiles = emptyList<ChangedFile>()
     private var extraPullRepositories = 0
+    private var paginatedOpenPulls = false
     private val pullFileRequests = AtomicInteger()
     private val pullQueries = CopyOnWriteArrayList<PullQuery>()
     private val pullDetailPaths = CopyOnWriteArrayList<String>()
@@ -101,6 +105,7 @@ class AccountEligibilityStartupTest {
         crossRepoPullEnabled = false
         pullFiles = emptyList()
         extraPullRepositories = 0
+        paginatedOpenPulls = false
         pullFileRequests.set(0)
         fixture = UpdateFixture()
         val cnb = Proxy.newProxyInstance(
@@ -120,12 +125,30 @@ class AccountEligibilityStartupTest {
                 "getPulls" -> {
                     checkNotNull(arguments)
                     val query = PullQuery(arguments[0] as String, arguments[1] as String?,
-                        arguments[2] as String?, arguments[3] as String?)
+                        arguments[2] as String?, arguments[3] as String?, arguments[4] as Int)
                     pullQueries += query
                     if (crossRepoPullEnabled && query.repoPath == "fixture/upstream" &&
-                        query.authors == "fixture-user" && arguments[4] == 1
-                    ) listOf(crossRepoPull()) else emptyList<PullRequest>()
+                        query.authors == "fixture-user"
+                    ) when {
+                        query.state == "open" && query.page == 1 -> listOf(crossRepoPull()) +
+                            if (paginatedOpenPulls) (1..19).map {
+                                crossRepoPull().copy(number = "${100 + it}", title = "开启 PR $it")
+                            } else emptyList()
+                        query.state == "open" && query.page == 2 && paginatedOpenPulls ->
+                            listOf(crossRepoPull().copy(number = "200", title = "开启尾页 PR"))
+                        query.state == "closed" && query.page == 1 -> listOf(
+                            crossRepoPull().copy(number = "3", title = "关闭 PR 回归", state = "closed"),
+                            crossRepoPull().copy(number = "4", title = "合并 PR 回归", state = "merged", merged = true),
+                        )
+                        else -> emptyList()
+                    } else emptyList<PullRequest>()
                 }
+                "getMyIssues" -> if (crossRepoPullEnabled) {
+                    val state = arguments?.get(0) as String
+                    listOf(Issue(number = if (state == "open") "1" else "2", state = state,
+                        title = if (state == "open") "开启 Issue 回归" else "关闭 Issue 回归",
+                        repo = RepoInfo(path = "fixture/upstream")))
+                } else emptyList<Issue>()
                 "getPull" -> {
                     check(crossRepoPullEnabled)
                     checkNotNull(arguments)
@@ -213,7 +236,7 @@ class AccountEligibilityStartupTest {
         openCrossRepoPull()
         composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size >= 4 }
         assertEquals(setOf("fixture/fork", "fixture/upstream"), pullQueries.map { it.repoPath }.toSet())
-        assertTrue(pullQueries.all { it.state == "all" &&
+        assertTrue(pullQueries.all { it.state in setOf("open", "closed") &&
             ((it.authors == "fixture-user" && it.assignees == null) ||
                 (it.authors == null && it.assignees == "fixture-user")) })
         assertEquals(listOf("fixture/upstream"), pullDetailPaths.toList())
@@ -301,7 +324,43 @@ class AccountEligibilityStartupTest {
         waitForText("跨仓 PR 回归")
         composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size > pausedCount }
         assertEquals("成功读取的第一页不能重新扫描", 1,
-            pullQueries.count { it.repoPath == "fixture/fork" && it.authors == "fixture-user" })
+            pullQueries.count { it.repoPath == "fixture/fork" && it.authors == "fixture-user" && it.state == "open" })
+    }
+
+    @Test
+    fun collaborationDefaultsToOpenAndClosedPullsWaitForOpenPagination() {
+        crossRepoPullEnabled = true
+        paginatedOpenPulls = true
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("协作")
+        composeRule.onNodeWithText("协作").performClick()
+        waitForText("开启 Issue 回归")
+        composeRule.onNodeWithText("开启").assertIsSelected()
+        composeRule.onNodeWithText("关闭").assertIsNotSelected()
+        composeRule.onNodeWithText("关闭 Issue 回归").assertDoesNotExist()
+        composeRule.onNodeWithText("开启").performClick()
+        composeRule.onNodeWithText("关闭").performClick()
+        waitForText("关闭 Issue 回归")
+        composeRule.onNodeWithText("开启 Issue 回归").assertDoesNotExist()
+
+        composeRule.onNodeWithText("PR").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.onNodeWithText("开启").assertIsSelected()
+        composeRule.onNodeWithText("关闭").assertIsNotSelected()
+        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.count { it.state == "closed" } == 4 }
+        val firstClosed = pullQueries.indexOfFirst { it.state == "closed" }
+        assertEquals(5, firstClosed)
+        assertTrue(pullQueries.take(firstClosed).all { it.state == "open" })
+        assertTrue(pullQueries.take(firstClosed).any { it.page == 2 })
+        composeRule.onNodeWithText("关闭 PR 回归").assertDoesNotExist()
+        composeRule.onNodeWithText("合并 PR 回归").assertDoesNotExist()
+        composeRule.onNodeWithText("开启").performClick()
+        composeRule.onNodeWithText("关闭").performClick()
+        waitForText("关闭 PR 回归")
+        composeRule.onNodeWithText("合并 PR 回归").assertIsDisplayed()
+        composeRule.onNodeWithText("跨仓 PR 回归").assertDoesNotExist()
     }
 
     private fun openCrossRepoPull(waitForAllPulls: Boolean = true) {
@@ -327,7 +386,7 @@ class AccountEligibilityStartupTest {
         head = PullRef(ref = "refs/heads/feature", repo = RepoInfo(path = "fixture/fork")),
         base = PullRef(ref = "refs/heads/main", repo = RepoInfo(path = "fixture/upstream")))
 
-    private data class PullQuery(val repoPath: String, val state: String?, val authors: String?, val assignees: String?)
+    private data class PullQuery(val repoPath: String, val state: String?, val authors: String?, val assignees: String?, val page: Int)
 
     @Test
     fun sameAccountOnNewInstallationRestoresGrantWithoutInvitation() {

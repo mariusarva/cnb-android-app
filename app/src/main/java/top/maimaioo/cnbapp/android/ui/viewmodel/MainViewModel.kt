@@ -6,8 +6,11 @@ import androidx.lifecycle.viewModelScope
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.*
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
+import top.maimaioo.cnbapp.android.repository.IssueLists
+import top.maimaioo.cnbapp.android.repository.IssueListsLoader
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -28,15 +31,9 @@ import top.maimaioo.cnbapp.android.repository.visibleBuildRepositoryPaths
  */
 class MainViewModel(app: Application) : AndroidViewModel(app) {
 
-    private data class IssueLists(
-        val assignedOpen: List<Issue>,
-        val assignedClosed: List<Issue>,
-        val createdOpen: List<Issue>,
-        val createdClosed: List<Issue>,
-    )
-
     private val repository: CNBApiRepository = (app as CNBApplication).apiRepository
     private val recentBuildsLoader = RecentBuildsLoader(repository::getRecentBuilds)
+    private val issueListsLoader = IssueListsLoader(repository::getMyAssignedIssues, repository::getMyCreatedIssues)
 
     // 首页数据
     private val _myRepos = MutableStateFlow<List<Repo>>(emptyList())
@@ -120,7 +117,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _allRepos.value = repoList
                     _myGroups.value = groups.await()
                     _staredRepos.value = stared.await()
-                    updateIssueLists(issueLists.await())
+                    issueLists.await()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -167,7 +164,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _issuesRefreshing.value = true
             _issuesError.value = null
             try {
-                updateIssueLists(loadIssueLists())
+                loadIssueLists()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -179,17 +176,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private suspend fun loadIssueLists(): IssueLists = coroutineScope {
-        val assignedOpen = async(Dispatchers.IO) { repository.getMyAssignedIssues(state = "open") }
-        val assignedClosed = async(Dispatchers.IO) { repository.getMyAssignedIssues(state = "closed") }
-        val createdOpen = async(Dispatchers.IO) { repository.getMyCreatedIssues(state = "open") }
-        val createdClosed = async(Dispatchers.IO) { repository.getMyCreatedIssues(state = "closed") }
-        IssueLists(
-            assignedOpen = assignedOpen.await(),
-            assignedClosed = assignedClosed.await(),
-            createdOpen = createdOpen.await(),
-            createdClosed = createdClosed.await(),
+    private suspend fun loadIssueLists() {
+        val previous = IssueLists(
+            assignedOpen = _assignedOpenIssues.value,
+            assignedClosed = _assignedClosedIssues.value,
+            createdOpen = _createdOpenIssues.value,
+            createdClosed = _createdClosedIssues.value,
         )
+        issueListsLoader.load(previous).collect(::updateIssueLists)
     }
 
     private fun updateIssueLists(issues: IssueLists) {

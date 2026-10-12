@@ -43,9 +43,15 @@ enum class PullRequestScope(val label: String) {
     ASSIGNED("分配给我"),
 }
 
+enum class PullRequestLoadState(val apiValue: String, val label: String) {
+    OPEN("open", "开启"),
+    CLOSED("closed", "关闭"),
+}
+
 private data class PullRequestQuery(
     val repoPath: String,
     val scope: PullRequestScope,
+    val state: PullRequestLoadState,
 )
 
 /** 记录失败的仓库归属查询及页码，重试时不重复请求已成功的查询。 */
@@ -56,8 +62,9 @@ data class PullRequestRepositoryFailure(
     val kind: BuildLoadFailureKind,
     val statusCode: Int? = null,
     val requestId: String? = null,
+    val state: PullRequestLoadState = PullRequestLoadState.OPEN,
 ) {
-    val identity: String get() = "$repoPath#${scope.name}"
+    val identity: String get() = "$repoPath#${scope.name}#${state.name}"
 }
 
 /** 跨仓库聚合 PR，限制并发并保留可单独重试的仓库失败状态。 */
@@ -121,8 +128,10 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
             currentUsername = username
             try {
                 val repoPaths = repository.getPullRequestRepoPaths()
-                val queries = repoPaths.flatMap { repoPath ->
-                    PullRequestScope.values().map { scope -> PullRequestQuery(repoPath, scope) }
+                val queries = PullRequestLoadState.values().flatMap { state ->
+                    repoPaths.flatMap { repoPath ->
+                        PullRequestScope.values().map { scope -> PullRequestQuery(repoPath, scope, state) }
+                    }
                 }
                 fetchPage(queries.associateWith { 1 }, username)
                 loaded = true
@@ -139,7 +148,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     fun retryFailedRepositories() {
         if (!active || _loading.value || _loadingMore.value || failedPageByQuery.isEmpty()) return
         val requests = failedPageByQuery.values.associate { failure ->
-            PullRequestQuery(failure.repoPath, failure.scope) to failure.page
+            PullRequestQuery(failure.repoPath, failure.scope, failure.state) to failure.page
         }
         _loadingMore.value = true
         loadJob = viewModelScope.launch {
@@ -196,12 +205,27 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun fetchPage(
         requests: Map<PullRequestQuery, Int>,
         username: String,
-    ) = coroutineScope {
+    ) {
         if (requests.isEmpty()) {
             updateHasMore()
-            return@coroutineScope
+            return
         }
         resultMutex.withLock { pendingPages.putAll(requests) }
+        while (true) {
+            val batch = resultMutex.withLock {
+                // 所有开启查询及其后续页优先；关闭查询留在队尾，暂停后仍按此顺序续载。
+                val open = pendingPages.filterKeys { it.state == PullRequestLoadState.OPEN }
+                open.ifEmpty { pendingPages.toMap() }
+            }
+            if (batch.isEmpty()) break
+            fetchBatch(batch, username)
+        }
+    }
+
+    private suspend fun fetchBatch(
+        requests: Map<PullRequestQuery, Int>,
+        username: String,
+    ) = coroutineScope {
         requests.map { (query, page) ->
             // 仓库层负责 IO 调度；在当前上下文按目录顺序排队，避免上游查询被后续仓库抢占。
             async {
@@ -230,6 +254,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                         } else {
                             queriesWithMore.add(query)
                             nextPageByQuery[query] = page + 1
+                            if (query.state == PullRequestLoadState.OPEN) pendingPages[query] = page + 1
                         }
                         if (pulls.isNotEmpty()) {
                             _pullRequests.update { existing ->
@@ -249,7 +274,8 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                     _failedRepositories.value = failedPageByQuery.values
                         .sortedWith(
                             compareBy<PullRequestRepositoryFailure> { it.repoPath }
-                                .thenBy { it.scope.ordinal },
+                                .thenBy { it.scope.ordinal }
+                                .thenBy { it.state.ordinal },
                         )
                     updateHasMore()
                 }
@@ -267,7 +293,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 return repository.getPulls(
                     query.repoPath,
-                    state = "all",
+                    state = query.state.apiValue,
                     authors = username.takeIf { query.scope == PullRequestScope.CREATED },
                     assignees = username.takeIf { query.scope == PullRequestScope.ASSIGNED },
                     page = page,
@@ -320,6 +346,7 @@ private fun Exception.toPullRequestRepositoryFailure(
         kind = toBuildLoadFailureKind(),
         statusCode = httpException?.code(),
         requestId = requestId,
+        state = query.state,
     )
 }
 

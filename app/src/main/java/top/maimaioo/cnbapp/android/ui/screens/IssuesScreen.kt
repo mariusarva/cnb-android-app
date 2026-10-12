@@ -194,7 +194,7 @@ private fun IssueListContent(mainViewModel: MainViewModel, navController: NavCon
     val issuesError by mainViewModel.issuesError.collectAsState()
     var includeAssigned by rememberSaveable { mutableStateOf(false) }
     var includeCreated by rememberSaveable { mutableStateOf(false) }
-    var includeOpen by rememberSaveable { mutableStateOf(false) }
+    var includeOpen by rememberSaveable { mutableStateOf(true) }
     var includeClosed by rememberSaveable { mutableStateOf(false) }
 
     val issues = filterIssueLists(
@@ -319,7 +319,7 @@ private fun PullRequestListContent(
     val listState = rememberLazyListState()
     var includeAssigned by rememberSaveable { mutableStateOf(false) }
     var includeCreated by rememberSaveable { mutableStateOf(false) }
-    var includeOpen by rememberSaveable { mutableStateOf(false) }
+    var includeOpen by rememberSaveable { mutableStateOf(true) }
     var includeClosed by rememberSaveable { mutableStateOf(false) }
     var showFailureDetails by rememberSaveable { mutableStateOf(false) }
 
@@ -536,7 +536,7 @@ private fun PullRequestFailuresDialog(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "${failure.scope.label} · 第 ${failure.page} 页 · ${pullRequestFailureReason(failure)}",
+                                text = "${failure.scope.label} · ${failure.state.label} · 第 ${failure.page} 页 · ${pullRequestFailureReason(failure)}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
