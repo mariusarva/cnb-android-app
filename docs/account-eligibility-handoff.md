@@ -99,4 +99,6 @@ CI 继续仅使用 Release / Alpha 通道；版本分配、发布元数据和 Ta
 
 新增两项有界并发单测：凭据读取等待期间仓库 monitor 仍可取得；延迟的旧账号快照不能覆盖新账号已确认的资格。将新测试复制到修复前 `389ec0a` 的临时源码快照，执行 `testDebugUnitTest --tests top.maimaioo.cnbapp.android.repository.AccountResetConcurrencyTest`，两项都按预期失败；修复后两项通过。Alpha 和 Release 分别执行上文构建任务（Release 使用 clean），均为 207 项单测通过、lint 0 错误/16 项警告，Kotlin 编译及 Debug/unsigned Release 构建通过。`git diff --check` 通过。
 
-新增设备回归使用真实 Compose 点击“退出并切换账号”及登录按钮，循环三次无资格账号退出/重新授权，并同时运行后台账号代次重置；检查凭据、会话和旧资格清除、账号代次变化及认领页重新显示。OAuth 请求/轮询/撤销均由 test-only provider 拦截，假凭据不发送到生产服务。仍使用独立 `.eligibilitytest` 包，不清除日常 App 数据。当前 LG 设备首轮因屏幕锁定，8 项 Compose 场景未能取得页面而失败，3 项 APK 校验通过；已请求解锁，实际按钮设备回归待重跑。该阻塞不能计为设备验证通过。修复推送后的 CI 和设备重跑结果在交付消息提供。
+新增设备回归使用真实 Compose 点击“退出并切换账号”及登录按钮，循环三次无资格账号退出/重新授权，并同时运行后台账号代次重置；检查凭据、会话和旧资格清除、账号代次变化及认领页重新显示。OAuth 请求/轮询/撤销均由 test-only provider 拦截，假凭据不发送到生产服务。仍使用独立 `.eligibilitytest` 包，不清除日常 App 数据。LG 设备首轮因屏幕锁定，8 项 Compose 场景未能取得页面而失败；解锁后清空独立包数据重跑 `AccountEligibilityStartupTest,ApkValidationTest`，11 项全部通过（15.585 秒），包括新增真实按钮的三次退出/重新授权及 3 项 APK 校验。该结果验证真实界面与并发状态流，OAuth 和服务端资格仍为 mock，不代替真实账号的线上联调。
+
+修复提交 `b9ff94f5cb064f29e3c5bdfe46e48f3f0a248d8c` 已推送；[Alpha CI/CD](https://cnb.cool/wuyin.keji/Project/cnb-android-app/-/build/logs/cnb-itg-1k4o3658m) 全部通过，包括单测、构建、固定签名及 APK 校验、上传与更新元数据发布，产出 `0.1.14-alpha.63` / `140063`。后续验证记录提交只更新本文档，不改变经过验证的 Android 源码或 APK。
