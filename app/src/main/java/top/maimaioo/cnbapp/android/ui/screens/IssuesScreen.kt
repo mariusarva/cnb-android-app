@@ -17,7 +17,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -25,12 +24,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavController
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.distinctUntilChanged
-import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Issue
 import top.maimaioo.cnbapp.android.data.model.listIdentity
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
@@ -41,7 +36,6 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListItem
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
-import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModelFactory
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestRepositoryFailure
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestScope
 import top.maimaioo.cnbapp.android.ui.viewmodel.pullRequestFailureReason
@@ -125,16 +119,16 @@ internal fun filterPullRequestList(
 
 /** 协作页：在 Issue 与 Pull Request 之间切换。 */
 @Composable
-fun CollaborationScreen(navController: NavController, authViewModel: AuthViewModel) {
+fun CollaborationScreen(
+    navController: NavController,
+    authViewModel: AuthViewModel,
+    pullRequestViewModel: PullRequestListViewModel,
+    onPrListSelected: (Boolean) -> Unit,
+) {
     val mainViewModel: MainViewModel = viewModel()
-    val app = LocalContext.current.applicationContext as CNBApplication
-    val pullRequestViewModel: PullRequestListViewModel = viewModel(
-        factory = PullRequestListViewModelFactory(app),
-    )
     val currentUser by authViewModel.currentUser.collectAsState()
     val issueLabel = rememberIssueTabLabel()
     var selectedSection by rememberSaveable { mutableIntStateOf(0) }
-    val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(selectedSection, currentUser?.username) {
         if (selectedSection == 0) {
@@ -144,18 +138,8 @@ fun CollaborationScreen(navController: NavController, authViewModel: AuthViewMod
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (selectedSection == 0) mainViewModel.refreshIssues()
     }
-    LaunchedEffect(selectedSection, currentUser?.username, lifecycleOwner) {
-        pullRequestViewModel.setActive(false)
-        if (selectedSection == 1) {
-            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                pullRequestViewModel.setActive(true, currentUser?.username.orEmpty())
-                try {
-                    awaitCancellation()
-                } finally {
-                    pullRequestViewModel.setActive(false)
-                }
-            }
-        }
+    LaunchedEffect(selectedSection) {
+        onPrListSelected(selectedSection == 1)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {

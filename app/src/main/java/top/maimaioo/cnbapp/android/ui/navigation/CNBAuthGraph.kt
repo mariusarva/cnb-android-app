@@ -6,11 +6,15 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import top.maimaioo.cnbapp.android.ui.screens.CodeBrowserScreen
 import top.maimaioo.cnbapp.android.BuildConfig
@@ -27,6 +31,8 @@ import top.maimaioo.cnbapp.android.ui.screens.UpdateScreen
 import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.UpdateViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModelFactory
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.ViewModelStore
@@ -37,6 +43,8 @@ import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.awaitCancellation
 
 /**
  * 认证根导航：根据登录态进入登录页或主界面。
@@ -95,6 +103,34 @@ private fun CNBAccountGraph(
     targetRoute: String,
 ) {
     val navController = rememberNavController()
+    val app = LocalContext.current.applicationContext as CNBApplication
+    // 属于当前账号导航，列表被 PR 详情覆盖时仍保留同一个加载任务。
+    val pullRequestViewModel: PullRequestListViewModel = viewModel(factory = PullRequestListViewModelFactory(app))
+    // 保存选择以便 Activity 重建后仍能在详情页续载；账号切换随外层 key 重置。
+    var listSelected by rememberSaveable { mutableStateOf(false) }
+    val currentUser by authViewModel.currentUser.collectAsState()
+    val currentEntry by navController.currentBackStackEntryAsState()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val currentRoute = currentEntry?.destination?.route
+    val canLoadPullRequests = targetRoute == Routes.MAIN && listSelected &&
+        (currentRoute == Routes.MAIN || currentRoute == Routes.PR_DETAIL)
+    val username = currentUser?.username.orEmpty()
+    LaunchedEffect(canLoadPullRequests, username, lifecycleOwner) {
+        try {
+            if (canLoadPullRequests && username.isNotBlank()) {
+                lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    pullRequestViewModel.setActive(true, username)
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        pullRequestViewModel.setActive(false)
+                    }
+                }
+            }
+        } finally {
+            pullRequestViewModel.setActive(false)
+        }
+    }
     val startDestination = remember { targetRoute }
     val gate: @Composable () -> Unit = {
         AlphaAccessScreen(
@@ -137,7 +173,8 @@ private fun CNBAccountGraph(
         composable(ALPHA_ACCESS_ROUTE) { gate() }
         composable(Routes.MAIN) {
             AccountBusinessContent(targetRoute, gate) {
-                MainScreen(navController = navController, authViewModel = authViewModel)
+                MainScreen(navController = navController, authViewModel = authViewModel,
+                    pullRequestViewModel = pullRequestViewModel, onPrListSelected = { listSelected = it })
             }
         }
         composable(Routes.UPDATE) {

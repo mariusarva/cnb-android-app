@@ -471,21 +471,36 @@ class AccountEligibilityStartupTest {
     }
 
     @Test
-    fun upstreamDetailPausesRepositoryScanAndReturningResumesPendingQueries() {
+    fun upstreamDetailKeepsRepositoryScanAndBackgroundStillPausesPendingQueries() {
         extraPullRepositories = 20
         openCrossRepoPull(waitForAllPulls = false)
         waitForText("文件")
         composeRule.waitForIdle()
+        val detailCount = pullQueries.size
+        assertTrue(detailCount < 88)
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size > detailCount }
+        composeRule.onNodeWithText("文件").assertIsDisplayed()
+
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
         val pausedCount = pullQueries.size
-        // 等待超过三个正常请求间隔，确保详情页没有继续消耗列表请求配额。
+        // 详情不暂停扫描；应用退到后台仍必须停止消耗列表请求配额。
         Thread.sleep(1_600L)
         assertEquals(pausedCount, pullQueries.size)
-        assertTrue(pausedCount < 44)
+        assertTrue(pausedCount < 88)
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        waitForText("文件")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size > pausedCount }
         composeRule.onNodeWithContentDescription("返回").performClick()
         waitForText("跨仓 PR 回归")
-        composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size > pausedCount }
         assertEquals("成功读取的第一页不能重新扫描", 1,
             pullQueries.count { it.repoPath == "fixture/fork" && it.authors == "fixture-user" && it.state == "open" })
+
+        composeRule.onNodeWithText("首页").performClick()
+        composeRule.waitForIdle()
+        val outsideCount = pullQueries.size
+        Thread.sleep(1_600L)
+        assertEquals("切出协作模块后必须暂停扫描", outsideCount, pullQueries.size)
     }
 
     @Test

@@ -194,7 +194,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** 离开 PR 列表时停止扫描；返回后只续载取消前未完成的查询。 */
+    /** 账号导航层控制扫描生命周期；恢复后只续载取消前未完成的查询。 */
     fun setActive(value: Boolean, username: String = currentUsername) {
         val version = ++activeVersion
         active = value

@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
 
 /** 底部导航 Tab 定义 */
 private data class BottomTab(
@@ -40,11 +41,16 @@ private fun mainTabs() = listOf(
 @Composable
 fun MainScreen(
     navController: NavController,
-    authViewModel: AuthViewModel
+    authViewModel: AuthViewModel,
+    pullRequestViewModel: PullRequestListViewModel,
+    onPrListSelected: (Boolean) -> Unit,
 ) {
     val tabs = mainTabs()
     // 离开主界面进入详情时保留所在 Tab，返回后恢复原列表而不是重新选中首页。
     var selectedTab by rememberSaveable { mutableStateOf(tabs[0].route) }
+    LaunchedEffect(selectedTab) {
+        if (selectedTab != "issues") onPrListSelected(false)
+    }
 
     Scaffold(
         topBar = {
@@ -83,7 +89,7 @@ fun MainScreen(
             when (selectedTab) {
                 "home" -> HomeScreen(navController, authViewModel)
                 "repos" -> ReposScreen(navController, authViewModel)
-                "issues" -> CollaborationScreen(navController, authViewModel)
+                "issues" -> CollaborationScreen(navController, authViewModel, pullRequestViewModel, onPrListSelected)
                 "builds" -> BuildsScreen(navController, authViewModel)
                 "profile" -> ProfileScreen(navController, authViewModel)
             }
