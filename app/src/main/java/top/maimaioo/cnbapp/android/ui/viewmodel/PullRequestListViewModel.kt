@@ -26,6 +26,7 @@ import top.maimaioo.cnbapp.android.data.model.targetRepoPath
 import top.maimaioo.cnbapp.android.diagnostics.toSafeDiagnosticIdentifier
 import top.maimaioo.cnbapp.android.repository.BuildLoadFailureKind
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
+import top.maimaioo.cnbapp.android.repository.PullRequestPageKey
 import top.maimaioo.cnbapp.android.repository.toBuildLoadFailureKind
 
 /** 带仓库路径的 PR 条目，跨仓库列表和详情导航都以两者共同标识。 */
@@ -121,18 +122,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
         forceRefreshPending = force
         // 新页面也能立即复用共享分页缓存；刷新期间保留旧值，成功页按查询替换。
         if (!currentUsername.equals(username, ignoreCase = true)) queryPages.clear()
-        repository.getCachedPullPages().forEach { (key, pulls) ->
-            val scope = when {
-                key.authors == username && key.assignees == null -> PullRequestScope.CREATED
-                key.assignees == username && key.authors == null -> PullRequestScope.ASSIGNED
-                else -> null
-            }
-            val state = PullRequestLoadState.values().firstOrNull { it.apiValue == key.state }
-            if (scope != null && state != null && key.pageSize == PR_PAGE_SIZE) {
-                queryPages.getOrPut(PullRequestQuery(key.repoPath, scope, state)) { linkedMapOf() }[key.page] = pulls
-            }
-        }
-        publishPages()
+        restorePages(repository.getCachedPullPages(), username)
         loadJob = viewModelScope.launch {
             _error.value = null
             _failedRepositories.value = emptyList()
@@ -144,6 +134,8 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
             loaded = false
             currentUsername = username
             try {
+                // 磁盘恢复不阻塞主线程，也不等待仓库目录或第一条网络请求。
+                restorePages(repository.restorePullListCache(), username)
                 val repoPaths = repository.getPullRequestRepoPaths()
                 queryPages.keys.retainAll { it.repoPath in repoPaths }
                 publishPages()
@@ -163,6 +155,21 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                 _loading.value = false
             }
         }
+    }
+
+    private fun restorePages(pages: Map<PullRequestPageKey, List<PullRequest>>, username: String) {
+        pages.forEach { (key, pulls) ->
+            val scope = when {
+                key.authors.equals(username, ignoreCase = true) && key.assignees == null -> PullRequestScope.CREATED
+                key.assignees.equals(username, ignoreCase = true) && key.authors == null -> PullRequestScope.ASSIGNED
+                else -> null
+            }
+            val state = PullRequestLoadState.values().firstOrNull { it.apiValue == key.state }
+            if (scope != null && state != null && key.pageSize == PR_PAGE_SIZE) {
+                queryPages.getOrPut(PullRequestQuery(key.repoPath, scope, state)) { linkedMapOf() }[key.page] = pulls
+            }
+        }
+        publishPages()
     }
 
     fun retryFailedRepositories() {

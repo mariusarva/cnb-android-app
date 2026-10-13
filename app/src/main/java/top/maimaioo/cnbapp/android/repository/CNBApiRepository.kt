@@ -32,11 +32,14 @@ class IssueMutationReadbackException(cause: Throwable) :
 class CNBApiRepository(
     private val api: CNBApiService,
     npcSettingsCache: NpcSettingsCache = InMemoryNpcSettingsCache(),
+    pullPageStore: RequestCacheStore<PullRequestPageKey, List<PullRequest>>? = null,
 ) {
 
     val npcCatalog = NpcCatalogRepository(api, npcSettingsCache)
     private val pullRequestGate = PullRequestRequestGate()
-    private val pullPages = KeyedCachedRequest<PullRequestPageKey, List<PullRequest>>(200, PR_LIST_TTL_NANOS)
+    private val pullPages = KeyedCachedRequest<PullRequestPageKey, List<PullRequest>>(
+        200, PR_LIST_TTL_NANOS, PR_LIST_RETENTION_NANOS, store = pullPageStore,
+    )
     private val pullDetails = KeyedCachedRequest<PullRequestKey, PullRequest>(100, PR_DETAIL_TTL_NANOS)
     private val pullSummaries = BoundedExpiringCache<PullRequestKey, PullRequest>(200)
     private val pullFiles = KeyedCachedRequest<PullRequestKey, List<ChangedFile>>(12, PR_CONTENT_TTL_NANOS,
@@ -106,7 +109,14 @@ class CNBApiRepository(
     }
 
     /** 复用账号仓库缓存，并补入 fork 的上游；跨仓 PR 保存在目标仓库。 */
-    suspend fun getPullRequestRepoPaths(): List<String> = pullRequestRepositoryPaths(getMyRepos())
+    suspend fun getPullRequestRepoPaths(): List<String> = withContext(Dispatchers.IO) {
+        val generation = pullPages.generation()
+        val paths = pullRequestRepositoryPaths(getMyRepos())
+        if (pullPages.generation() != generation) throw CancellationException("登录会话已切换")
+        val visiblePaths = paths.toSet()
+        pullPages.removeWhere(generation) { it.repoPath !in visiblePaths }
+        paths
+    }
 
     suspend fun getMyAssignedIssues(state: String? = null): List<Issue> =
         loadMyIssues(state, filter = "assigned")
@@ -265,32 +275,52 @@ class CNBApiRepository(
         pageSize: Int = 20,
         forceRefresh: Boolean = false,
     ): List<PullRequest> = withContext(Dispatchers.IO) {
+        pullPages.restore()
+        val pageGeneration = pullPages.generation()
+        val key = PullRequestPageKey(repoPath, state, authors, assignees, page, pageSize)
         val summaryGeneration = pullSummaries.generation()
-        pullPages.get(PullRequestPageKey(repoPath, state, authors, assignees, page, pageSize), forceRefresh) {
-            pullRequestGate.execute {
-                api.getPulls(
-                    repoPath,
-                    state = state,
-                    authors = authors,
-                    assignees = assignees,
-                    page = page,
-                    pageSize = pageSize,
-                )
-            }
-        }.also { pulls ->
-            pulls.forEach { pull ->
-                pull.number.toIntOrNull()?.let { number ->
-                    pullSummaries.put(
-                        PullRequestKey(pull.targetRepoPath(repoPath), number), pull,
-                        PR_RETENTION_NANOS, summaryGeneration,
+        val pulls = try {
+            pullPages.get(key, forceRefresh) {
+                pullRequestGate.execute {
+                    api.getPulls(
+                        repoPath,
+                        state = state,
+                        authors = authors,
+                        assignees = assignees,
+                        page = page,
+                        pageSize = pageSize,
                     )
                 }
             }
+        } catch (error: HttpException) {
+            if (error.code() in listOf(401, 403, 404)) {
+                pullPages.removeWhere(pageGeneration) { it.repoPath == repoPath }
+            }
+            throw error
         }
+        if (pulls.size < pageSize) {
+            // 列表缩短后不能在下次启动重新展示原先的后续页。
+            pullPages.removeWhere(pageGeneration) { it.page > page && it.copy(page = page) == key }
+        }
+        pulls.forEach { pull ->
+            pull.number.toIntOrNull()?.let { number ->
+                pullSummaries.put(
+                    PullRequestKey(pull.targetRepoPath(repoPath), number), pull,
+                    PR_RETENTION_NANOS, summaryGeneration,
+                )
+            }
+        }
+        pulls
     }
 
     /** 缓存仅属于当前登录会话；过期数据可先展示，网络回读仍按各接口的有效期执行。 */
     fun getCachedPullPages(): Map<PullRequestPageKey, List<PullRequest>> = pullPages.snapshot()
+
+    /** 冷启动的加密文件读取在 IO 线程完成，先交付旧列表，再由列表扫描回读过期页。 */
+    suspend fun restorePullListCache(): Map<PullRequestPageKey, List<PullRequest>> = withContext(Dispatchers.IO) {
+        pullPages.restore()
+        pullPages.snapshot()
+    }
 
     fun getCachedPull(repoPath: String, number: Int): PullRequest? =
         pullDetails.peek(PullRequestKey(repoPath, number)) ?: pullSummaries.get(PullRequestKey(repoPath, number))
@@ -584,6 +614,7 @@ class CNBApiRepository(
     private companion object {
         const val PR_COMMIT_PAGE_SIZE = 100
         const val PR_LIST_TTL_NANOS = 5 * 60_000_000_000L
+        const val PR_LIST_RETENTION_NANOS = 7 * 24 * 60 * 60_000_000_000L
         const val PR_DETAIL_TTL_NANOS = 60_000_000_000L
         const val PR_CONTENT_TTL_NANOS = 5 * 60_000_000_000L
         const val PR_RETENTION_NANOS = 60 * 60_000_000_000L
@@ -756,6 +787,7 @@ private fun Build.withRepoPath(repoPath: String): Build =
     if (displayRepoPath.isNullOrBlank()) copy(repo_path = repoPath, repo_path_snake = null) else this
 
 /** 分页缓存键保留所有服务端筛选，避免不同归属、状态和页码混用。 */
+@kotlinx.serialization.Serializable
 data class PullRequestPageKey(
     val repoPath: String,
     val state: String?,

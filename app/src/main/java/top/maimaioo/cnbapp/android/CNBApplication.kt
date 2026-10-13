@@ -10,6 +10,8 @@ import coil.memory.MemoryCache
 import top.maimaioo.cnbapp.android.auth.InstallationIdStore
 import top.maimaioo.cnbapp.android.auth.OAuthManager
 import top.maimaioo.cnbapp.android.data.local.TokenStore
+import top.maimaioo.cnbapp.android.data.local.EncryptedPullRequestPageStore
+import top.maimaioo.cnbapp.android.data.local.UserProfileCache
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
@@ -140,9 +142,11 @@ class CNBApplication : Application(), ImageLoaderFactory {
             credentialStore = tokenStore,
             installationIdProvider = installationIdStore,
         )
+        val profileCache = UserProfileCache(tokenStore)
         apiRepository = CNBApiRepository(
             ApiClient.create(tokenStore, oauthManager),
             SharedPreferencesNpcSettingsCache(this),
+            EncryptedPullRequestPageStore(this) { profileCache.cachedUser() },
         )
         updateRepository = UpdateRepository(
             api = UpdateApiClient.create(),
