@@ -43,15 +43,10 @@ fun MainScreen(
     navController: NavController,
     authViewModel: AuthViewModel,
     pullRequestViewModel: PullRequestListViewModel,
-    onPrListSelected: (Boolean) -> Unit,
 ) {
     val tabs = mainTabs()
     // 离开主界面进入详情时保留所在 Tab，返回后恢复原列表而不是重新选中首页。
     var selectedTab by rememberSaveable { mutableStateOf(tabs[0].route) }
-    LaunchedEffect(selectedTab) {
-        if (selectedTab != "issues") onPrListSelected(false)
-    }
-
     Scaffold(
         topBar = {
             TopAppBar(
@@ -89,7 +84,7 @@ fun MainScreen(
             when (selectedTab) {
                 "home" -> HomeScreen(navController, authViewModel)
                 "repos" -> ReposScreen(navController, authViewModel)
-                "issues" -> CollaborationScreen(navController, authViewModel, pullRequestViewModel, onPrListSelected)
+                "issues" -> CollaborationScreen(navController, authViewModel, pullRequestViewModel)
                 "builds" -> BuildsScreen(navController, authViewModel)
                 "profile" -> ProfileScreen(navController, authViewModel)
             }

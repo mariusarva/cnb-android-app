@@ -6,9 +6,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -104,15 +101,13 @@ private fun CNBAccountGraph(
 ) {
     val navController = rememberNavController()
     val app = LocalContext.current.applicationContext as CNBApplication
-    // 属于当前账号导航，列表被 PR 详情覆盖时仍保留同一个加载任务。
+    // 属于当前账号导航；进入合格账号主界面即预热，PR 详情继续使用同一加载任务。
     val pullRequestViewModel: PullRequestListViewModel = viewModel(factory = PullRequestListViewModelFactory(app))
-    // 保存选择以便 Activity 重建后仍能在详情页续载；账号切换随外层 key 重置。
-    var listSelected by rememberSaveable { mutableStateOf(false) }
     val currentUser by authViewModel.currentUser.collectAsState()
     val currentEntry by navController.currentBackStackEntryAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentRoute = currentEntry?.destination?.route
-    val canLoadPullRequests = targetRoute == Routes.MAIN && listSelected &&
+    val canLoadPullRequests = targetRoute == Routes.MAIN &&
         (currentRoute == Routes.MAIN || currentRoute == Routes.PR_DETAIL)
     val username = currentUser?.username.orEmpty()
     LaunchedEffect(canLoadPullRequests, username, lifecycleOwner) {
@@ -174,7 +169,7 @@ private fun CNBAccountGraph(
         composable(Routes.MAIN) {
             AccountBusinessContent(targetRoute, gate) {
                 MainScreen(navController = navController, authViewModel = authViewModel,
-                    pullRequestViewModel = pullRequestViewModel, onPrListSelected = { listSelected = it })
+                    pullRequestViewModel = pullRequestViewModel)
             }
         }
         composable(Routes.UPDATE) {

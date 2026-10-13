@@ -471,7 +471,7 @@ class AccountEligibilityStartupTest {
     }
 
     @Test
-    fun upstreamDetailKeepsRepositoryScanAndBackgroundStillPausesPendingQueries() {
+    fun repositoryScanContinuesAcrossMainTabsAndBackgroundPausesPendingQueries() {
         extraPullRepositories = 20
         openCrossRepoPull(waitForAllPulls = false)
         waitForText("文件")
@@ -498,9 +498,8 @@ class AccountEligibilityStartupTest {
 
         composeRule.onNodeWithText("首页").performClick()
         composeRule.waitForIdle()
-        val outsideCount = pullQueries.size
-        Thread.sleep(1_600L)
-        assertEquals("切出协作模块后必须暂停扫描", outsideCount, pullQueries.size)
+        val homeCount = pullQueries.size
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size > homeCount }
     }
 
     @Test

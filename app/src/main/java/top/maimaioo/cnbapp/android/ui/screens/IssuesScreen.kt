@@ -123,7 +123,6 @@ fun CollaborationScreen(
     navController: NavController,
     authViewModel: AuthViewModel,
     pullRequestViewModel: PullRequestListViewModel,
-    onPrListSelected: (Boolean) -> Unit,
 ) {
     val mainViewModel: MainViewModel = viewModel()
     val currentUser by authViewModel.currentUser.collectAsState()
@@ -138,10 +137,6 @@ fun CollaborationScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (selectedSection == 0) mainViewModel.refreshIssues()
     }
-    LaunchedEffect(selectedSection) {
-        onPrListSelected(selectedSection == 1)
-    }
-
     Column(modifier = Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = selectedSection) {
             Tab(
