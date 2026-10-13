@@ -27,6 +27,7 @@ import top.maimaioo.cnbapp.android.diagnostics.toSafeDiagnosticIdentifier
 import top.maimaioo.cnbapp.android.repository.BuildLoadFailureKind
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import top.maimaioo.cnbapp.android.repository.PullRequestPageKey
+import top.maimaioo.cnbapp.android.repository.PullRequestRepositoryUnavailableException
 import top.maimaioo.cnbapp.android.repository.toBuildLoadFailureKind
 
 /** 带仓库路径的 PR 条目，跨仓库列表和详情导航都以两者共同标识。 */
@@ -44,6 +45,8 @@ enum class PullRequestScope(val label: String) {
 }
 
 enum class PullRequestLoadState(val apiValue: String, val label: String) {
+    ALL("all", "全部状态"),
+    // 仅用于恢复旧版缓存；新扫描不再按状态拆成两组请求。
     OPEN("open", "开启"),
     CLOSED("closed", "关闭"),
 }
@@ -62,9 +65,10 @@ data class PullRequestRepositoryFailure(
     val kind: BuildLoadFailureKind,
     val statusCode: Int? = null,
     val requestId: String? = null,
-    val state: PullRequestLoadState = PullRequestLoadState.OPEN,
+    val state: PullRequestLoadState = PullRequestLoadState.ALL,
 ) {
-    val identity: String get() = "$repoPath#${scope.name}#${state.name}"
+    val repositoryUnavailable: Boolean get() = statusCode == 404
+    val identity: String get() = if (repositoryUnavailable) repoPath else "$repoPath#${scope.name}#${state.name}"
 }
 
 /** 跨仓库聚合 PR，限制并发并保留可单独重试的仓库失败状态。 */
@@ -103,6 +107,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     private var loaded = false
     private var lastLoadedAtNanos = 0L
     private var forceRefreshPending = false
+    private var repositoryPaths: Set<String> = emptySet()
     private val queryPages = linkedMapOf<PullRequestQuery, MutableMap<Int, List<PullRequest>>>()
 
     fun loadIfNeeded(username: String) {
@@ -136,14 +141,11 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 // 磁盘恢复不阻塞主线程，也不等待仓库目录或第一条网络请求。
                 restorePages(repository.restorePullListCache(), username)
-                val repoPaths = repository.getPullRequestRepoPaths()
+                val repoPaths = repository.getPullRequestRepoPaths(forceRefresh = force)
+                repositoryPaths = repoPaths.toSet()
                 queryPages.keys.retainAll { it.repoPath in repoPaths }
                 publishPages()
-                val queries = PullRequestLoadState.values().flatMap { state ->
-                    repoPaths.flatMap { repoPath ->
-                        PullRequestScope.values().map { scope -> PullRequestQuery(repoPath, scope, state) }
-                    }
-                }
+                val queries = queriesForRepositories(repoPaths)
                 fetchPage(queries.associateWith { 1 }, username)
                 loaded = true
                 lastLoadedAtNanos = System.nanoTime()
@@ -169,18 +171,49 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                 queryPages.getOrPut(PullRequestQuery(key.repoPath, scope, state)) { linkedMapOf() }[key.page] = pulls
             }
         }
+        val allQueries = queryPages.keys.filter { it.state == PullRequestLoadState.ALL }
+        allQueries.forEach(::removeLegacyPages)
         publishPages()
+    }
+
+    private fun removeLegacyPages(query: PullRequestQuery) {
+        queryPages.keys.removeAll {
+            it.repoPath == query.repoPath && it.scope == query.scope && it.state != PullRequestLoadState.ALL
+        }
     }
 
     fun retryFailedRepositories() {
         if (!active || _loading.value || _loadingMore.value || failedPageByQuery.isEmpty()) return
-        val requests = failedPageByQuery.values.associate { failure ->
+        val failures = failedPageByQuery.values.toList()
+        val requests = failures.associate { failure ->
             PullRequestQuery(failure.repoPath, failure.scope, failure.state) to failure.page
-        }
+        }.toMutableMap()
+        forceRefreshPending = true
         _loadingMore.value = true
         loadJob = viewModelScope.launch {
             try {
+                if (failures.any { it.repositoryUnavailable }) {
+                    // 404 重试重新读目录，只查失败/新增路径，不重放其他成功仓库。
+                    val paths = repository.getPullRequestRepoPaths(forceRefresh = true).toSet()
+                    val retryPaths = (paths - repositoryPaths) +
+                        failures.filter { it.repositoryUnavailable && it.repoPath in paths }.map { it.repoPath }
+                    requests.keys.retainAll { it.repoPath in paths }
+                    queriesForRepositories(retryPaths).forEach { requests[it] = 1 }
+                    repositoryPaths = paths
+                    queryPages.keys.retainAll { it.repoPath in paths }
+                    failedPageByQuery.keys.retainAll { it.repoPath in paths }
+                    queriesWithMore.retainAll { it.repoPath in paths }
+                    nextPageByQuery.keys.retainAll { it.repoPath in paths }
+                    pendingPages.keys.retainAll { it.repoPath in paths }
+                    publishPages()
+                    publishFailures()
+                }
                 fetchPage(requests, currentUsername)
+                _error.value = null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _error.value = "重新读取 PR 仓库目录失败，请稍后重试"
             } finally {
                 _loadingMore.value = false
             }
@@ -188,7 +221,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadMore() {
-        if (!active || _loading.value || _loadingMore.value || failedPageByQuery.isNotEmpty()) return
+        if (!active || _loading.value || _loadingMore.value) return
         val requests = queriesWithMore.associateWith { query -> nextPageByQuery.getValue(query) }
         if (requests.isEmpty()) return
         _loadingMore.value = true
@@ -241,9 +274,9 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
         resultMutex.withLock { pendingPages.putAll(requests) }
         while (true) {
             val batch = resultMutex.withLock {
-                // 所有开启查询及其后续页优先；关闭查询留在队尾，暂停后仍按此顺序续载。
-                val open = pendingPages.filterKeys { it.state == PullRequestLoadState.OPEN }
-                open.ifEmpty { pendingPages.toMap() }
+                // 先扫所有仓库的第一页，再逐轮读后续页；不重复查询开启/关闭状态。
+                val firstPage = pendingPages.values.minOrNull()
+                pendingPages.filterValues { it == firstPage }
             }
             if (batch.isEmpty()) break
             fetchBatch(batch, username)
@@ -275,6 +308,15 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                     if (pulls == null) {
                         val failure = checkNotNull(fetchFailure)
                         failedPageByQuery[query] = failure
+                        queriesWithMore.remove(query)
+                        nextPageByQuery.remove(query)
+                        if (failure.repositoryUnavailable) {
+                            pendingPages.keys.removeAll { it.repoPath == query.repoPath }
+                            queriesWithMore.removeAll { it.repoPath == query.repoPath }
+                            nextPageByQuery.keys.removeAll { it.repoPath == query.repoPath }
+                            queryPages.keys.removeAll { it.repoPath == query.repoPath }
+                            publishPages()
+                        }
                         if (failure.statusCode in listOf(401, 403, 404)) {
                             queryPages.remove(query)
                             publishPages()
@@ -287,18 +329,16 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                         } else {
                             queriesWithMore.add(query)
                             nextPageByQuery[query] = page + 1
-                            if (query.state == PullRequestLoadState.OPEN) pendingPages[query] = page + 1
+                            pendingPages[query] = page + 1
                         }
-                        if (page == 1) queryPages.remove(query)
+                        if (page == 1) {
+                            queryPages.remove(query)
+                            removeLegacyPages(query)
+                        }
                         queryPages.getOrPut(query) { linkedMapOf() }[page] = pulls
                         publishPages()
                     }
-                    _failedRepositories.value = failedPageByQuery.values
-                        .sortedWith(
-                            compareBy<PullRequestRepositoryFailure> { it.repoPath }
-                                .thenBy { it.scope.ordinal }
-                                .thenBy { it.state.ordinal },
-                        )
+                    publishFailures()
                     updateHasMore()
                 }
             }
@@ -333,7 +373,8 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun publishPages() {
         val items = linkedMapOf<String, PullRequestListItem>()
-        queryPages.forEach { (query, pages) ->
+        // 新 all 页覆盖同一条目的旧状态，旧分页仅用作尚未回读的首屏数据。
+        queryPages.entries.sortedBy { it.key.state == PullRequestLoadState.ALL }.forEach { (query, pages) ->
             pages.toSortedMap().values.flatten().forEach { pull ->
                 val item = PullRequestListItem(pull.targetRepoPath(query.repoPath), pull, setOf(query.scope))
                 val previous = items[item.identity]
@@ -343,8 +384,19 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
         _pullRequests.value = items.values.sortedPullRequests()
     }
 
+    private fun publishFailures() {
+        _failedRepositories.value = failedPageByQuery.values
+            .distinctBy(PullRequestRepositoryFailure::identity)
+            .sortedWith(compareBy<PullRequestRepositoryFailure> { it.repoPath }.thenBy { it.scope.ordinal })
+    }
+
+    private fun queriesForRepositories(paths: Collection<String>): List<PullRequestQuery> =
+        paths.flatMap { repoPath ->
+            PullRequestScope.values().map { scope -> PullRequestQuery(repoPath, scope, PullRequestLoadState.ALL) }
+        }
+
     private fun updateHasMore() {
-        _hasMore.value = queriesWithMore.isNotEmpty() || failedPageByQuery.isNotEmpty()
+        _hasMore.value = queriesWithMore.isNotEmpty()
     }
 }
 
@@ -353,7 +405,7 @@ internal fun pullRequestFailureReason(failure: PullRequestRepositoryFailure): St
         BuildLoadFailureKind.HTTP -> when (failure.statusCode) {
             401 -> "身份验证失败（HTTP 401）"
             403 -> "没有访问该仓库的权限（HTTP 403）"
-            404 -> "仓库或接口不可用（HTTP 404）"
+            404 -> "仓库不存在或暂无权限（HTTP 404），已暂停此仓库；重试将重新读取仓库目录"
             408 -> "请求超时（HTTP 408）"
             429 -> "请求过于频繁（HTTP 429）"
             in 500..599 -> "服务端错误（HTTP ${failure.statusCode}）"
@@ -371,15 +423,16 @@ private fun Exception.toPullRequestRepositoryFailure(
     page: Int,
 ): PullRequestRepositoryFailure {
     val httpException = this as? HttpException
-    val requestId = httpException?.response()?.headers()?.let { headers ->
+    val unavailable = this as? PullRequestRepositoryUnavailableException
+    val requestId = unavailable?.requestId ?: httpException?.response()?.headers()?.let { headers ->
         headers["X-Request-ID"] ?: headers["X-Trace-ID"]
     }.toSafeDiagnosticIdentifier()
     return PullRequestRepositoryFailure(
         repoPath = query.repoPath,
         scope = query.scope,
         page = page,
-        kind = toBuildLoadFailureKind(),
-        statusCode = httpException?.code(),
+        kind = if (unavailable != null) BuildLoadFailureKind.HTTP else toBuildLoadFailureKind(),
+        statusCode = if (unavailable != null) 404 else httpException?.code(),
         requestId = requestId,
         state = query.state,
     )

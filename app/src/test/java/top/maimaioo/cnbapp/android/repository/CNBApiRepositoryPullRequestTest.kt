@@ -1,7 +1,14 @@
 package top.maimaioo.cnbapp.android.repository
 
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
@@ -25,6 +32,90 @@ import top.maimaioo.cnbapp.android.network.CNBApiService
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListItem
 
 class CNBApiRepositoryPullRequestTest {
+    @Test
+    fun concurrent404PausesBothScopesButHealthyRepositoryStillLoads() = runBlocking {
+        val paths = CopyOnWriteArrayList<String>()
+        val repository = fixtureRepository { request ->
+            paths += request.encodedPath
+            if (request.encodedPath == "/old/upstream/-/pulls") 404 to "{}" else 200 to "[]"
+        }
+        val author = async { runCatching { repository.getPulls("old/upstream", "all", authors = "me") } }
+        val assignee = async { runCatching { repository.getPulls("old/upstream", "all", assignees = "me") } }
+        val failures = listOf(author.await().exceptionOrNull(), assignee.await().exceptionOrNull())
+        assertTrue(failures.all { it is PullRequestRepositoryUnavailableException })
+        assertTrue(failures.all { (it as PullRequestRepositoryUnavailableException).requestId == "fixture-request" })
+        assertEquals("同仓库只实际请求一次", 1, paths.size)
+        repository.getPulls("healthy/project", "all", authors = "me")
+        assertEquals(listOf("/old/upstream/-/pulls", "/healthy/project/-/pulls"), paths.toList())
+        assertTrue(repository.getCachedPullPages().keys.none { it.repoPath == "old/upstream" })
+    }
+
+    @Test
+    fun explicitDirectoryRefreshUsesNewServerPathAndAllowsRecheckingOldPath(): Unit = runBlocking {
+        var upstream = "old/upstream"
+        var oldStatus = 404
+        val repository = fixtureRepository { request ->
+            when {
+                request.encodedPath == "/user" -> 200 to """{"username":"me"}"""
+                request.encodedPath == "/user/repos" && request.queryParameter("page") == "1" ->
+                    200 to """[{"id":1,"path":"my/fork","forked_from_repo":{"path":"$upstream"}}]"""
+                request.encodedPath == "/old/upstream/-/pulls" -> oldStatus to "[]"
+                else -> 200 to "[]"
+            }
+        }
+        assertEquals(listOf("my/fork", "old/upstream"), repository.getPullRequestRepoPaths())
+        assertTrue(runCatching { repository.getPulls("old/upstream", "all", authors = "me") }
+            .exceptionOrNull() is PullRequestRepositoryUnavailableException)
+        upstream = "new/verified-path"
+        assertEquals(listOf("my/fork", "old/upstream"), repository.getPullRequestRepoPaths())
+        assertEquals(listOf("my/fork", "new/verified-path"), repository.getPullRequestRepoPaths(true))
+        repository.getPulls("new/verified-path", "all", authors = "me")
+        oldStatus = 200
+        repository.getPulls("old/upstream", "all", authors = "me")
+    }
+
+    @Test
+    fun late404FromPreviousSessionCannotPauseNewAccount() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        val repository = fixtureRepository {
+            if (calls.incrementAndGet() == 1) {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                404 to "{}"
+            } else 200 to "[]"
+        }
+        val old = async {
+            try {
+                repository.getPulls("same/project", "all", authors = "old-user")
+                false
+            } catch (_: CancellationException) { true }
+        }
+        try {
+            assertTrue(withContext(Dispatchers.IO) { entered.await(5, TimeUnit.SECONDS) })
+            repository.clearSessionCache()
+        } finally {
+            release.countDown()
+        }
+        assertTrue("旧会话响应必须失效", old.await())
+        repository.getPulls("same/project", "all", authors = "new-user")
+        assertEquals(2, calls.get())
+    }
+
+    @Test
+    fun allFirstPageReplacesOnlyMatchingLegacyStateCache() = runBlocking {
+        val createdOpen = PullRequestPageKey("org/repo", "open", "me", null, 1, 20)
+        val createdClosed = createdOpen.copy(state = "closed", page = 2)
+        val assigned = createdOpen.copy(authors = null, assignees = "me")
+        val store = MemoryPullStore(listOf(createdOpen, createdClosed, assigned))
+        val repository = fixtureRepository(store) { 200 to "[]" }
+        assertEquals(3, repository.restorePullListCache().size)
+        repository.getPulls("org/repo", "all", authors = "me")
+        assertEquals(setOf(assigned, createdOpen.copy(state = "all")), store.pages.keys)
+        assertEquals(store.pages.keys, repository.getCachedPullPages().keys)
+    }
+
     @Test
     fun forkUpstreamIsDiscoveredOutsideMyRepositoriesAndUsesTargetForCrossRepoPull() = runBlocking {
         val requests = CopyOnWriteArrayList<HttpUrl>()
@@ -210,6 +301,31 @@ class CNBApiRepositoryPullRequestTest {
             fail("重复页不能产生不完整统计")
         } catch (_: IllegalStateException) { }
         assertNull(repository.getCachedPullCommits("org/project", 2))
+    }
+
+    private fun fixtureRepository(
+        store: RequestCacheStore<PullRequestPageKey, List<PullRequest>>? = null,
+        response: (HttpUrl) -> Pair<Int, String>,
+    ): CNBApiRepository {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val (status, body) = response(request.url)
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("fixture")
+                .header("X-Request-ID", "fixture-request").body(body.toResponseBody(JSON_MEDIA_TYPE)).build()
+        }.build()
+        return CNBApiRepository(Retrofit.Builder().baseUrl("https://api.example/").client(client)
+            .addConverterFactory(json.asConverterFactory(JSON_MEDIA_TYPE)).build().create(CNBApiService::class.java),
+            pullPageStore = store)
+    }
+
+    private class MemoryPullStore(keys: List<PullRequestPageKey>) : RequestCacheStore<PullRequestPageKey, List<PullRequest>> {
+        val pages = keys.associateWith { key ->
+            StoredRequestCacheEntry(key, listOf(PullRequest(number = "1", state = key.state.orEmpty())), System.currentTimeMillis())
+        }.toMutableMap()
+        override fun read() = pages.values.toList()
+        override fun write(entry: StoredRequestCacheEntry<PullRequestPageKey, List<PullRequest>>) { pages[entry.key] = entry }
+        override fun remove(key: PullRequestPageKey) { pages.remove(key) }
+        override fun clear() { pages.clear() }
     }
 
     private companion object {

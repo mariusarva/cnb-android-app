@@ -310,7 +310,7 @@ private fun PullRequestListContent(
         includeClosed = includeClosed,
     )
 
-    val canLoadMore = hasMore && !loading && !loadingMore && failures.isEmpty()
+    val canLoadMore = hasMore && !loading && !loadingMore
     LaunchedEffect(listState, canLoadMore, visiblePullRequests.size) {
         snapshotFlow {
             val layout = listState.layoutInfo
@@ -379,7 +379,7 @@ private fun PullRequestListContent(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "${failures.size} 项 PR 请求加载失败",
+                            text = "${failures.size} 项 PR 加载异常",
                             modifier = Modifier.weight(1f),
                             color = MaterialTheme.colorScheme.error,
                             fontSize = 13.sp,
@@ -441,21 +441,17 @@ private fun PullRequestListContent(
                 )
             }
 
-            if (loadingMore || (hasMore && failures.isNotEmpty())) {
+            if (loadingMore) {
                 item(key = "pull-request-pagination") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (loadingMore) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(18.dp),
-                                strokeWidth = 2.dp,
-                            )
-                        } else {
-                            Text("重试失败仓库后可继续加载", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                        )
                     }
                 }
             }
@@ -492,7 +488,7 @@ private fun PullRequestFailuresDialog(
                     Column(modifier = Modifier.weight(1f)) {
                         Text("PR 加载失败", style = MaterialTheme.typography.titleLarge)
                         Text(
-                            text = "${failures.size} 项请求",
+                            text = "${failures.size} 项加载异常",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -515,7 +511,8 @@ private fun PullRequestFailuresDialog(
                             )
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = "${failure.scope.label} · ${failure.state.label} · 第 ${failure.page} 页 · ${pullRequestFailureReason(failure)}",
+                                text = if (failure.repositoryUnavailable) pullRequestFailureReason(failure)
+                                    else "${failure.scope.label} · ${failure.state.label} · 第 ${failure.page} 页 · ${pullRequestFailureReason(failure)}",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

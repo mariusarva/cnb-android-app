@@ -113,7 +113,7 @@ class EncryptedPullRequestPageStore(
     }
 
     private fun PullRequestPageKey.isPersonalQuery(account: User): Boolean =
-        repoPath.isNotBlank() && state in listOf("open", "closed") && page > 0 && pageSize in 1..100 &&
+        repoPath.isNotBlank() && state in listOf("all", "open", "closed") && page > 0 && pageSize in 1..100 &&
             ((authors.equals(account.username, ignoreCase = true) && assignees == null) ||
                 (assignees.equals(account.username, ignoreCase = true) && authors == null))
 

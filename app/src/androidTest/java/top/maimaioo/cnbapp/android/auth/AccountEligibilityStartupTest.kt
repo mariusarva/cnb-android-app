@@ -145,16 +145,14 @@ class AccountEligibilityStartupTest {
                     if (crossRepoPullEnabled && query.repoPath == "fixture/upstream" &&
                         query.authors == "fixture-user"
                     ) when {
-                        query.state == "open" && query.page == 1 -> listOf(crossRepoPull()) +
-                            if (paginatedOpenPulls) (1..19).map {
-                                crossRepoPull().copy(number = "${100 + it}", title = "开启 PR $it")
-                            } else emptyList()
-                        query.state == "open" && query.page == 2 && paginatedOpenPulls ->
-                            listOf(crossRepoPull().copy(number = "200", title = "开启尾页 PR"))
-                        query.state == "closed" && query.page == 1 -> listOf(
+                        query.state == "all" && query.page == 1 -> listOf(crossRepoPull(),
                             crossRepoPull().copy(number = "3", title = "关闭 PR 回归", state = "closed"),
                             crossRepoPull().copy(number = "4", title = "合并 PR 回归", state = "merged", merged = true),
-                        )
+                        ) + if (paginatedOpenPulls) (1..17).map {
+                                crossRepoPull().copy(number = "${100 + it}", title = "开启 PR $it")
+                            } else emptyList()
+                        query.state == "all" && query.page == 2 && paginatedOpenPulls ->
+                            listOf(crossRepoPull().copy(number = "200", title = "开启尾页 PR"))
                         else -> emptyList()
                     } else emptyList<PullRequest>()
                 }
@@ -318,7 +316,7 @@ class AccountEligibilityStartupTest {
         openCrossRepoPull()
         composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size >= 4 }
         assertEquals(setOf("fixture/fork", "fixture/upstream"), pullQueries.map { it.repoPath }.toSet())
-        assertTrue(pullQueries.all { it.state in setOf("open", "closed") &&
+        assertTrue(pullQueries.all { it.state == "all" &&
             ((it.authors == "fixture-user" && it.assignees == null) ||
                 (it.authors == null && it.assignees == "fixture-user")) })
         assertEquals(listOf("fixture/upstream"), pullDetailPaths.toList())
@@ -391,15 +389,15 @@ class AccountEligibilityStartupTest {
         openCrossRepoPull()
         composeRule.onNodeWithContentDescription("返回").performClick()
         waitForText("跨仓 PR 回归")
-        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 8 }
+        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 4 }
         composeRule.onNodeWithText("首页").performClick()
         composeRule.onNodeWithText("协作").performClick()
         composeRule.onNodeWithText("PR").performClick()
         waitForText("跨仓 PR 回归")
         composeRule.waitForIdle()
-        assertEquals(8, pullQueries.size)
+        assertEquals(4, pullQueries.size)
         composeRule.onNodeWithContentDescription("刷新 PR").performClick()
-        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 16 }
+        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 8 }
         waitForText("跨仓 PR 回归")
     }
 
@@ -477,7 +475,7 @@ class AccountEligibilityStartupTest {
         waitForText("文件")
         composeRule.waitForIdle()
         val detailCount = pullQueries.size
-        assertTrue(detailCount < 88)
+        assertTrue(detailCount < 44)
         composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size > detailCount }
         composeRule.onNodeWithText("文件").assertIsDisplayed()
 
@@ -487,14 +485,14 @@ class AccountEligibilityStartupTest {
         // 详情不暂停扫描；应用退到后台仍必须停止消耗列表请求配额。
         Thread.sleep(1_600L)
         assertEquals(pausedCount, pullQueries.size)
-        assertTrue(pausedCount < 88)
+        assertTrue(pausedCount < 44)
         scenario!!.moveToState(Lifecycle.State.RESUMED)
         waitForText("文件")
         composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size > pausedCount }
         composeRule.onNodeWithContentDescription("返回").performClick()
         waitForText("跨仓 PR 回归")
         assertEquals("成功读取的第一页不能重新扫描", 1,
-            pullQueries.count { it.repoPath == "fixture/fork" && it.authors == "fixture-user" && it.state == "open" })
+            pullQueries.count { it.repoPath == "fixture/fork" && it.authors == "fixture-user" && it.state == "all" })
 
         composeRule.onNodeWithText("首页").performClick()
         composeRule.waitForIdle()
@@ -503,7 +501,7 @@ class AccountEligibilityStartupTest {
     }
 
     @Test
-    fun collaborationDefaultsToOpenAndClosedPullsWaitForOpenPagination() {
+    fun collaborationDefaultsToOpenAndFiltersMixedPullPagesLocally() {
         crossRepoPullEnabled = true
         paginatedOpenPulls = true
         fixture.grantedSessions += "account-session-a"
@@ -524,11 +522,9 @@ class AccountEligibilityStartupTest {
         waitForText("跨仓 PR 回归")
         composeRule.onNodeWithText("开启").assertIsSelected()
         composeRule.onNodeWithText("关闭").assertIsNotSelected()
-        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.count { it.state == "closed" } == 4 }
-        val firstClosed = pullQueries.indexOfFirst { it.state == "closed" }
-        assertEquals(5, firstClosed)
-        assertTrue(pullQueries.take(firstClosed).all { it.state == "open" })
-        assertTrue(pullQueries.take(firstClosed).any { it.page == 2 })
+        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 5 }
+        assertTrue(pullQueries.all { it.state == "all" })
+        assertEquals(listOf(1, 1, 1, 1, 2), pullQueries.map { it.page })
         composeRule.onNodeWithText("关闭 PR 回归").assertDoesNotExist()
         composeRule.onNodeWithText("合并 PR 回归").assertDoesNotExist()
         composeRule.onNodeWithText("开启").performClick()
@@ -536,6 +532,7 @@ class AccountEligibilityStartupTest {
         waitForText("关闭 PR 回归")
         composeRule.onNodeWithText("合并 PR 回归").assertIsDisplayed()
         composeRule.onNodeWithText("跨仓 PR 回归").assertDoesNotExist()
+        assertEquals("切换状态筛选不新增查询", 5, pullQueries.size)
     }
 
     private fun openCrossRepoPull(waitForAllPulls: Boolean = true) {

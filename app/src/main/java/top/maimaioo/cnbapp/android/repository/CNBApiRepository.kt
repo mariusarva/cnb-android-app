@@ -14,8 +14,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.toSafeDiagnosticIdentifier
 import top.maimaioo.cnbapp.android.utils.ISSUE_PRIORITIES
 import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_ASSIGNEES
 import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_LABELS
@@ -25,6 +28,10 @@ import top.maimaioo.cnbapp.android.utils.isValidIssueStateChange
 /** 写入已成功，但回读详情失败；调用方只能刷新详情，不能当作未保存而重试写入。 */
 class IssueMutationReadbackException(cause: Throwable) :
     Exception("标签已保存，但详情未能同步，请刷新后查看", cause)
+
+/** 只保存脱敏请求标识，不保留包含认证请求的 HTTP response。 */
+class PullRequestRepositoryUnavailableException(val requestId: String?) :
+    Exception("仓库 PR 接口不可用（HTTP 404）")
 
 /**
  * CNB 数据仓库：对 API 服务做轻量封装，统一 IO 线程调度。
@@ -37,6 +44,7 @@ class CNBApiRepository(
 
     val npcCatalog = NpcCatalogRepository(api, npcSettingsCache)
     private val pullRequestGate = PullRequestRequestGate()
+    private val unavailablePullRepositories = BoundedExpiringCache<String, PullRequestRepositoryUnavailableException>(200)
     private val pullPages = KeyedCachedRequest<PullRequestPageKey, List<PullRequest>>(
         200, PR_LIST_TTL_NANOS, PR_LIST_RETENTION_NANOS, store = pullPageStore,
     )
@@ -109,8 +117,13 @@ class CNBApiRepository(
     }
 
     /** 复用账号仓库缓存，并补入 fork 的上游；跨仓 PR 保存在目标仓库。 */
-    suspend fun getPullRequestRepoPaths(): List<String> = withContext(Dispatchers.IO) {
+    suspend fun getPullRequestRepoPaths(forceRefresh: Boolean = false): List<String> = withContext(Dispatchers.IO) {
         val generation = pullPages.generation()
+        if (forceRefresh) {
+            // 显式重试重新读取服务端目录，也重新验证旧路径；不按相似名称猜测新路径。
+            reposRequest.clear()
+            unavailablePullRepositories.clear()
+        }
         val paths = pullRequestRepositoryPaths(getMyRepos())
         if (pullPages.generation() != generation) throw CancellationException("登录会话已切换")
         val visiblePaths = paths.toSet()
@@ -279,17 +292,42 @@ class CNBApiRepository(
         val pageGeneration = pullPages.generation()
         val key = PullRequestPageKey(repoPath, state, authors, assignees, page, pageSize)
         val summaryGeneration = pullSummaries.generation()
+        val unavailableGeneration = unavailablePullRepositories.generation()
+        unavailablePullRepositories.get(repoPath)?.let { throw it }
         val pulls = try {
             pullPages.get(key, forceRefresh) {
                 pullRequestGate.execute {
-                    api.getPulls(
-                        repoPath,
-                        state = state,
-                        authors = authors,
-                        assignees = assignees,
-                        page = page,
-                        pageSize = pageSize,
-                    )
+                    currentCoroutineContext().ensureActive()
+                    if (pullPages.generation() != pageGeneration ||
+                        unavailablePullRepositories.generation() != unavailableGeneration
+                    ) throw CancellationException("PR 扫描已失效")
+                    unavailablePullRepositories.get(repoPath)?.let { throw it }
+                    try {
+                        api.getPulls(
+                            repoPath,
+                            state = state,
+                            authors = authors,
+                            assignees = assignees,
+                            page = page,
+                            pageSize = pageSize,
+                        )
+                    } catch (error: HttpException) {
+                        if (error.code() == 404) {
+                            currentCoroutineContext().ensureActive()
+                            if (pullPages.generation() != pageGeneration ||
+                                unavailablePullRepositories.generation() != unavailableGeneration
+                            ) throw CancellationException("PR 扫描已失效")
+                            val headers = error.response()?.headers()
+                            val failure = PullRequestRepositoryUnavailableException(
+                                (headers?.get("X-Request-ID") ?: headers?.get("X-Trace-ID")).toSafeDiagnosticIdentifier(),
+                            )
+                            // 在共享队列释放前标记，阻止同仓库已排队的另一归属/后续页继续请求。
+                            unavailablePullRepositories.put(repoPath, failure, PR_UNAVAILABLE_TTL_NANOS, unavailableGeneration)
+                            pullPages.removeWhere(pageGeneration) { it.repoPath == repoPath }
+                            throw failure
+                        }
+                        throw error
+                    }
                 }
             }
         } catch (error: HttpException) {
@@ -297,6 +335,21 @@ class CNBApiRepository(
                 pullPages.removeWhere(pageGeneration) { it.repoPath == repoPath }
             }
             throw error
+        }
+        if (unavailablePullRepositories.generation() != unavailableGeneration) {
+            throw CancellationException("PR 扫描已失效")
+        }
+        unavailablePullRepositories.get(repoPath)?.let {
+            // 防止另一归属查询在 404 清理之后才写回成功页。
+            pullPages.removeWhere(pageGeneration) { key -> key.repoPath == repoPath }
+            throw it
+        }
+        if (state == "all" && page == 1) {
+            // 旧版按状态分页仅供升级首屏展示，不能继续作为 all 查询的页码。
+            pullPages.removeWhere(pageGeneration) {
+                it.repoPath == repoPath && it.authors == authors && it.assignees == assignees &&
+                    it.state in listOf("open", "closed")
+            }
         }
         if (pulls.size < pageSize) {
             // 列表缩短后不能在下次启动重新展示原先的后续页。
@@ -579,6 +632,7 @@ class CNBApiRepository(
         reposRequest.clear()
         npcCatalog.clear()
         clearBuildCache()
+        unavailablePullRepositories.clear()
         pullPages.clear()
         pullDetails.clear()
         pullSummaries.clear()
@@ -614,6 +668,7 @@ class CNBApiRepository(
     private companion object {
         const val PR_COMMIT_PAGE_SIZE = 100
         const val PR_LIST_TTL_NANOS = 5 * 60_000_000_000L
+        const val PR_UNAVAILABLE_TTL_NANOS = 30 * 60_000_000_000L
         const val PR_LIST_RETENTION_NANOS = 7 * 24 * 60 * 60_000_000_000L
         const val PR_DETAIL_TTL_NANOS = 60_000_000_000L
         const val PR_CONTENT_TTL_NANOS = 5 * 60_000_000_000L
