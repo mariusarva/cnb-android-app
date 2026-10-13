@@ -16,6 +16,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.printToLog
 import androidx.lifecycle.Lifecycle
@@ -140,7 +141,8 @@ class AccountEligibilityStartupTest {
                 "getPulls" -> {
                     checkNotNull(arguments)
                     val query = PullQuery(arguments[0] as String, arguments[1] as String?,
-                        arguments[2] as String?, arguments[3] as String?, arguments[4] as Int)
+                        arguments[2] as String?, arguments[3] as String?, arguments[4] as Int,
+                        arguments[6] as String?)
                     pullQueries += query
                     if (crossRepoPullEnabled && query.repoPath == "fixture/upstream" &&
                         query.authors == "fixture-user"
@@ -150,7 +152,9 @@ class AccountEligibilityStartupTest {
                             crossRepoPull().copy(number = "4", title = "合并 PR 回归", state = "merged", merged = true),
                         ) + if (paginatedOpenPulls) (1..17).map {
                                 crossRepoPull().copy(number = "${100 + it}", title = "开启 PR $it")
-                            } else emptyList()
+                            } else if (query.updatedTimeBegin == null) listOf(
+                                crossRepoPull().copy(number = "5", title = "旧 PR 回归", updated_at = "2020-01-01T00:00:00Z"),
+                            ) else emptyList()
                         query.state == "all" && query.page == 2 && paginatedOpenPulls ->
                             listOf(crossRepoPull().copy(number = "200", title = "开启尾页 PR"))
                         else -> emptyList()
@@ -402,6 +406,29 @@ class AccountEligibilityStartupTest {
     }
 
     @Test
+    fun pullDateRangeDefaultsToThreeMonthsAndAllTimeReloadsOnlyItsOwnPages() {
+        openCrossRepoPull()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 4 }
+        composeRule.onNodeWithText("最近 3 个月").assertIsDisplayed()
+        assertTrue(pullQueries.all { it.updatedTimeBegin ==
+            top.maimaioo.cnbapp.android.repository.PullRequestPeriod.THREE_MONTHS.updatedTimeBegin() })
+        composeRule.onNodeWithText("旧 PR 回归").assertDoesNotExist()
+        composeRule.onNodeWithText("最近 3 个月").performClick()
+        composeRule.onNodeWithText("全部时间").performClick()
+        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 8 }
+        waitForText("旧 PR 回归")
+        assertTrue(pullQueries.takeLast(4).all { it.updatedTimeBegin == null })
+        composeRule.onNodeWithText("全部时间").performClick()
+        composeRule.onNodeWithText("最近 3 个月").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("旧 PR 回归").assertDoesNotExist()
+        assertEquals("返回有效范围复用分页缓存", 8, pullQueries.size)
+    }
+
+    @Test
     fun pullFileTabAcceptsRepeatedNamesAndReopensAfterScrolling() {
         // 同名记录不能直接用 filename 作 LazyColumn key，也不能去重后丢掉变更。
         pullFiles = listOf(
@@ -527,8 +554,10 @@ class AccountEligibilityStartupTest {
         assertEquals(listOf(1, 1, 1, 1, 2), pullQueries.map { it.page })
         composeRule.onNodeWithText("关闭 PR 回归").assertDoesNotExist()
         composeRule.onNodeWithText("合并 PR 回归").assertDoesNotExist()
-        composeRule.onNodeWithText("开启").performClick()
-        composeRule.onNodeWithText("关闭").performClick()
+        // 新增时间筛选后，小屏上的状态按钮需要先横向滚动到可见位置。
+        composeRule.onNodeWithText("开启").performScrollTo().performClick()
+        composeRule.onNodeWithText("关闭").performScrollTo().performClick()
+        composeRule.onNodeWithText("关闭").assertIsSelected()
         waitForText("关闭 PR 回归")
         composeRule.onNodeWithText("合并 PR 回归").assertIsDisplayed()
         composeRule.onNodeWithText("跨仓 PR 回归").assertDoesNotExist()
@@ -554,11 +583,15 @@ class AccountEligibilityStartupTest {
     }
 
     private fun crossRepoPull() = PullRequest(number = "2", title = "跨仓 PR 回归", state = "open",
+        updated_at = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.ROOT).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date()),
         author = User(username = "fixture-user"), repo = RepoInfo(path = "fixture/upstream"),
         head = PullRef(ref = "refs/heads/feature", repo = RepoInfo(path = "fixture/fork")),
         base = PullRef(ref = "refs/heads/main", repo = RepoInfo(path = "fixture/upstream")))
 
-    private data class PullQuery(val repoPath: String, val state: String?, val authors: String?, val assignees: String?, val page: Int)
+    private data class PullQuery(val repoPath: String, val state: String?, val authors: String?, val assignees: String?,
+        val page: Int, val updatedTimeBegin: String?)
 
     @Test
     fun sameAccountOnNewInstallationRestoresGrantWithoutInvitation() {

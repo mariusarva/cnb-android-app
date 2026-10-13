@@ -33,6 +33,25 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListItem
 
 class CNBApiRepositoryPullRequestTest {
     @Test
+    fun dateRangeIsSentToServerAndHasSeparatePersistentPageIdentity(): Unit = runBlocking {
+        val requests = CopyOnWriteArrayList<HttpUrl>()
+        val store = MemoryPullStore(emptyList())
+        val repository = fixtureRepository(store) { request ->
+            requests += request
+            200 to "[]"
+        }
+        repository.getPulls("org/repo", "all", authors = "me", updatedTimeBegin = "2026-07-14")
+        repository.getPulls("org/repo", "all", authors = "me", updatedTimeBegin = "2026-07-14")
+        assertEquals(1, requests.size)
+        repository.getPulls("org/repo", "all", authors = "me", updatedTimeBegin = "2026-04-14")
+        repository.getPulls("org/repo", "all", authors = "me")
+        assertEquals(listOf("2026-07-14", "2026-04-14", null), requests.map { it.queryParameter("updated_time_begin") })
+        assertEquals(setOf("2026-07-14", "2026-04-14", null), store.pages.keys.map { it.updatedTimeBegin }.toSet())
+        val restored = fixtureRepository(store) { error("有效磁盘页不应重复请求") }
+        restored.getPulls("org/repo", "all", authors = "me", updatedTimeBegin = "2026-07-14")
+    }
+
+    @Test
     fun concurrent404PausesBothScopesButHealthyRepositoryStillLoads() = runBlocking {
         val paths = CopyOnWriteArrayList<String>()
         val repository = fixtureRepository { request ->

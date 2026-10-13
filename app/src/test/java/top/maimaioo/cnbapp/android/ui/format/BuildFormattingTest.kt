@@ -35,4 +35,11 @@ class BuildFormattingTest {
         assertEquals("not-a-time", formatBuildTimestamp("not-a-time", shanghai, Locale.US))
         assertNull(formatBuildTimestamp(null, shanghai, Locale.US))
     }
+
+    @Test
+    fun acceptsFractionalSecondsWithDifferentPrecisionsAndRejectsImpossibleDates() {
+        assertEquals("2026-10-07 10:50:23", formatBuildTimestamp("2026-10-07T02:50:23.1Z", shanghai, Locale.US))
+        assertEquals("2026-10-07 10:50:23", formatBuildTimestamp("2026-10-07T02:50:23.123456789Z", shanghai, Locale.US))
+        assertEquals("2026-02-30T00:00:00Z", formatBuildTimestamp("2026-02-30T00:00:00Z", shanghai, Locale.US))
+    }
 }

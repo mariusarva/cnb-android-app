@@ -14,6 +14,7 @@ import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
 import top.maimaioo.cnbapp.android.repository.PullRequestPageKey
 import top.maimaioo.cnbapp.android.repository.RequestCacheStore
 import top.maimaioo.cnbapp.android.repository.StoredRequestCacheEntry
+import top.maimaioo.cnbapp.android.utils.isValidIssueDate
 
 /** 当前账号的个人 PR 分页加密缓存，逐页保存，覆盖升级与进程重启后继续使用。 */
 class EncryptedPullRequestPageStore(
@@ -114,6 +115,7 @@ class EncryptedPullRequestPageStore(
 
     private fun PullRequestPageKey.isPersonalQuery(account: User): Boolean =
         repoPath.isNotBlank() && state in listOf("all", "open", "closed") && page > 0 && pageSize in 1..100 &&
+            (updatedTimeBegin == null || isValidIssueDate(updatedTimeBegin)) &&
             ((authors.equals(account.username, ignoreCase = true) && assignees == null) ||
                 (assignees.equals(account.username, ignoreCase = true) && authors == null))
 

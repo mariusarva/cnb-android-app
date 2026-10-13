@@ -28,7 +28,11 @@ import top.maimaioo.cnbapp.android.repository.BuildLoadFailureKind
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import top.maimaioo.cnbapp.android.repository.PullRequestPageKey
 import top.maimaioo.cnbapp.android.repository.PullRequestRepositoryUnavailableException
+import top.maimaioo.cnbapp.android.repository.PullRequestPeriod
+import top.maimaioo.cnbapp.android.repository.updatedSince
 import top.maimaioo.cnbapp.android.repository.toBuildLoadFailureKind
+import top.maimaioo.cnbapp.android.utils.parseCnbTimestamp
+import java.util.TimeZone
 
 /** 带仓库路径的 PR 条目，跨仓库列表和详情导航都以两者共同标识。 */
 data class PullRequestListItem(
@@ -55,6 +59,7 @@ private data class PullRequestQuery(
     val repoPath: String,
     val scope: PullRequestScope,
     val state: PullRequestLoadState,
+    val updatedTimeBegin: String?,
 )
 
 /** 记录失败的仓库归属查询及页码，重试时不重复请求已成功的查询。 */
@@ -75,6 +80,11 @@ data class PullRequestRepositoryFailure(
 class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repository: CNBApiRepository = (app as CNBApplication).apiRepository
+
+    private val _timePeriod = MutableStateFlow(PullRequestPeriod.THREE_MONTHS)
+    val timePeriod: StateFlow<PullRequestPeriod> = _timePeriod
+    private var updatedTimeBegin = _timePeriod.value.updatedTimeBegin()
+    private var periodChangeJob: Job? = null
 
     private val _pullRequests = MutableStateFlow<List<PullRequestListItem>>(emptyList())
     val pullRequests: StateFlow<List<PullRequestListItem>> = _pullRequests
@@ -110,13 +120,40 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     private var repositoryPaths: Set<String> = emptySet()
     private val queryPages = linkedMapOf<PullRequestQuery, MutableMap<Int, List<PullRequest>>>()
 
+    fun setTimePeriod(period: PullRequestPeriod) {
+        if (_timePeriod.value == period) return
+        _timePeriod.value = period
+        updatedTimeBegin = period.updatedTimeBegin()
+        loaded = false
+        // 先取消旧范围扫描，旧响应不能覆盖新范围的列表或失败提示。
+        val previousJob = loadJob
+        previousJob?.cancel()
+        periodChangeJob?.cancel()
+        pendingPages.clear()
+        queriesWithMore.clear()
+        nextPageByQuery.clear()
+        failedPageByQuery.clear()
+        _failedRepositories.value = emptyList()
+        _hasMore.value = false
+        _error.value = null
+        queryPages.clear()
+        restorePages(repository.getCachedPullPages(), currentUsername)
+        periodChangeJob = viewModelScope.launch {
+            previousJob?.join()
+            if (_timePeriod.value == period && active) refresh(currentUsername, force = false)
+        }
+    }
+
     fun loadIfNeeded(username: String) {
         if (!active || username.isBlank() || _loading.value || _loadingMore.value) return
-        if (currentUsername.equals(username, ignoreCase = true) && pendingPages.isNotEmpty()) {
+        if (currentUsername.equals(username, ignoreCase = true) && pendingPages.isNotEmpty() &&
+            updatedTimeBegin == _timePeriod.value.updatedTimeBegin()
+        ) {
             resumePendingPages()
             return
         }
         if (loaded && currentUsername.equals(username, ignoreCase = true) &&
+            updatedTimeBegin == _timePeriod.value.updatedTimeBegin() &&
             System.nanoTime() - lastLoadedAtNanos < PR_LIST_FRESH_NANOS) return
         refresh(username, force = false)
     }
@@ -125,6 +162,9 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
         if (!active || username.isBlank() || _loading.value || _loadingMore.value) return
         _loading.value = true
         forceRefreshPending = force
+        val date = _timePeriod.value.updatedTimeBegin()
+        if (date != updatedTimeBegin) queryPages.clear()
+        updatedTimeBegin = date
         // 新页面也能立即复用共享分页缓存；刷新期间保留旧值，成功页按查询替换。
         if (!currentUsername.equals(username, ignoreCase = true)) queryPages.clear()
         restorePages(repository.getCachedPullPages(), username)
@@ -168,17 +208,18 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
             }
             val state = PullRequestLoadState.values().firstOrNull { it.apiValue == key.state }
             if (scope != null && state != null && key.pageSize == PR_PAGE_SIZE) {
-                queryPages.getOrPut(PullRequestQuery(key.repoPath, scope, state)) { linkedMapOf() }[key.page] = pulls
+                queryPages.getOrPut(PullRequestQuery(key.repoPath, scope, state, key.updatedTimeBegin)) { linkedMapOf() }[key.page] = pulls
             }
         }
-        val allQueries = queryPages.keys.filter { it.state == PullRequestLoadState.ALL }
+        val allQueries = queryPages.keys.filter { it.state == PullRequestLoadState.ALL && it.updatedTimeBegin == updatedTimeBegin }
         allQueries.forEach(::removeLegacyPages)
         publishPages()
     }
 
     private fun removeLegacyPages(query: PullRequestQuery) {
         queryPages.keys.removeAll {
-            it.repoPath == query.repoPath && it.scope == query.scope && it.state != PullRequestLoadState.ALL
+            it.repoPath == query.repoPath && it.scope == query.scope &&
+                (it.state != PullRequestLoadState.ALL || it.updatedTimeBegin != query.updatedTimeBegin)
         }
     }
 
@@ -186,7 +227,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
         if (!active || _loading.value || _loadingMore.value || failedPageByQuery.isEmpty()) return
         val failures = failedPageByQuery.values.toList()
         val requests = failures.associate { failure ->
-            PullRequestQuery(failure.repoPath, failure.scope, failure.state) to failure.page
+            PullRequestQuery(failure.repoPath, failure.scope, failure.state, updatedTimeBegin) to failure.page
         }.toMutableMap()
         forceRefreshPending = true
         _loadingMore.value = true
@@ -361,6 +402,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                     page = page,
                     pageSize = PR_PAGE_SIZE,
                     forceRefresh = forceRefreshPending,
+                    updatedTimeBegin = query.updatedTimeBegin,
                 )
             } catch (error: HttpException) {
                 if (error.code() != HTTP_TOO_MANY_REQUESTS) throw error
@@ -373,9 +415,12 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun publishPages() {
         val items = linkedMapOf<String, PullRequestListItem>()
-        // 新 all 页覆盖同一条目的旧状态，旧分页仅用作尚未回读的首屏数据。
-        queryPages.entries.sortedBy { it.key.state == PullRequestLoadState.ALL }.forEach { (query, pages) ->
-            pages.toSortedMap().values.flatten().forEach { pull ->
+        val lowerBoundMillis = parseCnbTimestamp(updatedTimeBegin, TimeZone.getTimeZone("UTC"))?.time
+        // 当前查询范围的页覆盖旧范围缓存；旧页只用于即时预览，绝不复用其页码。
+        queryPages.entries.sortedBy {
+            it.key.state == PullRequestLoadState.ALL && it.key.updatedTimeBegin == updatedTimeBegin
+        }.forEach { (query, pages) ->
+            pages.toSortedMap().values.flatten().filter { it.updatedSince(lowerBoundMillis) }.forEach { pull ->
                 val item = PullRequestListItem(pull.targetRepoPath(query.repoPath), pull, setOf(query.scope))
                 val previous = items[item.identity]
                 items[item.identity] = item.copy(matchingScopes = previous?.matchingScopes.orEmpty() + query.scope)
@@ -392,7 +437,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun queriesForRepositories(paths: Collection<String>): List<PullRequestQuery> =
         paths.flatMap { repoPath ->
-            PullRequestScope.values().map { scope -> PullRequestQuery(repoPath, scope, PullRequestLoadState.ALL) }
+            PullRequestScope.values().map { scope -> PullRequestQuery(repoPath, scope, PullRequestLoadState.ALL, updatedTimeBegin) }
         }
 
     private fun updateHasMore() {

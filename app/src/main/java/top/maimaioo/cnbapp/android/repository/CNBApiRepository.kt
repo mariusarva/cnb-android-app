@@ -287,10 +287,11 @@ class CNBApiRepository(
         page: Int = 1,
         pageSize: Int = 20,
         forceRefresh: Boolean = false,
+        updatedTimeBegin: String? = null,
     ): List<PullRequest> = withContext(Dispatchers.IO) {
         pullPages.restore()
         val pageGeneration = pullPages.generation()
-        val key = PullRequestPageKey(repoPath, state, authors, assignees, page, pageSize)
+        val key = PullRequestPageKey(repoPath, state, authors, assignees, page, pageSize, updatedTimeBegin)
         val summaryGeneration = pullSummaries.generation()
         val unavailableGeneration = unavailablePullRepositories.generation()
         unavailablePullRepositories.get(repoPath)?.let { throw it }
@@ -310,6 +311,7 @@ class CNBApiRepository(
                             assignees = assignees,
                             page = page,
                             pageSize = pageSize,
+                            updatedTimeBegin = updatedTimeBegin,
                         )
                     } catch (error: HttpException) {
                         if (error.code() == 404) {
@@ -344,7 +346,7 @@ class CNBApiRepository(
             pullPages.removeWhere(pageGeneration) { key -> key.repoPath == repoPath }
             throw it
         }
-        if (state == "all" && page == 1) {
+        if (state == "all" && page == 1 && updatedTimeBegin == null) {
             // 旧版按状态分页仅供升级首屏展示，不能继续作为 all 查询的页码。
             pullPages.removeWhere(pageGeneration) {
                 it.repoPath == repoPath && it.authors == authors && it.assignees == assignees &&
@@ -850,6 +852,7 @@ data class PullRequestPageKey(
     val assignees: String?,
     val page: Int,
     val pageSize: Int,
+    val updatedTimeBegin: String? = null,
 )
 
 private data class PullRequestKey(val repoPath: String, val number: Int)

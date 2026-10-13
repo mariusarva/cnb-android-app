@@ -29,6 +29,24 @@ PR 列表分页、概览、提交及文件共用 `CNBApplication.apiRepository` 
 
 新增 4 项仓库回归，覆盖并发 404 只实际请求一次且其他仓库继续、强制重新读取服务端路径/解除暂停、旧账号迟到 404 不能影响新账号，以及 `all` 第一页只替换同归属的旧状态缓存。运行 `testDebugUnitTest`（通过 `--tests` 选择 `CNBApiRepositoryPullRequestTest`、`KeyedCachedRequestTest`、`PullRequestRequestGateTest`、`PullRequestListFilterTest`），相关 21 项全部通过，并再次通过设备 fixture 编译与 lint。首次回归因新测试方法返回类型不符合 JUnit void 要求未启动该测试类，已修正并重跑通过。真实服务上的旧路径恢复与请求频率仍需验证；`git diff --check` 通过，推送后的 CI/CD 状态另行核对。
 
+## PR 时间范围（2026-10-14）
+
+协作 PR 筛选行新增时间菜单：最近 1、3、6、12 个月及全部时间，默认最近 3 个月；按**最近更新时间**筛选，不按创建时间。早年创建、近期更新过的 PR 仍保留；超过范围且未更新的开启 PR 也会隐藏，可选择全部时间查看。选项在当前账号的页面生命周期内保留，重启应用恢复默认 3 个月。Issue 时间范围不变。
+
+每个仓库的两组个人查询附带官方 `updated_time_begin=YYYY-MM-DD` 参数，全部时间不传此参数。下限按 UTC 日历月回推，包含起始日，并在一次扫描期间保持一致；不是固定 90 天。时间菜单说明“按最近更新时间”，显示用的时间继续转换为手机时区。日期字段加入内存和加密分页缓存键，旧格式缺少该字段仍可恢复。旧范围缓存先按当前日期下限过滤预览，不能复用其分页游标；当前范围第一页成功后替换同归属预览。各范围落盘分别保存，返回已有有效范围无需重复网络请求；完整手动刷新只回读当前范围。
+
+切换范围取消并等待旧扫描，清除旧的失败/分页状态再按新范围加载；取消的旧响应不覆盖新列表。范围改变不清空账号缓存，也不解除旧上游 404 暂停标记；旧路径失败仍有独立重试入口。缓存日期/边界解析共用 ISO 时间工具，支持 UTC、偏移及不同精度小数秒，避免有效时间因精度不同被误排除。
+
+实查 CNB 网页：`wuyin.keji/docker-training-basic` 仍可访问，从其比较页点击“跨仓比较”后，网站导航到 `opencamp/learning-docker/docker-training-basic/-/compare/main...wuyin.keji:docker-training-basic:main` 并返回“页面不存在，或您暂无访问权限”（Trace ID `2069fca4c78624ab6adae1a1f719d5ba`）。这是网页端继续使用旧来源路径的直接证据，不能据此区分删除、迁移或权限变更，也不能证明名字相似的 `docker-training-basic-2` 是同一个仓库。需要 CNB 或维护者核实有效上游身份及 fork 关联。
+
+### 本轮验证
+
+使用临时 SDK `/private/tmp/cnb-account-sdk`，执行 `testDebugUnitTest`（选择 `*Pull*Test`、`KeyedCachedRequestTest`、`PullRequestListFilterTest`、`BuildFormattingTest`）、`compileDebugAndroidTestKotlin`、`lintDebug --no-daemon --console=plain`，29 项相关 JVM 测试全部通过，Kotlin 与设备测试编译、lint 通过（0 错误，25 项既有警告）。首次新增仓库测试因返回类型不符合 JUnit void 要求失败，修正为显式 `Unit` 后重跑通过。
+
+隔离 `.eligibilitytest` 包用 `clean assembleDebug assembleDebugAndroidTest -I /private/tmp/cnb-eligibilitytest.init.gradle -PCNB_VERSION_NAME=0.1.14-alpha.1 --no-build-cache --no-daemon --console=plain` 构建通过。Mi MIX 2S 上先清空独立测试包数据，验证默认三个月、切换全部时间后显示旧 PR、切回有效范围不增加请求，以及跨仓详情导航、开启/关闭本地筛选和页面重建复用分页，共 4 项设备 fixture 回归通过。首次状态筛选测试未滚动到小屏可见范围内的按钮而超时，调整测试先横向滚动后重跑通过；日常 Alpha 包的数据未修改。结束后移除两个隔离测试包。
+
+上述设备测试使用 API fixture，不等于真实 CNB 日期筛选、线上限流或旧上游恢复已联调。`git diff --check` 通过。上一轮提交 `1cde555` 已核对 push Alpha 流水线 `cnb-ulg-1k4r3vttq` 和 PR 流水线 `cnb-o2f-1k4r3vttb` 均通过，Alpha 单测、构建、APK 校验、上传和元数据发布均成功；本轮提交的 CI/CD 结果另行核对。
+
 ## 验证记录（2026-10-13）
 
 临时 SDK `/private/tmp/cnb-account-sdk` 可用。Alpha 使用隔离 `.eligibilitytest` 包；切换 Alpha/Release 与应用 ID 时使用 `clean --no-build-cache`，避免复用内联错误的 BuildConfig。通用命令为 `testDebugUnitTest lintDebug compileDebugKotlin assembleDebug assembleRelease --no-build-cache --no-daemon --continue --console=plain`，Alpha 另执行 `assembleDebugAndroidTest`。

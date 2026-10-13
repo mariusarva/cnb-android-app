@@ -214,7 +214,8 @@ interface CNBApiService {
         @Query("authors") authors: String? = null,
         @Query("assignees") assignees: String? = null,
         @Query("page") page: Int = 1,
-        @Query("page_size") pageSize: Int = 20
+        @Query("page_size") pageSize: Int = 20,
+        @Query("updated_time_begin") updatedTimeBegin: String? = null,
     ): List<PullRequest>
 
     @GET("{repo}/-/pulls/{number}")

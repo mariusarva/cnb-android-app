@@ -39,6 +39,7 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestRepositoryFailure
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestScope
 import top.maimaioo.cnbapp.android.ui.viewmodel.pullRequestFailureReason
+import top.maimaioo.cnbapp.android.repository.PullRequestPeriod
 
 internal fun filterIssueLists(
     assignedOpen: List<Issue>,
@@ -294,6 +295,7 @@ private fun PullRequestListContent(
     val hasMore by viewModel.hasMore.collectAsState()
     val error by viewModel.error.collectAsState()
     val failures by viewModel.failedRepositories.collectAsState()
+    val timePeriod by viewModel.timePeriod.collectAsState()
     val timeZone = rememberDeviceTimeZone()
     val listState = rememberLazyListState()
     var includeAssigned by rememberSaveable { mutableStateOf(false) }
@@ -301,6 +303,7 @@ private fun PullRequestListContent(
     var includeOpen by rememberSaveable { mutableStateOf(true) }
     var includeClosed by rememberSaveable { mutableStateOf(false) }
     var showFailureDetails by rememberSaveable { mutableStateOf(false) }
+    var showPeriodMenu by remember { mutableStateOf(false) }
 
     val visiblePullRequests = filterPullRequestList(
         pullRequests = pullRequests,
@@ -337,6 +340,30 @@ private fun PullRequestListContent(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                Box {
+                    FilterChip(
+                        selected = true,
+                        onClick = { showPeriodMenu = true },
+                        label = { Text(timePeriod.label, maxLines = 1) },
+                    )
+                    DropdownMenu(expanded = showPeriodMenu, onDismissRequest = { showPeriodMenu = false }) {
+                        Text(
+                            "按最近更新时间",
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        PullRequestPeriod.entries.forEach { period ->
+                            DropdownMenuItem(
+                                text = { Text(period.label) },
+                                onClick = {
+                                    showPeriodMenu = false
+                                    viewModel.setTimePeriod(period)
+                                },
+                            )
+                        }
+                    }
+                }
                 FilterChip(
                     selected = includeAssigned,
                     onClick = { includeAssigned = !includeAssigned },
