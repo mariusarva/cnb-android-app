@@ -116,11 +116,13 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
         _filesError.value = null
     }
 
-    /** 概览正文先显示；完整统计后台读取并与提交/文件页复用同一请求和缓存。 */
+    /** 进入概览即启动统计，与正文独立加载，并与提交/文件页复用请求和缓存。 */
     fun loadTab(repoPath: String, number: Int, tab: Int, force: Boolean = false) {
         if (tab !in 0..2) return
         selectDetail(repoPath, number)
         if (detailJobs[tab]?.isActive == true && !force) return
+        // 先启动统计读取，避免概览响应慢或失败时推迟文件与完整提交的计算。
+        if (tab == 0) loadStatistics(repoPath, number, force)
         val previousJob = detailJobs[tab]
         previousJob?.cancel()
         val version = detailVersion
@@ -138,7 +140,6 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
                         currentCoroutineContext().ensureActive()
                         if (version == detailVersion && tabVersion == tabVersions[tab]) {
                             _pr.value = value
-                            loadStatistics(repoPath, number, force)
                         }
                     }
                     1 -> {
