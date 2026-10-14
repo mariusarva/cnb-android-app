@@ -11,11 +11,14 @@
 - 每个标签独立显示加载、空态、失败与重试。刷新仅更新当前标签；失败保留已有内容，失败的后续页从原页重试。刷新成功重新从第一页展示，后续页重新读取，避免拼接旧数据。
 - Issue 和 PR 默认开启，可切换关闭；PR 使用共享卡片正确区分已关闭和已合并，进入详情使用实际目标仓库路径。
 - 代码顶部显示当前版本，点击打开分支/标签选择面板，支持搜索和触底自动分页。选择其他版本回到该版本根目录，并取消旧读取、清理旧目录缓存；文件和目录后续读取始终使用当前 ref。仓库信息中的默认分支直接返回代码标签的对应根目录。提交列表顶部也可搜索并选择分支；分页和刷新使用官方 `sha` 参数固定到当前分支，切换时取消旧请求并重置游标，返回列表保留分支。卡片右侧的“浏览此版本”仍打开独立的提交 SHA 代码页，与代码标签共用组件；路由分别编码仓库路径、ref 和文件路径。
+- 代码与提交首次展示默认版本时，通过 HEAD 读取并直接显示实际分支名，未打开分支面板也可辨识当前版本。读取中显示“读取分支…”，失败提供重试；不猜测 `main`/`master`，不再用“默认分支”代替名称。指定提交 SHA 的独立代码页直接使用该版本。
 - 代码读取提供网络/授权/不存在/空仓库/429 提示及重试，冷却期间禁用新请求；返回键从文件逐层退至目录，在代码根目录退出仓库，在其他标签直接退出仓库。切换标签、打开信息面板或重组不重置分支、文件与滚动位置。刷新代码读取当前分支下的当前文件/目录并失效旧目录缓存。空目录不再把自身作为子目录。代码页先核实仓库信息，Secret 仓库复用网页提示；信息刷新失去权限或发现 Secret 时取消代码读取并清空旧内容。
 
 ## API、缓存和权限
 
 2026-10-14 读取官方 `https://api.cnb.cool/swagger.json`，核对 [ListBranches](https://api.cnb.cool/#/operations/ListBranches)、[ListTags](https://api.cnb.cool/#/operations/ListTags)、[ListCommits](https://api.cnb.cool/#/operations/ListCommits)、[ListIssues](https://api.cnb.cool/#/operations/ListIssues) 和 [ListPulls](https://api.cnb.cool/#/operations/ListPulls)。分支/标签使用官方 `page` 与 `page_size`；提交保留 `sha`。后续核对 GetContent/GetContentWithoutPath：目录 `type=tree` 返回 `entries`，文件 `type=blob` 返回 Base64 内容；代码读取通过查询参数 `ref` 指定分支或提交，需要 `repo-code:r` 权限。匿名访问真实仓库内容返回 401，不能以此认定登录用户权限失败。Issue 仅传 `open` 或 `closed`，不假设支持 `all`。
+
+2026-10-15 重新核对官方 Swagger：仓库基本信息的 `dto.Repos4User` 不包含 `default_branch`；[GetHead](https://api.cnb.cool/#/operations/GetHead) 的 `GET /{repo}/-/git/head` 返回 `name`、`protected`，需 `repo-code:r`。默认分支解析先核实仓库非 Secret，再读取该接口；兼容旧响应已有非空 `default_branch` 的情况。代码与提交共享按仓库隔离的 HEAD 缓存，最多 100 项、5 分钟有效；退出/换账号清空，元数据权限终态或 Secret 清理该仓库 HEAD，迟到响应受账号代次保护。
 
 仓库概览缓存最多 100 项、1 分钟有效；分支、标签、提交和 Issue 各最多 100 页，前者 5 分钟有效，Issue 1 分钟有效。旧值最多保留 1 小时，全部为有界内存缓存，没有新增磁盘存储。分页按仓库路径、页码、页大小及分支/状态隔离，网络第一页更新会移除对应旧后续页。
 
@@ -61,3 +64,9 @@ ANDROID_HOME=/private/tmp/cnb-account-sdk ./gradlew clean \
 - 264 项 JVM 测试全部通过；Debug/androidTest、本地未签名 Alpha Release 构建与 lint 通过，lint 0 错误、22 项既有警告、3 项信息。
 - Mi MIX 2S 隔离包验证 8 项仓库 fixture 回归：默认代码标签、信息面板复用元数据/系统返回/独立刷新、切换标签保留分支和文件、当前版本刷新、默认分支返回根目录、信息刷新 403 清理代码并重新授权后重读根目录，以及提交、分支/标签、失败重试和 Secret 拦截。首轮面板返回用例直接调用 Activity 返回接口而绕过弹窗；改为 Espresso 系统返回键，并补充父页面关闭处理后，该用例重跑通过，其余 7 项首轮通过。
 - 截图保存于隔离测试包，核对四个主标签为“代码、提交、Issue、PR”且填满整行，仓库信息由右上角图标打开。手机 fixture 验证不代表真实 CNB 授权接口或日常 Alpha 包的体验验收。PR 标题/正文继续暂缓修改。
+
+## 直接显示默认分支名验证（2026-10-15）
+
+- 267 项 JVM 测试通过，新增 HEAD 路径编码、按仓库缓存/刷新、换账号清理及迟到响应、Secret 跳过、兼容已知名称和空名称不猜测的回归。Debug/androidTest、本地未签名 Alpha Release 和 lint 通过，lint 0 错误、31 项警告（含 9 项依赖版本更新提示）、3 项信息；本次改动文件无 lint 警告。
+- Mi MIX 2S 隔离包 9 项仓库 fixture 回归全部通过。基本信息 fixture 不再提供 `default_branch`；新增 HEAD 读取失败/重试后直接在代码与提交页显示 `release/稳定 + Android`，实际 `ref`/`sha` 与显示名称一致，未打开分支列表，成功 HEAD 跨页面共用缓存。其余分支/标签、提交分页、信息面板、权限及 Secret 门禁回归通过。
+- 核对代码和提交页截图；不代表真实 CNB 登录接口或用户日常安装包已体验验证。PR 说明仍暂缓修改。

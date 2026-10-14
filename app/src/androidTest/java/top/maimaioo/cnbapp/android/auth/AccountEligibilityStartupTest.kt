@@ -104,6 +104,8 @@ class AccountEligibilityStartupTest {
     private var repositoryPagesEnabled = false
     private var repositoryOverviewSecret = false
     private var repositoryOverviewForbidden = false
+    private var repositoryDefaultBranch = "main"
+    private var repositoryHeadFails = false
     @Volatile private var repositorySecondPageFails = false
     private val repositoryRequests = CopyOnWriteArrayList<String>()
     private var extraPullRepositories = 0
@@ -131,6 +133,8 @@ class AccountEligibilityStartupTest {
         repositoryPagesEnabled = false
         repositoryOverviewSecret = false
         repositoryOverviewForbidden = false
+        repositoryDefaultBranch = "main"
+        repositoryHeadFails = false
         repositorySecondPageFails = false
         repositoryRequests.clear()
         extraPullRepositories = 0
@@ -166,8 +170,14 @@ class AccountEligibilityStartupTest {
                     repositoryRequests += "overview"
                     if (repositoryOverviewForbidden) throw retrofit2.HttpException(Response.error<Any>(403, "denied".toResponseBody()))
                     Repo(id = 1, path = arguments?.get(0) as String, name = "Repo App",
-                        visibilityLevel = if (repositoryOverviewSecret) "Secret" else "Public", default_branch = "main",
+                        visibilityLevel = if (repositoryOverviewSecret) "Secret" else "Public",
                         description = "仓库信息示例", star_count = 12, fork_count = 3, license = "MIT")
+                }
+                "getHead" -> {
+                    check(repositoryPagesEnabled)
+                    repositoryRequests += "head"
+                    if (repositoryHeadFails) throw IOException("fixture offline")
+                    top.maimaioo.cnbapp.android.data.model.Branch(name = repositoryDefaultBranch, protected = true)
                 }
                 "getBranches" -> {
                     check(repositoryPagesEnabled)
@@ -515,6 +525,31 @@ class AccountEligibilityStartupTest {
             check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
         screenshot.recycle()
+    }
+
+    @Test
+    fun actualDefaultBranchIsVisibleInCodeAndCommitsWithoutOpeningBranchListAndHeadCanRetry() {
+        openRepositoryList()
+        repositoryDefaultBranch = "release/稳定 + Android"
+        repositoryHeadFails = true
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("加载失败，请检查网络后重试")
+        composeRule.onNodeWithText("默认分支").assertDoesNotExist()
+        assertEquals(0, repositoryRequests.count { it.startsWith("code:") })
+        repositoryHeadFails = false
+        composeRule.onNodeWithText("重试").performClick()
+        waitForText("from-mobile.txt")
+        composeRule.onNodeWithText(repositoryDefaultBranch).assertIsDisplayed()
+        assertTrue(repositoryRequests.contains("code:$repositoryDefaultBranch"))
+        saveRepositoryScreenshot("repository-default-code.png")
+        composeRule.onNodeWithText("提交").performClick()
+        waitForText("mobile 提交 1")
+        composeRule.onNodeWithText(repositoryDefaultBranch).assertIsDisplayed()
+        assertTrue(repositoryRequests.contains("commits:$repositoryDefaultBranch:1"))
+        assertEquals(2, repositoryRequests.count { it == "head" })
+        assertEquals(0, repositoryRequests.count { it.startsWith("branches:") })
+        composeRule.onNodeWithText("默认分支").assertDoesNotExist()
+        saveRepositoryScreenshot("repository-default-commits.png")
     }
 
     @Test

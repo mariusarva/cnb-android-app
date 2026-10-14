@@ -74,6 +74,7 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
     val overviewCanRetry by viewModel.canRetry.collectAsState()
     val secret by viewModel.secretRepository.collectAsState()
     val codeState by codeViewModel.state.collectAsState()
+    val defaultBranch = repo?.default_branch?.takeIf(String::isNotBlank) ?: codeState.defaultBranch
     LaunchedEffect(repoPath, repo != null, isSecretRepository, secret, selectedTab) {
         if (repo == null || isSecretRepository || secret) {
             codeViewModel.clear()
@@ -147,7 +148,7 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
             } else {
                 when (selectedTab) {
                     RepositoryTab.COMMITS -> RepositoryRefSelector(commitRef, commits.canRetry,
-                        { showCommitBranches = true }, testTagPrefix = "commit-ref")
+                        { showCommitBranches = true }, testTagPrefix = "commit-ref", loading = commits.loading)
                     RepositoryTab.ISSUES -> RepositoryFilters(issueFilter == "closed", "开启", "关闭") { issueFilter = if (it) "closed" else "open" }
                     RepositoryTab.PULLS -> RepositoryFilters(pullFilter == "closed", "开启", "关闭 / 已合并") { pullFilter = if (it) "closed" else "open" }
                     else -> Unit
@@ -212,9 +213,9 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
                     Icon(Icons.Default.Close, contentDescription = "关闭仓库信息")
                 }
             }
-            RepositoryInformation(repo!!, overviewLoading, overviewError, overviewCanRetry,
+            RepositoryInformation(repo!!.copy(default_branch = defaultBranch), overviewLoading, overviewError, overviewCanRetry,
                 viewModel::refreshInfo, {
-                    repo?.default_branch?.let { branch ->
+                    defaultBranch?.let { branch ->
                         if (codeState.ref == branch) codeViewModel.loadDir(null) else codeViewModel.selectRef(branch)
                     }
                     selectedTab = RepositoryTab.CODE
@@ -226,7 +227,7 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
         }
     }
     if (showCommitBranches && selectedTab == RepositoryTab.COMMITS && repo != null && !isSecretRepository && !secret) {
-        RepositoryRefSheet(branches = branches, currentRef = commitRef, defaultBranch = repo?.default_branch,
+        RepositoryRefSheet(branches = branches, currentRef = commitRef, defaultBranch = defaultBranch,
             selectionEnabled = commits.canRetry, onOpen = { viewModel.openCommitBranches() },
             onMore = { viewModel.loadMoreCommitBranches() }, onRetry = { viewModel.retryCommitBranches() },
             onSelect = viewModel::selectCommitRef, onDismiss = { showCommitBranches = false }, testTagPrefix = "commit-ref")

@@ -77,7 +77,7 @@ internal fun CodeBrowserContent(repoPath: String, viewModel: CodeBrowserViewMode
             onBack = onExit)
     } else Column(modifier.fillMaxSize()) {
         RepositoryRefSelector(state.ref, state.ready && state.canRetry, { showRefs = true },
-            testTagPrefix = "code-ref", description = "切换分支或标签")
+            testTagPrefix = "code-ref", description = "切换分支或标签", loading = state.loading)
         val location = state.file ?: state.directory
         if (location.isNotBlank()) Text(location, maxLines = 1, overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("code-location"),

@@ -95,6 +95,67 @@ class CNBApiRepositoryPageTest {
     }
 
     @Test
+    fun defaultBranchUsesOfficialHeadAndSharesCacheUntilRefreshOrAccountChange(): Unit = runBlocking {
+        val requests = CopyOnWriteArrayList<HttpUrl>()
+        val repo = repository {
+            requests += it
+            if (it.encodedPath.endsWith("/-/git/head")) """{"name":"release/稳定 + Android","protected":true}"""
+            else """{"path":"org/team/repo","visibility_level":"Public"}"""
+        }
+        assertEquals("release/稳定 + Android", repo.getDefaultBranch("org/team/repo"))
+        assertEquals("/org/team/repo/-/git/head", requests.last().encodedPath)
+        assertEquals("release/稳定 + Android", repo.getCachedDefaultBranch("org/team/repo"))
+        repo.getDefaultBranch("org/team/repo")
+        assertEquals(2, requests.size)
+        repo.getDefaultBranch("other/repo")
+        assertEquals(4, requests.size)
+        repo.getDefaultBranch("org/team/repo", forceRefresh = true)
+        assertEquals(5, requests.size)
+        repo.clearSessionCache()
+        assertNull(repo.getCachedDefaultBranch("org/team/repo"))
+        repo.getDefaultBranch("org/team/repo")
+        assertEquals(7, requests.size)
+    }
+
+    @Test
+    fun defaultBranchSkipsHeadForSecretAndUsesKnownMetadataWithoutGuessing(): Unit = runBlocking {
+        val requests = CopyOnWriteArrayList<HttpUrl>()
+        val repo = repository {
+            requests += it
+            when (it.encodedPath) {
+                "/org/secret" -> """{"path":"org/secret","visibility_level":"Secret"}"""
+                "/org/known" -> """{"path":"org/known","default_branch":"develop"}"""
+                "/org/empty/-/git/head" -> """{"name":""}"""
+                else -> """{"path":"org/empty","default_branch":" "}"""
+            }
+        }
+        assertNull(repo.getDefaultBranch("org/secret"))
+        assertEquals("develop", repo.getDefaultBranch("org/known"))
+        assertNull(repo.getDefaultBranch("org/empty"))
+        assertNull(repo.getCachedDefaultBranch("org/empty"))
+        assertEquals(1, requests.count { it.encodedPath.endsWith("/-/git/head") })
+    }
+
+    @Test
+    fun lateHeadFromOldAccountCannotRestoreDefaultBranchCache(): Unit = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val repo = repository {
+            if (it.encodedPath.endsWith("/-/git/head")) {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                """{"name":"private-branch"}"""
+            } else """{"path":"org/private","visibility_level":"Private"}"""
+        }
+        val result = async(Dispatchers.IO) { runCatching { repo.getDefaultBranch("org/private") } }
+        assertTrue(withContext(Dispatchers.IO) { entered.await(5, TimeUnit.SECONDS) })
+        repo.clearSessionCache()
+        release.countDown()
+        assertTrue(result.await().exceptionOrNull() is CancellationException)
+        assertNull(repo.getCachedDefaultBranch("org/private"))
+    }
+
+    @Test
     fun firstPageRefreshInvalidatesOldFollowingPagesWithoutEvictingOtherRepos(): Unit = runBlocking {
         val requests = CopyOnWriteArrayList<HttpUrl>()
         val repo = repository { requests += it; "[]" }

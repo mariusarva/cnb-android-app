@@ -57,6 +57,8 @@ class CNBApiRepository(
     private val currentUserRequest = CachedRequest<User>(ACCOUNT_CACHE_TTL_NANOS)
     private val reposRequest = CachedRequest<List<Repo>>(ACCOUNT_CACHE_TTL_NANOS)
     private val repoDetails = KeyedCachedRequest<String, Repo>(100, PR_DETAIL_TTL_NANOS, diagnosticCategory = "repo-cache")
+    private val repoHeads = KeyedCachedRequest<String, Branch>(100, PR_CONTENT_TTL_NANOS,
+        cacheable = { it.name.isNotBlank() }, diagnosticCategory = "repo-cache")
     private val branchPages = KeyedCachedRequest<RepositoryPageKey, List<Branch>>(100, PR_CONTENT_TTL_NANOS, diagnosticCategory = "repo-cache")
     private val tagPages = KeyedCachedRequest<RepositoryPageKey, List<Tag>>(100, PR_CONTENT_TTL_NANOS, diagnosticCategory = "repo-cache")
     private val commitPages = KeyedCachedRequest<RepositoryPageKey, List<Commit>>(100, PR_CONTENT_TTL_NANOS, diagnosticCategory = "repo-cache")
@@ -162,8 +164,32 @@ class CNBApiRepository(
 
     fun getCachedRepo(repoPath: String): Repo? = repoDetails.peek(repoPath)
 
-    suspend fun getRepo(repoPath: String, forceRefresh: Boolean = false): Repo =
-        withContext(Dispatchers.IO) { repoDetails.get(repoPath, forceRefresh) { api.getRepo(repoPath) } }
+    suspend fun getRepo(repoPath: String, forceRefresh: Boolean = false): Repo = withContext(Dispatchers.IO) {
+        val generation = repoHeads.generation()
+        try {
+            repoDetails.get(repoPath, forceRefresh) { api.getRepo(repoPath) }.also { repo ->
+                if (repo.isSecretRepository) repoHeads.removeWhere(generation) { it == repoPath }
+            }
+        } catch (failure: HttpException) {
+            if (failure.code() in setOf(401, 403, 404)) repoHeads.removeWhere(generation) { it == repoPath }
+            throw failure
+        }
+    }
+
+    /** 仅在确认非 Secret 后读取 HEAD，代码与提交共用按仓库隔离的有界缓存。 */
+    suspend fun getDefaultBranch(repoPath: String, forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
+        val repo = getRepo(repoPath)
+        if (repo.isSecretRepository) return@withContext null
+        repo.default_branch?.takeIf(String::isNotBlank)
+            ?: repoHeads.get(repoPath, forceRefresh) { api.getHead(repoPath) }.name.takeIf(String::isNotBlank)
+    }
+
+    fun getCachedDefaultBranch(repoPath: String): String? {
+        val repo = repoDetails.peek(repoPath)
+        if (repo?.isSecretRepository == true) return null
+        return repo?.default_branch?.takeIf(String::isNotBlank)
+            ?: repoHeads.peek(repoPath)?.name?.takeIf(String::isNotBlank)
+    }
 
     suspend fun getBranches(repoPath: String, page: Int = 1, pageSize: Int = 20, forceRefresh: Boolean = false): List<Branch> =
         withContext(Dispatchers.IO) {
@@ -656,6 +682,7 @@ class CNBApiRepository(
         currentUserRequest.clear()
         reposRequest.clear()
         repoDetails.clear()
+        repoHeads.clear()
         branchPages.clear()
         tagPages.clear()
         commitPages.clear()

@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -47,7 +49,14 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
     val commitRef: StateFlow<String?> = _commitRef
 
     private val commitLoader = RepositoryPageLoader(viewModelScope, Commit::id, { page, force ->
-        repository.getCommits(requireNotNull(currentRepoPath), ref = _commitRef.value, page = page, forceRefresh = force)
+        val repoPath = requireNotNull(currentRepoPath)
+        val ref = _commitRef.value ?: repository.getDefaultBranch(repoPath)
+        currentCoroutineContext().ensureActive()
+        if (_commitRef.value == null) {
+            _commitRef.value = ref
+            _repo.value = _repo.value?.copy(default_branch = ref)
+        }
+        repository.getCommits(repoPath, ref = ref, page = page, forceRefresh = force)
     })
     val commits: StateFlow<RepositoryPageState<Commit>> = commitLoader.state
     private val branchLoader = RepositoryPageLoader(viewModelScope, Branch::name, { page, force ->
@@ -82,7 +91,7 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
         currentRepoPath = repoPath
         _secretRepository.value = isSecretRepository
         _repo.value = if (isSecretRepository) null else repository.getCachedRepo(repoPath)
-        _commitRef.value = _repo.value?.default_branch
+        _commitRef.value = repository.getCachedDefaultBranch(repoPath)
         _secretRepository.value = isSecretRepository || _repo.value?.isSecretRepository == true
         _error.value = null
         _loading.value = false

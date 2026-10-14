@@ -26,13 +26,14 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.RepositoryPageState
 /** 提交列表与代码页共用的分支入口；当前版本始终可见。 */
 @Composable
 fun RepositoryRefSelector(ref: String?, enabled: Boolean, onClick: () -> Unit,
-    testTagPrefix: String, description: String = "切换分支") {
+    testTagPrefix: String, description: String = "切换分支", loading: Boolean = false) {
     Row(modifier = Modifier.fillMaxWidth().testTag("$testTagPrefix-selector")
         .clickable(enabled = enabled, onClick = onClick)
         .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(Icons.Default.AccountTree, contentDescription = description, tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(8.dp))
-        Text(ref ?: "默认分支", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+        Text(ref?.takeIf(String::isNotBlank) ?: if (loading) "读取分支…" else "选择分支",
+            modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
             fontWeight = FontWeight.Medium)
         Icon(Icons.Default.ExpandMore, contentDescription = null)
     }

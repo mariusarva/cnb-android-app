@@ -86,6 +86,10 @@ interface CNBApiService {
     @GET("{repo}")
     suspend fun getRepo(@Path(value = "repo", encoded = true) repo: String): Repo
 
+    /** HEAD 接口返回仓库实际默认分支；仓库基本信息接口不保证包含此字段。 */
+    @GET("{repo}/-/git/head")
+    suspend fun getHead(@Path(value = "repo", encoded = true) repo: String): Branch
+
     @GET("{repo}/-/git/branches")
     suspend fun getBranches(
         @Path(value = "repo", encoded = true) repo: String,

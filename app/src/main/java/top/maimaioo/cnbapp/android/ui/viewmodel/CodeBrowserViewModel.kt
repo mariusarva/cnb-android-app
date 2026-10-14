@@ -90,9 +90,12 @@ class CodeBrowserViewModel(private val repository: CNBApiRepository) : ViewModel
                 if (repo.isSecretRepository) {
                     mutableState.value = CodeBrowserState(secret = true)
                 } else {
+                    val defaultBranch = if (initialRef == null) repository.getDefaultBranch(repoPath)
+                        else repository.getCachedDefaultBranch(repoPath)
+                    if (expectedGeneration != generation) return@launch
                     mutableState.value = state.value.copy(
-                        ref = initialRef ?: repo.default_branch,
-                        defaultBranch = repo.default_branch,
+                        ref = initialRef ?: defaultBranch,
+                        defaultBranch = defaultBranch,
                         loading = false,
                         ready = true,
                     )
