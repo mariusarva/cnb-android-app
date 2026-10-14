@@ -98,6 +98,7 @@ class AccountEligibilityStartupTest {
     private var pullFiles = emptyList<ChangedFile>()
     private var paginatedPullCommits = false
     @Volatile private var pullStatisticsFail = false
+    private var repositoryCodeFails = false
     private var repositoryPagesEnabled = false
     @Volatile private var repositorySecondPageFails = false
     private val repositoryRequests = CopyOnWriteArrayList<String>()
@@ -122,6 +123,7 @@ class AccountEligibilityStartupTest {
         pullFiles = emptyList()
         paginatedPullCommits = false
         pullStatisticsFail = false
+        repositoryCodeFails = false
         repositoryPagesEnabled = false
         repositorySecondPageFails = false
         repositoryRequests.clear()
@@ -160,8 +162,11 @@ class AccountEligibilityStartupTest {
                 }
                 "getBranches" -> {
                     check(repositoryPagesEnabled)
-                    repositoryRequests += "branches"
-                    listOf(top.maimaioo.cnbapp.android.data.model.Branch(name = "main", protected = true))
+                    val page = arguments?.get(1) as Int
+                    repositoryRequests += "branches:$page"
+                    if (page == 1) listOf(top.maimaioo.cnbapp.android.data.model.Branch(name = "main", protected = true)) +
+                        (1..19).map { top.maimaioo.cnbapp.android.data.model.Branch(name = "branch-$it") }
+                    else listOf(top.maimaioo.cnbapp.android.data.model.Branch(name = "feat/mobile + test"))
                 }
                 "getTags" -> {
                     check(repositoryPagesEnabled)
@@ -179,9 +184,22 @@ class AccountEligibilityStartupTest {
                     check(repositoryPagesEnabled)
                     val ref = arguments?.get(1) as String?
                     repositoryRequests += "code:$ref"
-                    top.maimaioo.cnbapp.android.data.model.ContentResponse(entries = listOf(
-                        top.maimaioo.cnbapp.android.data.model.ContentItem(name = "from-tag.txt", path = "from-tag.txt", type = "file"),
+                    if (repositoryCodeFails) throw IOException("fixture offline")
+                    val marker = if (ref == "v-fixture") "from-tag.txt" else if (ref == "main") "from-main.txt" else "from-mobile.txt"
+                    top.maimaioo.cnbapp.android.data.model.ContentResponse(type = "tree", entries = listOf(
+                        top.maimaioo.cnbapp.android.data.model.ContentItem(name = "docs", path = "docs", type = "tree"),
+                        top.maimaioo.cnbapp.android.data.model.ContentItem(name = marker, path = marker, type = "blob"),
                     ))
+                }
+                "getContentsAtPath" -> {
+                    check(repositoryPagesEnabled)
+                    val path = arguments?.get(1) as String
+                    val ref = arguments?.get(2) as String?
+                    repositoryRequests += "code:$ref:$path"
+                    if (repositoryCodeFails) throw IOException("fixture offline")
+                    if (path == "docs") top.maimaioo.cnbapp.android.data.model.ContentResponse(type = "tree", entries = listOf(
+                        top.maimaioo.cnbapp.android.data.model.ContentItem(name = "readme.txt", path = "docs/readme.txt", type = "blob"),
+                    )) else top.maimaioo.cnbapp.android.data.model.ContentResponse(type = "blob", content = "file:$ref:$path")
                 }
                 "getPulls" -> {
                     checkNotNull(arguments)
@@ -392,7 +410,7 @@ class AccountEligibilityStartupTest {
         openRepositoryList()
         composeRule.onNodeWithText("fixture/app").performClick()
         waitForText("Repo App")
-        assertEquals(0, repositoryRequests.count { it == "branches" || it == "tags" || it.startsWith("commits:") })
+        assertEquals(0, repositoryRequests.count { it.startsWith("branches:") || it == "tags" || it.startsWith("commits:") })
         composeRule.onNodeWithText("提交").performClick()
         waitForText("提交 1")
         repositorySecondPageFails = true
@@ -404,17 +422,77 @@ class AccountEligibilityStartupTest {
         composeRule.onNodeWithTag("repository-page-list").performScrollToNode(hasText("提交 21"))
         waitForText("提交 21")
         assertEquals(listOf("commits:1", "commits:2", "commits:2"), repositoryRequests.filter { it.startsWith("commits:") })
-        composeRule.onNodeWithText("分支", useUnmergedTree = true).performClick()
-        waitForText("main")
-        assertEquals(1, repositoryRequests.count { it == "branches" })
+        composeRule.onNodeWithText("分支").assertDoesNotExist()
+        composeRule.onNodeWithText("概览").performClick()
+        composeRule.onNodeWithText("浏览代码").performClick()
+        waitForText("from-main.txt")
+        assertEquals(0, repositoryRequests.count { it.startsWith("branches:") || it == "tags" })
+        composeRule.onNodeWithTag("code-ref-selector").performClick()
+        waitForText("branch-1")
         composeRule.onNodeWithText("标签").performClick()
         waitForText("v-fixture")
         composeRule.onNodeWithText("v-fixture").performClick()
         waitForText("from-tag.txt")
         assertTrue(repositoryRequests.contains("code:v-fixture"))
         composeRule.onNodeWithContentDescription("返回").performClick()
-        waitForText("v-fixture")
+        waitForText("浏览代码")
         assertEquals(1, repositoryRequests.count { it == "tags" })
+    }
+
+    @Test
+    fun codeBranchSearchReadsLaterPagesAndSwitchingClearsTheOldDirectoryAndFile() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("默认分支：main")
+        composeRule.onNodeWithText("默认分支：main").performClick()
+        waitForText("from-main.txt")
+        composeRule.onNodeWithText("docs").performClick()
+        waitForText("readme.txt")
+        composeRule.onNodeWithText("readme.txt").performClick()
+        waitForText("file:main:docs/readme.txt")
+        composeRule.onNodeWithTag("code-ref-selector").performClick()
+        waitForText("搜索分支")
+        composeRule.onNodeWithTag("code-ref-search").performTextInput("mobile")
+        waitForText("feat/mobile + test")
+        composeRule.onNodeWithText("feat/mobile + test").performClick()
+        waitForText("from-mobile.txt")
+        composeRule.onNodeWithText("file:main:docs/readme.txt").assertDoesNotExist()
+        assertTrue(repositoryRequests.contains("branches:2"))
+        assertTrue(repositoryRequests.contains("code:feat/mobile + test"))
+        composeRule.onNodeWithText("docs").performClick()
+        waitForText("readme.txt")
+        composeRule.onNodeWithText("readme.txt").performClick()
+        waitForText("file:feat/mobile + test:docs/readme.txt")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("readme.txt")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("from-mobile.txt")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("浏览代码")
+    }
+
+    @Test
+    fun codeReadFailureHasRetryAndBackExitsOnlyTheFailedFile() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("浏览代码")
+        composeRule.onNodeWithText("浏览代码").performClick()
+        waitForText("from-main.txt")
+        repositoryCodeFails = true
+        composeRule.onNodeWithText("from-main.txt").performClick()
+        waitForText("加载失败，请检查网络后重试")
+        repositoryCodeFails = false
+        composeRule.onNodeWithText("重试").performClick()
+        waitForText("file:main:from-main.txt")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("from-main.txt")
+        assertEquals(2, repositoryRequests.count { it == "code:main:from-main.txt" })
+        repositoryCodeFails = true
+        composeRule.onNodeWithText("from-main.txt").performClick()
+        waitForText("加载失败，请检查网络后重试")
+        repositoryCodeFails = false
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("from-main.txt")
     }
 
     @Test
@@ -422,7 +500,7 @@ class AccountEligibilityStartupTest {
         openRepositoryList()
         composeRule.onNodeWithText("fixture/key").performClick()
         waitForText("该仓库仅支持网页访问")
-        assertEquals(0, repositoryRequests.count { it == "overview" || it == "branches" || it == "tags" || it.startsWith("commits:") })
+        assertEquals(0, repositoryRequests.count { it == "overview" || it.startsWith("branches:") || it == "tags" || it.startsWith("commits:") })
     }
 
     @Test

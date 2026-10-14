@@ -7,14 +7,15 @@
 - 仓库列表在当前账号可见目录中按名称、完整路径及描述搜索，提供全部/公开/私有/密钥筛选，以及最近更新、名称、Star 数量排序。最近更新按解析后的时间排序，同名仓库保留不同路径。
 - 列表的加载、失败与重试独立于组织、Star 和 Issue；刷新显式绕过 30 秒账号目录缓存，同时同步首页与构建使用的目录。暂时失败保留原列表，权限终态清除旧目录。切换主 Tab 保留搜索、筛选及滚动状态，重启使用默认条件。
 - 首页、仓库列表与组织仓库使用同一仓库卡片，显示完整路径、可见性、归档标记、描述、Star/Fork、语言和设备本地更新时间。
-- 详情先读取仓库概览，随后只读取已选择的标签。提交、分支、标签、Issue、PR 各自分页，每页 20 条，点击“加载更多”继续；重复页、空页与短页终止分页。分支/标签与 Issue/PR 的条件和滚动位置分别保留。
+- 详情先读取仓库概览，随后只读取已选择的标签。提交、Issue、PR 各自分页，每页 20 条，点击“加载更多”继续；重复页、空页与短页终止分页。Issue/PR 的条件和滚动位置分别保留。移除独立分支标签和“已加载 N 项”提示。
 - 每个标签独立显示加载、空态、失败与重试。刷新仅更新当前标签；失败保留已有内容，失败的后续页从原页重试。刷新成功重新从第一页展示，后续页重新读取，避免拼接旧数据。
 - Issue 和 PR 默认开启，可切换关闭；PR 使用共享卡片正确区分已关闭和已合并，进入详情使用实际目标仓库路径。
-- 概览补充默认分支、许可证、时间与上游入口。点击分支、标签、提交可按指定 ref 浏览代码，路由分别编码仓库路径、ref 和文件路径。
+- 概览补充默认分支、许可证、时间与上游入口。默认分支可直接点击；“浏览代码”顶部显示当前版本，点击打开分支/标签选择面板，支持搜索和触底自动分页。选择其他版本回到该版本根目录，并取消旧读取、清理旧目录缓存；文件和目录后续读取始终使用当前 ref。提交仍可浏览指定 SHA，路由分别编码仓库路径、ref 和文件路径。
+- 代码读取提供网络/授权/不存在/空仓库/429 提示及重试，冷却期间禁用新请求；返回文件所属目录、父目录、仓库详情，重组不重置用户选择。空目录不再把自身作为子目录。代码页先核实仓库信息，Secret 仓库复用网页提示。
 
 ## API、缓存和权限
 
-2026-10-14 读取官方 `https://api.cnb.cool/swagger.json`，核对 [ListBranches](https://api.cnb.cool/#/operations/ListBranches)、[ListTags](https://api.cnb.cool/#/operations/ListTags)、[ListCommits](https://api.cnb.cool/#/operations/ListCommits)、[ListIssues](https://api.cnb.cool/#/operations/ListIssues) 和 [ListPulls](https://api.cnb.cool/#/operations/ListPulls)。分支/标签新增官方 `page` 与 `page_size`；提交保留 `sha`。Issue 仅传 `open` 或 `closed`，不假设支持 `all`。
+2026-10-14 读取官方 `https://api.cnb.cool/swagger.json`，核对 [ListBranches](https://api.cnb.cool/#/operations/ListBranches)、[ListTags](https://api.cnb.cool/#/operations/ListTags)、[ListCommits](https://api.cnb.cool/#/operations/ListCommits)、[ListIssues](https://api.cnb.cool/#/operations/ListIssues) 和 [ListPulls](https://api.cnb.cool/#/operations/ListPulls)。分支/标签使用官方 `page` 与 `page_size`；提交保留 `sha`。后续核对 GetContent/GetContentWithoutPath：目录 `type=tree` 返回 `entries`，文件 `type=blob` 返回 Base64 内容；代码读取通过查询参数 `ref` 指定分支或提交，需要 `repo-code:r` 权限。匿名访问真实仓库内容返回 401，不能以此认定登录用户权限失败。Issue 仅传 `open` 或 `closed`，不假设支持 `all`。
 
 仓库概览缓存最多 100 项、1 分钟有效；分支、标签、提交和 Issue 各最多 100 页，前者 5 分钟有效，Issue 1 分钟有效。旧值最多保留 1 小时，全部为有界内存缓存，没有新增磁盘存储。分页按仓库路径、页码、页大小及分支/状态隔离，网络第一页更新会移除对应旧后续页。
 
@@ -22,7 +23,7 @@ PR 复用原分页缓存、请求队列、404 暂停和 429 冷却。其他仓�
 
 已标记的密钥仓库在首帧显示网页提示，不读取概览或内容；概览进一步发现 Secret 时也拦截后续内容请求。未开放 Issue 管理写操作，账号资格、OAuth、更新下载校验和 Auth-Service 协议不变。
 
-## 验证
+## 原版验证（9105e86）
 
 - SDK `/private/tmp/cnb-account-sdk`，JDK 21，使用占位 Broker 地址；Alpha 构建通过临时 init 脚本把 Debug 隔离为 `.eligibilitytest`。切换通道使用 `clean --no-build-cache`。
 - JVM 回归覆盖列表搜索/时区排序、显式刷新、权限失败清理、缓存隔离/会话清理、分页失败重试、重复页终止、迟到响应和 429 冷却。全部 `testDebugUnitTest` 为 260 项，0 失败、0 跳过。
@@ -40,3 +41,10 @@ ANDROID_HOME=/private/tmp/cnb-account-sdk ./gradlew clean \
   -PCNB_VERSION_NAME=0.1.14-alpha.1 -PCNB_VERSION_CODE=140001 \
   --no-build-cache --no-daemon --console=plain
 ```
+
+## 简化版本选择后的验证
+
+- 当前 263 项 JVM 测试全部通过。新增回归验证带斜杠、空格、中文的 ref 在根目录、子目录及文件读取中保持一致，Base64 文件解码，以及空目录/空仓库不生成伪节点。
+- Debug/androidTest 与本地未签名 Alpha Release 构建通过；lint 0 错误、22 项既有警告、3 项信息。
+- Mi MIX 2S 独立 `.eligibilitytest` 包 4 项 fixture 回归通过：默认分支直接进入、搜索读取第二页分支、从旧分支文件切换到新分支根目录并读取/返回、标签选择、失败文件重试及返回、提交分页重试和 Secret 仓库拦截。不覆盖日常 Alpha 包。
+- 当前手机的脱敏日志没有代码读取记录，匿名真实内容请求返回 401。原反馈的真实账号失败原因尚未复现；不能把 fixture 通过当成真实 CNB 授权接口验收。远端新提交 CI、发行固定签名和版本分配分别核对。

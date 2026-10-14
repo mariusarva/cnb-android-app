@@ -18,7 +18,7 @@ import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 
 enum class RepositoryTab(val label: String) {
-    OVERVIEW("概览"), COMMITS("提交"), BRANCHES("分支"), ISSUES("Issue"), PULLS("PR"),
+    OVERVIEW("概览"), COMMITS("提交"), ISSUES("Issue"), PULLS("PR"),
 }
 
 /** 先核实仓库访问边界，再按当前标签读取；各分页独立保留内容与错误。 */
@@ -40,7 +40,6 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
     private var overviewJob: Job? = null
     private var cooldownJob: Job? = null
     private var selectedTab = RepositoryTab.OVERVIEW
-    private var showTags = false
     private var issueFilter = "open"
     private var pullFilter = "open"
     private var issuesDirty = false
@@ -49,14 +48,6 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
         repository.getCommits(requireNotNull(currentRepoPath), page = page, forceRefresh = force)
     })
     val commits: StateFlow<RepositoryPageState<Commit>> = commitLoader.state
-    private val branchLoader = RepositoryPageLoader(viewModelScope, Branch::name, { page, force ->
-        repository.getBranches(requireNotNull(currentRepoPath), page = page, forceRefresh = force)
-    })
-    val branches: StateFlow<RepositoryPageState<Branch>> = branchLoader.state
-    private val tagLoader = RepositoryPageLoader(viewModelScope, Tag::name, { page, force ->
-        repository.getTags(requireNotNull(currentRepoPath), page = page, forceRefresh = force)
-    })
-    val tags: StateFlow<RepositoryPageState<Tag>> = tagLoader.state
     private val issueLoaders = mutableMapOf<String, RepositoryPageLoader<Issue>>()
     private val pullLoaders = mutableMapOf<String, RepositoryPageLoader<PullRequest>>()
 
@@ -93,9 +84,8 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
         if (!_secretRepository.value) loadOverview(false)
     }
 
-    fun selectTab(tab: RepositoryTab, tags: Boolean = false, issues: String = "open", pulls: String = "open") {
+    fun selectTab(tab: RepositoryTab, issues: String = "open", pulls: String = "open") {
         selectedTab = tab
-        showTags = tags
         issueFilter = issues
         pullFilter = pulls
         loadSelectedPage()
@@ -106,7 +96,6 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
         when (selectedTab) {
             RepositoryTab.OVERVIEW -> Unit
             RepositoryTab.COMMITS -> commitLoader.loadInitial()
-            RepositoryTab.BRANCHES -> if (showTags) tagLoader.loadInitial() else branchLoader.loadInitial()
             RepositoryTab.ISSUES -> {
                 if (issuesDirty) {
                     issuesDirty = false
@@ -130,7 +119,6 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
         else if (!_secretRepository.value) when (selectedTab) {
             RepositoryTab.OVERVIEW -> Unit
             RepositoryTab.COMMITS -> commitLoader.refresh()
-            RepositoryTab.BRANCHES -> if (showTags) tagLoader.refresh() else branchLoader.refresh()
             RepositoryTab.ISSUES -> issueLoader(issueFilter).refresh()
             RepositoryTab.PULLS -> pullLoader(pullFilter).refresh()
         }
@@ -141,7 +129,6 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
         when (selectedTab) {
             RepositoryTab.OVERVIEW -> Unit
             RepositoryTab.COMMITS -> commitLoader.loadMore()
-            RepositoryTab.BRANCHES -> if (showTags) tagLoader.loadMore() else branchLoader.loadMore()
             RepositoryTab.ISSUES -> issueLoader(issueFilter).loadMore()
             RepositoryTab.PULLS -> pullLoader(pullFilter).loadMore()
         }
@@ -153,7 +140,6 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
         else when (selectedTab) {
             RepositoryTab.OVERVIEW -> Unit
             RepositoryTab.COMMITS -> commitLoader.retry()
-            RepositoryTab.BRANCHES -> if (showTags) tagLoader.retry() else branchLoader.retry()
             RepositoryTab.ISSUES -> issueLoader(issueFilter).retry()
             RepositoryTab.PULLS -> pullLoader(pullFilter).retry()
         }
@@ -197,8 +183,6 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun clearPages() {
         commitLoader.clear()
-        branchLoader.clear()
-        tagLoader.clear()
         issueLoaders.values.forEach { it.clear() }
         pullLoaders.values.forEach { it.clear() }
     }

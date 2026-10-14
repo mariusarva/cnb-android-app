@@ -29,6 +29,38 @@ class CNBApiRepositoryPageTest {
     }
 
     @Test
+    fun codeRequestsKeepTheSelectedRefForRootDirectoryAndFile(): Unit = runBlocking {
+        val requests = CopyOnWriteArrayList<HttpUrl>()
+        val repo = repository {
+            requests += it
+            if (it.encodedPath.endsWith("read%20me.txt")) {
+                """{"type":"blob","content":"aGVsbG8=","encoding":"base64"}"""
+            } else {
+                """{"type":"tree","entries":[{"name":"read me.txt","path":"docs/read me.txt","type":"blob"}]}"""
+            }
+        }
+        val ref = "feat/mobile + 中文"
+        assertEquals(1, repo.getContents("org/team/repo", ref).size)
+        assertEquals("docs/read me.txt", repo.getContents("org/team/repo", ref, "docs").single().path)
+        assertEquals("hello", repo.getFileContent("org/team/repo", ref, "docs/read me.txt"))
+        assertTrue(requests.all { it.queryParameter("ref") == ref })
+        assertEquals(listOf("/org/team/repo/-/git/contents", "/org/team/repo/-/git/contents/docs",
+            "/org/team/repo/-/git/contents/docs/read%20me.txt"), requests.map { it.encodedPath })
+    }
+
+    @Test
+    fun emptyTreeDoesNotListItselfAsAChild(): Unit = runBlocking {
+        val repo = repository { """{"type":"tree","name":"docs","path":"docs","entries":[]}""" }
+        assertTrue(repo.getContents("org/repo", "main", "docs").isEmpty())
+    }
+
+    @Test
+    fun emptyRepositoryDoesNotInventAFile(): Unit = runBlocking {
+        val repo = repository { """{"type":"empty","name":"repo","path":""}""" }
+        assertTrue(repo.getContents("org/repo").isEmpty())
+    }
+
+    @Test
     fun pagesUseOfficialParametersAndIsolateRepoStateAndRef(): Unit = runBlocking {
         val requests = CopyOnWriteArrayList<HttpUrl>()
         val repo = repository { requests += it; "[]" }

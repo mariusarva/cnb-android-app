@@ -195,7 +195,7 @@ class CNBApiRepository(
             }
             if (response.entries.isNotEmpty()) {
                 response.entries
-            } else if (response.name.isNotBlank()) {
+            } else if (response.type != "tree" && response.type != "empty" && response.name.isNotBlank()) {
                 listOf(
                     ContentItem(
                         name = response.name,
