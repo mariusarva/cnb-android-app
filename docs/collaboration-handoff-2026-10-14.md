@@ -28,6 +28,12 @@
 - 最新两轮 NPC 状态及构建跳转改动已完成本地 Kotlin 编译、Debug/Alpha 构建和 lint；最后一次 lint 为 0 错误、24 条既有警告。本地未使用受控发行签名。
 - 本次交接仅改文档，执行 `git diff --check`，不重复构建或设备测试。此处不声称已安装最新 APK 或完成最新功能的手机验收。
 
+### 文档交付期间的远端更新
+
+首次推送文档时，远端已新增 `28ae0674a781b05b5ba9a329947571158d7f9cac`（`chore: 清理未使用的颜色资源`）：仅删除 `app/src/main/res/values/colors.xml` 的两个未使用颜色，不改变上述协作行为。该提交通过普通 merge 保留，没有重写双方历史；此处的 merge 仅同步功能分支，main 仍未合并。
+
+因此最终交付包含 `1117aa0` 的 72 个阶段提交、这项远端资源清理，以及交接文档/同步提交。上表保留首次核对快照；实际最新代码基线已为 `28ae067`，最终分支 HEAD 以远端为准。上面的 `1117aa0` CI 不能直接作为后来提交的通过证据，合并 main 前必须核对最终 HEAD 的 CI。
+
 ## 2. 已实现的产品行为
 
 ### Issue 与协作入口
@@ -176,7 +182,7 @@ Java/Kotlin 路径以下均相对 `app/src/main/java/top/maimaioo/cnbapp/android
 
 先阅读 agent.md 和 docs/collaboration-handoff-2026-10-14.md，检查 git status --short 并保留已有改动，然后同步远端确认实际分支、HEAD、main 和 PR #17 状态。
 
-交接代码基线是 feat/issue-management / 1117aa065702adc801636885b6e214023c12e63f，后面还有交接文档提交。代码基线的 Alpha 和 PR CI 已通过，交接时 PR #17 尚未合并。请重新核对最终 HEAD 的 CI；若尚未合并且检查通过，按项目流程完成合并。若已经合并，只确认结果，不重复合并。
+协作代码基线是 feat/issue-management / 1117aa065702adc801636885b6e214023c12e63f，后续还有远端颜色资源清理 28ae067、交接文档及同步提交。1117aa0 的 Alpha 和 PR CI 已通过，交接时 PR #17 尚未合并。请重新核对最终 HEAD 的 CI；若尚未合并且检查通过，按项目流程完成合并。若已经合并，只确认结果，不重复合并。
 
 合并后从更新后的 origin/main 按我随后提供的需求创建 feat/<简述> 分支。新模块需求未说明前不要自行开展新功能。不要创建 Tag，不修改 /Users/maimai06/Git/Auth-Service；后端共同协议仅只读参考。
 
