@@ -12,6 +12,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavController
@@ -48,6 +49,7 @@ fun MainScreen(
     val tabs = mainTabs()
     // 离开主界面进入详情时保留所在 Tab，返回后恢复原列表而不是重新选中首页。
     var selectedTab by rememberSaveable { mutableStateOf(tabs[0].route) }
+    val tabStates = rememberSaveableStateHolder()
     LaunchedEffect(selectedTab) { AppDiagnostics.record("navigation", "main_tab=$selectedTab") }
     Scaffold(
         topBar = {
@@ -83,12 +85,14 @@ fun MainScreen(
         }
     ) { innerPadding ->
         Box(modifier = Modifier.padding(innerPadding)) {
-            when (selectedTab) {
-                "home" -> HomeScreen(navController, authViewModel)
-                "repos" -> ReposScreen(navController, authViewModel)
-                "issues" -> CollaborationScreen(navController, authViewModel, pullRequestViewModel)
-                "builds" -> BuildsScreen(navController, authViewModel)
-                "profile" -> ProfileScreen(navController, authViewModel)
+            tabStates.SaveableStateProvider(selectedTab) {
+                when (selectedTab) {
+                    "home" -> HomeScreen(navController, authViewModel)
+                    "repos" -> ReposScreen(navController, authViewModel)
+                    "issues" -> CollaborationScreen(navController, authViewModel, pullRequestViewModel)
+                    "builds" -> BuildsScreen(navController, authViewModel)
+                    "profile" -> ProfileScreen(navController, authViewModel)
+                }
             }
         }
     }

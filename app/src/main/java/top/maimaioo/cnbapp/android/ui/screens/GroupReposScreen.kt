@@ -1,5 +1,7 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import top.maimaioo.cnbapp.android.ui.components.RepoCard
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues

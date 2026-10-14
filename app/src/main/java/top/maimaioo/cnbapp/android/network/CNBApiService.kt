@@ -87,10 +87,18 @@ interface CNBApiService {
     suspend fun getRepo(@Path(value = "repo", encoded = true) repo: String): Repo
 
     @GET("{repo}/-/git/branches")
-    suspend fun getBranches(@Path(value = "repo", encoded = true) repo: String): List<Branch>
+    suspend fun getBranches(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 20,
+    ): List<Branch>
 
     @GET("{repo}/-/git/tags")
-    suspend fun getTags(@Path(value = "repo", encoded = true) repo: String): List<top.maimaioo.cnbapp.android.data.model.Tag>
+    suspend fun getTags(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 20,
+    ): List<top.maimaioo.cnbapp.android.data.model.Tag>
 
     @GET("{repo}/-/git/commits")
     suspend fun getCommits(

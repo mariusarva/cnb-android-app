@@ -1,5 +1,7 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import top.maimaioo.cnbapp.android.ui.components.RepoCard
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -127,47 +129,6 @@ fun GroupCard(group: Group, onClick: () -> Unit = {}) {
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-            }
-        }
-    }
-}
-
-@Composable
-fun RepoCard(repo: Repo, onClick: () -> Unit = {}) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = repo.path,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                if (repo.visibility == "private") {
-                    Icon(
-                        Icons.Filled.Lock,
-                        contentDescription = "私有",
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-            if (!repo.description.isNullOrBlank()) {
-                Text(
-                    text = repo.description,
-                    fontSize = 13.sp,
-                    maxLines = 2,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("★ ${repo.star_count}", fontSize = 12.sp)
-                Text("⑂ ${repo.fork_count}", fontSize = 12.sp)
-                Text(repo.language ?: "", fontSize = 12.sp)
             }
         }
     }

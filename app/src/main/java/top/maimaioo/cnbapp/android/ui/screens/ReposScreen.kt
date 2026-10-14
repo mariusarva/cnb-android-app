@@ -1,54 +1,96 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
-import top.maimaioo.cnbapp.android.data.model.Repo
+import top.maimaioo.cnbapp.android.ui.components.RepoCard
+import top.maimaioo.cnbapp.android.ui.components.RepositoryFeedback
+import top.maimaioo.cnbapp.android.ui.format.RepositorySort
+import top.maimaioo.cnbapp.android.ui.format.RepositoryVisibility
+import top.maimaioo.cnbapp.android.ui.format.filterRepositories
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
+import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
 
-/**
- * 仓库 Tab：展示我的全部仓库。
- */
+/** 当前账号可见仓库：本地搜索和筛选，显式刷新目录。 */
 @Composable
-fun ReposScreen(navController: NavController, authViewModel: top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel) {
-    val mainViewModel: MainViewModel = viewModel()
-    val allRepos by mainViewModel.allRepos.collectAsState()
-    val loading by mainViewModel.loading.collectAsState()
+fun ReposScreen(navController: NavController, authViewModel: AuthViewModel) {
+    val viewModel: MainViewModel = viewModel()
+    val allRepos by viewModel.allRepos.collectAsState()
+    val loading by viewModel.reposLoading.collectAsState()
+    val error by viewModel.reposError.collectAsState()
+    val canRetry by viewModel.reposCanRetry.collectAsState()
+    var query by rememberSaveable { mutableStateOf("") }
+    var visibility by rememberSaveable { mutableStateOf(RepositoryVisibility.ALL) }
+    var sort by rememberSaveable { mutableStateOf(RepositorySort.RECENT) }
+    var sortMenu by remember { mutableStateOf(false) }
+    val repos = remember(allRepos, query, visibility, sort) { filterRepositories(allRepos, query, visibility, sort) }
+    val listState = rememberLazyListState()
 
-    if (loading && allRepos.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
-            CircularProgressIndicator()
+    Column(modifier = Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            placeholder = { Text("搜索名称、路径或描述") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            trailingIcon = {
+                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                    Icon(Icons.Default.Clear, contentDescription = "清空搜索")
+                }
+            },
+            singleLine = true,
+        )
+        Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RepositoryVisibility.entries.forEach { filter ->
+                FilterChip(selected = visibility == filter, onClick = { visibility = filter }, label = { Text(filter.label) })
+            }
         }
-        return
-    }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        item {
-            Text(
-                text = "共 ${allRepos.size} 个仓库",
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("显示 ${repos.size} / ${allRepos.size} 个仓库", style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            Box {
+                TextButton(onClick = { sortMenu = true }) { Text(sort.label) }
+                DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                    RepositorySort.entries.forEach { order ->
+                        DropdownMenuItem(text = { Text(order.label) }, onClick = { sort = order; sortMenu = false })
+                    }
+                }
+            }
+            IconButton(onClick = { viewModel.refreshRepos() }, enabled = !loading && canRetry) {
+                Icon(Icons.Default.Refresh, contentDescription = "刷新仓库")
+            }
         }
-        items(allRepos) { repo ->
-            RepoCard(repo) {
-                navController.navigate(Routes.repoDetail(repo.path, repo.isSecretRepository))
+        if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+        LazyColumn(modifier = Modifier.fillMaxSize(), state = listState, contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            error?.let { message ->
+                item("error") { RepositoryFeedback(message, !loading && canRetry) { viewModel.refreshRepos() } }
+            }
+            if (repos.isEmpty() && !loading && error == null) {
+                item("empty") {
+                    Text(if (allRepos.isEmpty()) "当前账号没有可见仓库" else "没有匹配的仓库，请调整搜索或筛选条件",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            items(repos, key = { "repo:${it.path}" }) { repo ->
+                RepoCard(repo) { navController.navigate(Routes.repoDetail(repo.path, repo.isSecretRepository)) }
             }
         }
     }

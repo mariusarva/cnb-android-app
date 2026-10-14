@@ -23,8 +23,11 @@ class RoutesTest {
     }
 
     @Test
-    fun codeBrowserRouteUsesOnlyRepositoryPathSegment() {
-        assertEquals("code/{repoPath}", Routes.CODE_BROWSER)
+    fun codeBrowserRouteSupportsOptionalEncodedRefsAndPaths() {
+        assertEquals("code/{repoPath}?ref={ref}&path={path}", Routes.CODE_BROWSER)
+        assertEquals("code/org%2Frepo?ref=feat%2Fa%20%2B%20b&path=docs%2Fread%20me.md",
+            Routes.codeBrowser("org/repo", "feat/a + b", "docs/read me.md"))
+        assertEquals("code/org%2Frepo?path=README.md", Routes.codeBrowser("org/repo", path = "README.md"))
     }
 
     @Test

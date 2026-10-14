@@ -6,11 +6,55 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CachedRequestTest {
+
+    @Test
+    fun forbiddenRefreshEvictsPreviouslyVisibleData() = runBlocking {
+        val cache = CachedRequest<String>(ttlNanos = Long.MAX_VALUE)
+        cache.get { "private-data" }
+        val failure = retrofit2.HttpException(retrofit2.Response.error<String>(403,
+            "denied".toResponseBody()))
+        assertTrue(runCatching { cache.get(forceRefresh = true) { throw failure } }.isFailure)
+        assertEquals("recovered", cache.get { "recovered" })
+    }
+
+    @Test
+    fun explicitRefreshBypassesFreshValuesAndFailureKeepsTheLastSuccess() = runBlocking {
+        val cache = CachedRequest<String>(ttlNanos = Long.MAX_VALUE)
+        assertEquals("first", cache.get { "first" })
+        assertEquals("second", cache.get(forceRefresh = true) { "second" })
+        assertTrue(runCatching { cache.get(forceRefresh = true) { throw IOException("offline") } }.isFailure)
+        assertEquals("second", cache.get { error("有效缓存不应触网") })
+    }
+
+    @Test
+    fun concurrentForcedRefreshesShareTheResultThatCompletedWhileWaiting() = runBlocking {
+        val cache = CachedRequest<String>(ttlNanos = Long.MAX_VALUE)
+        cache.get { "first" }
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        var calls = 0
+        val requests = (1..3).map {
+            async {
+                cache.get(forceRefresh = true) {
+                    calls++
+                    entered.complete(Unit)
+                    release.await()
+                    "second"
+                }
+            }
+        }
+        entered.await()
+        kotlinx.coroutines.yield()
+        release.complete(Unit)
+        assertEquals(listOf("second", "second", "second"), requests.map { it.await() })
+        assertEquals(1, calls)
+    }
 
     @Test
     fun concurrentCallersShareOneInFlightRequest() = runBlocking {

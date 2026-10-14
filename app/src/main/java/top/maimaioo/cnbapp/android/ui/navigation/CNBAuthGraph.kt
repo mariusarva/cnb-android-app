@@ -251,11 +251,15 @@ private fun CNBAccountGraph(
         composable(
             Routes.CODE_BROWSER,
             arguments = listOf(
-                androidx.navigation.navArgument("repoPath") { type = androidx.navigation.NavType.StringType }
+                androidx.navigation.navArgument("repoPath") { type = androidx.navigation.NavType.StringType },
+                androidx.navigation.navArgument("ref") { type = androidx.navigation.NavType.StringType; defaultValue = "" },
+                androidx.navigation.navArgument("path") { type = androidx.navigation.NavType.StringType; defaultValue = "" },
             )
         ) { entry ->
             val repoPath = entry.arguments?.getString("repoPath").orEmpty()
-            AccountBusinessContent(targetRoute, gate) { CodeBrowserScreen(repoPath, ref = "", path = "", navController) }
+            val ref = entry.arguments?.getString("ref").orEmpty()
+            val path = entry.arguments?.getString("path").orEmpty()
+            AccountBusinessContent(targetRoute, gate) { CodeBrowserScreen(repoPath, ref, path, navController) }
         }
     }
 }

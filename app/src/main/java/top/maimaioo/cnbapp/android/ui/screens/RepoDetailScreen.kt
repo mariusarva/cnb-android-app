@@ -6,131 +6,168 @@ import java.net.URLEncoder
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
-import top.maimaioo.cnbapp.android.data.model.Commit
-import top.maimaioo.cnbapp.android.data.model.Issue
-import top.maimaioo.cnbapp.android.data.model.PullRequest
 import top.maimaioo.cnbapp.android.BuildConfig
+import top.maimaioo.cnbapp.android.CNBApplication
+import top.maimaioo.cnbapp.android.data.model.*
+import top.maimaioo.cnbapp.android.ui.components.PullRequestRow
+import top.maimaioo.cnbapp.android.ui.components.RepositoryFeedback
+import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
+import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
+import top.maimaioo.cnbapp.android.ui.format.visibilityLabel
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
-import top.maimaioo.cnbapp.android.ui.viewmodel.RepoDetailViewModel
-import top.maimaioo.cnbapp.android.ui.viewmodel.RepoDetailViewModelFactory
+import top.maimaioo.cnbapp.android.ui.viewmodel.*
 
-/**
- * 仓库详情页：概览、提交、分支、Issue、PR。
- */
+/** 仓库详情按标签读取，独立分页、重试和保留滚动位置。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navController: NavController) {
-    val viewModel: RepoDetailViewModel = viewModel(factory = RepoDetailViewModelFactory(app()))
+    val context = LocalContext.current
+    val viewModel: RepoDetailViewModel = viewModel(factory = RepoDetailViewModelFactory(context.applicationContext as CNBApplication))
+    var selectedTab by rememberSaveable(repoPath) { mutableStateOf(RepositoryTab.OVERVIEW) }
+    var showTags by rememberSaveable(repoPath) { mutableStateOf(false) }
+    var issueFilter by rememberSaveable(repoPath) { mutableStateOf("open") }
+    var pullFilter by rememberSaveable(repoPath) { mutableStateOf("open") }
     LaunchedEffect(repoPath, isSecretRepository) { viewModel.load(repoPath, isSecretRepository) }
+    LaunchedEffect(selectedTab, showTags, issueFilter, pullFilter) {
+        viewModel.selectTab(selectedTab, showTags, issueFilter, pullFilter)
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     val savedStateHandle = (lifecycleOwner as? NavBackStackEntry)?.savedStateHandle
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME, lifecycleOwner = lifecycleOwner) {
-        // 只消费当前仓库页面的标记，返回后同步 Issue，不重复读取仓库概览等数据。
-        if (savedStateHandle?.remove<Boolean>("issue-list-dirty") == true && !isSecretRepository) {
-            viewModel.refreshIssues(repoPath)
-        }
+        if (savedStateHandle?.remove<Boolean>("issue-list-dirty") == true) viewModel.refreshIssues(repoPath)
     }
 
     val repo by viewModel.repo.collectAsState()
+    val overviewLoading by viewModel.loading.collectAsState()
+    val overviewError by viewModel.error.collectAsState()
+    val overviewCanRetry by viewModel.canRetry.collectAsState()
+    val secret by viewModel.secretRepository.collectAsState()
+    val commits by viewModel.commits.collectAsState()
     val branches by viewModel.branches.collectAsState()
     val tags by viewModel.tags.collectAsState()
-    val commits by viewModel.commits.collectAsState()
-    val issues by viewModel.issues.collectAsState()
-    val issuesRefreshing by viewModel.issuesRefreshing.collectAsState()
-    val issuesError by viewModel.issuesError.collectAsState()
-    val pulls by viewModel.pulls.collectAsState()
-    val loading by viewModel.loading.collectAsState()
-    // 直接根据路由判断，避免首帧先闪过普通仓库 Tab；ViewModel 仍会再次校验并拦截请求。
-    val secretRepository = isSecretRepository
-    val context = LocalContext.current
+    val issues by viewModel.issues(issueFilter).collectAsState()
+    val pulls by viewModel.pulls(pullFilter).collectAsState()
+    val activePage = when (selectedTab) {
+        RepositoryTab.OVERVIEW -> null
+        RepositoryTab.COMMITS -> commits
+        RepositoryTab.BRANCHES -> if (showTags) tags else branches
+        RepositoryTab.ISSUES -> issues
+        RepositoryTab.PULLS -> pulls
+    }
+    val scrollStates = rememberSaveableStateHolder()
+    val timeZone = rememberDeviceTimeZone()
+    val openCode: (String?) -> Unit = { ref -> navController.navigate(Routes.codeBrowser(repoPath, ref)) }
 
-    var selectedTab by rememberSaveable(repoPath) { mutableIntStateOf(0) }
-    val tabs = listOf("概览", "提交", "分支", "Issue", "PR")
-
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(repoPath, maxLines = 1) },
-                navigationIcon = {
-                    IconButton(onClick = { navController.popBackStack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
-                )
-            )
-        }
-    ) { padding ->
-        if (secretRepository) {
-            SecretRepositoryNotice(
-                repoPath = repoPath,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding),
-                onOpenInBrowser = {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse(secretRepositoryWebUrl(repoPath))),
-                    )
-                },
-                onBack = { navController.popBackStack() },
-            )
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(padding)
-            ) {
-                // Tab 栏
-                TabRow(selectedTabIndex = selectedTab) {
-                    tabs.forEachIndexed { index, tab ->
-                        Tab(
-                            selected = selectedTab == index,
-                            onClick = { selectedTab = index },
-                            text = { Text(tab) }
-                        )
-                    }
+    Scaffold(topBar = {
+        TopAppBar(title = { Text(repoPath, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            navigationIcon = { IconButton(onClick = { navController.popBackStack() }) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+            } },
+            actions = {
+                if (!isSecretRepository && !secret) IconButton(onClick = viewModel::refresh,
+                    enabled = if (repo == null || activePage == null) !overviewLoading && overviewCanRetry
+                    else !activePage.loading && activePage.canRetry) {
+                    Icon(Icons.Default.Refresh, contentDescription = "刷新当前标签")
                 }
-
-                if (loading && repo == null) {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
-                } else {
+            },
+            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primary,
+                titleContentColor = MaterialTheme.colorScheme.onPrimary,
+                navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
+                actionIconContentColor = MaterialTheme.colorScheme.onPrimary))
+    }) { padding ->
+        if (isSecretRepository || secret) {
+            SecretRepositoryNotice(repoPath, Modifier.fillMaxSize().padding(padding),
+                onOpenInBrowser = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(secretRepositoryWebUrl(repoPath)))) },
+                onBack = { navController.popBackStack() })
+        } else Column(modifier = Modifier.fillMaxSize().padding(padding)) {
+            ScrollableTabRow(selectedTabIndex = selectedTab.ordinal, edgePadding = 0.dp) {
+                RepositoryTab.entries.forEach { tab ->
+                    Tab(selected = selectedTab == tab, onClick = { selectedTab = tab }, text = { Text(tab.label) })
+                }
+            }
+            if (repo == null) {
+                Box(modifier = Modifier.fillMaxSize().padding(16.dp), contentAlignment = Alignment.Center) {
+                    if (overviewError != null) RepositoryFeedback(overviewError.orEmpty(), !overviewLoading && overviewCanRetry, viewModel::retry)
+                    else CircularProgressIndicator()
+                }
+            } else {
+                when (selectedTab) {
+                    RepositoryTab.BRANCHES -> RepositoryFilters(showTags, "分支", "标签") { showTags = it }
+                    RepositoryTab.ISSUES -> RepositoryFilters(issueFilter == "closed", "开启", "关闭") { issueFilter = if (it) "closed" else "open" }
+                    RepositoryTab.PULLS -> RepositoryFilters(pullFilter == "closed", "开启", "关闭 / 已合并") { pullFilter = if (it) "closed" else "open" }
+                    else -> Unit
+                }
+                val scrollKey = when (selectedTab) {
+                    RepositoryTab.BRANCHES -> "branches:$showTags"
+                    RepositoryTab.ISSUES -> "issues:$issueFilter"
+                    RepositoryTab.PULLS -> "pulls:$pullFilter"
+                    else -> selectedTab.name
+                }
+                scrollStates.SaveableStateProvider(scrollKey) {
                     when (selectedTab) {
-                        0 -> OverviewTab(repo, repoPath, navController)
-                        1 -> CommitsTab(commits)
-                        2 -> BranchesTab(branches, tags)
-                        3 -> IssuesTab(
-                            issues,
-                            repoPath,
-                            navController,
-                            issuesRefreshing,
-                            issuesError,
-                            onRetry = { viewModel.refreshIssues(repoPath) },
-                        )
-                        4 -> PullsTab(pulls, repoPath, navController)
+                        RepositoryTab.OVERVIEW -> RepositoryOverview(repo!!, overviewLoading, overviewError, overviewCanRetry,
+                            viewModel::retry, { openCode(repo?.default_branch) },
+                            { path -> navController.navigate(Routes.repoDetail(path)) })
+                        RepositoryTab.COMMITS -> RepositoryPagedList(commits, "暂无提交", Commit::id, viewModel::loadMore, viewModel::retry) { commit ->
+                            Card(modifier = Modifier.fillMaxWidth().clickable { openCode(commit.id) }) {
+                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(commit.displayTitle, fontWeight = FontWeight.Medium)
+                                    Text(listOf(commit.displayShortId, commit.displayAuthor).filter(String::isNotBlank).joinToString(" · "),
+                                        style = MaterialTheme.typography.bodySmall)
+                                    formatBuildTimestamp(commit.committed_date ?: commit.commit?.committer?.date
+                                        ?: commit.authored_date ?: commit.commit?.author?.date, timeZone)?.let {
+                                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    }
+                                    Text("浏览此版本", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                                }
+                            }
+                        }
+                        RepositoryTab.BRANCHES -> if (showTags) {
+                            RepositoryPagedList(tags, "暂无标签", Tag::name, viewModel::loadMore, viewModel::retry) { tag ->
+                                RepositoryRefCard(tag.name, tag.commit?.displayShortId, "标签", { openCode(tag.name) })
+                            }
+                        } else {
+                            RepositoryPagedList(branches, "暂无分支", Branch::name, viewModel::loadMore, viewModel::retry) { branch ->
+                                val labels = listOfNotNull("默认分支".takeIf { branch.name == repo?.default_branch }, "受保护".takeIf { branch.protected })
+                                RepositoryRefCard(branch.name, branch.commit?.displayShortId, labels.joinToString(" · "), { openCode(branch.name) })
+                            }
+                        }
+                        RepositoryTab.ISSUES -> RepositoryPagedList(issues, "暂无${if (issueFilter == "open") "开启" else "关闭"} Issue",
+                            Issue::number, viewModel::loadMore, viewModel::retry) { issue ->
+                            IssueRow(issue, showRepository = false) { issue.number.toIntOrNull()?.let {
+                                navController.navigate(Routes.issueDetail(repoPath, it))
+                            } }
+                        }
+                        RepositoryTab.PULLS -> RepositoryPagedList(pulls, "暂无${if (pullFilter == "open") "开启" else "关闭或已合并"} PR",
+                            PullRequest::number, viewModel::loadMore, viewModel::retry) { pull ->
+                            val target = pull.targetRepoPath(repoPath)
+                            PullRequestRow(PullRequestListItem(target, pull), timeZone, showRepository = false) {
+                                pull.number.toIntOrNull()?.let { navController.navigate(Routes.pullRequestDetail(target, it)) }
+                            }
+                        }
                     }
                 }
             }
@@ -139,36 +176,94 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
 }
 
 @Composable
-private fun SecretRepositoryNotice(
-    repoPath: String,
-    modifier: Modifier = Modifier,
-    onOpenInBrowser: () -> Unit,
-    onBack: () -> Unit,
-) {
-    Column(
-        modifier = modifier.padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(
-            text = "该仓库仅支持网页访问",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
-        )
+private fun RepositoryFilters(second: Boolean, firstLabel: String, secondLabel: String, onChange: (Boolean) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        FilterChip(selected = !second, onClick = { onChange(false) }, label = { Text(firstLabel) })
+        FilterChip(selected = second, onClick = { onChange(true) }, label = { Text(secondLabel) })
+    }
+}
+
+@Composable
+private fun <T> RepositoryPagedList(state: RepositoryPageState<T>, emptyText: String, identity: (T) -> String,
+    onMore: () -> Unit, onRetry: () -> Unit, content: @Composable (T) -> Unit) {
+    LazyColumn(modifier = Modifier.fillMaxSize().testTag("repository-page-list"), state = rememberLazyListState(), contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item("status") {
+            if (state.loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            if (state.loaded && state.items.isNotEmpty()) Text("已加载 ${state.items.size} 项",
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (state.items.isEmpty() && state.loaded && !state.loading && state.error == null) {
+            item("empty") { Text(emptyText, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        }
+        // 编号和路径由 API 提供，额外位置前缀兼容异常的空标识，避免列表 key 冲突。
+        itemsIndexed(state.items, key = { index, item -> "item:$index:${identity(item)}" }) { _, item -> content(item) }
+        state.error?.let { message ->
+            item("error") { RepositoryFeedback(message, !state.loading && state.canRetry, onRetry) }
+        }
+        if (state.hasMore && state.error == null) item("more") {
+            TextButton(onClick = onMore, enabled = !state.loading, modifier = Modifier.fillMaxWidth()) { Text("加载更多") }
+        }
+    }
+}
+
+@Composable
+private fun RepositoryRefCard(name: String, sha: String?, label: String, onClick: () -> Unit) {
+    Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(name, fontWeight = FontWeight.Medium)
+            if (label.isNotBlank()) Text(label, style = MaterialTheme.typography.labelMedium)
+            if (!sha.isNullOrBlank()) Text(sha, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("浏览代码", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+        }
+    }
+}
+
+@Composable
+private fun RepositoryOverview(repo: Repo, loading: Boolean, error: String?, canRetry: Boolean,
+    onRetry: () -> Unit, onCode: () -> Unit, onUpstream: (String) -> Unit) {
+    val timeZone = rememberDeviceTimeZone()
+    LazyColumn(modifier = Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (loading) item("loading") { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
+        error?.let { item("error") { RepositoryFeedback(it, !loading && canRetry, onRetry) } }
+        item("repo") {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(repo.name.ifBlank { repo.path.substringAfterLast('/') }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text(repo.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    val labels = listOfNotNull(repo.visibilityLabel(), "已归档".takeIf { repo.archived }, repo.language?.takeIf(String::isNotBlank))
+                    if (labels.isNotEmpty()) Text(labels.joinToString(" · "))
+                    repo.description?.takeIf(String::isNotBlank)?.let { Text(it) }
+                    Text("★ ${repo.star_count}    ⑂ ${repo.fork_count}")
+                    repo.default_branch?.takeIf(String::isNotBlank)?.let { Text("默认分支：$it") }
+                    repo.license?.takeIf(String::isNotBlank)?.let { Text("许可证：$it") }
+                    formatBuildTimestamp(repo.created_at, timeZone)?.let { Text("创建于 $it", style = MaterialTheme.typography.bodySmall) }
+                    formatBuildTimestamp(repo.last_activity ?: repo.updated_at, timeZone)?.let { Text("更新于 $it", style = MaterialTheme.typography.bodySmall) }
+                }
+            }
+        }
+        item("code") { Button(onClick = onCode, modifier = Modifier.fillMaxWidth()) { Text("浏览代码") } }
+        repo.forkedFromRepo?.path?.takeIf(String::isNotBlank)?.let { path ->
+            item("upstream") { OutlinedButton(onClick = { onUpstream(path) }, modifier = Modifier.fillMaxWidth()) { Text("上游仓库：$path") } }
+        }
+    }
+}
+
+@Composable
+private fun SecretRepositoryNotice(repoPath: String, modifier: Modifier = Modifier, onOpenInBrowser: () -> Unit, onBack: () -> Unit) {
+    Column(modifier = modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+        Text("该仓库仅支持网页访问", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(12.dp))
-        Text(
-            text = "${repoPath.trim('/')} 是受保护的密钥仓库。为保护密钥，CNB App 无法读取仓库内容、分支、提交、Issue 或合并请求。",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text("${repoPath.trim('/')} 是受保护的密钥仓库。为保护密钥，CNB App 无法读取仓库内容、分支、提交、Issue 或合并请求。",
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(modifier = Modifier.height(20.dp))
         Button(onClick = onOpenInBrowser, modifier = Modifier.fillMaxWidth()) {
-            Icon(Icons.Filled.OpenInBrowser, contentDescription = null)
+            Icon(Icons.Default.OpenInBrowser, contentDescription = null)
             Spacer(modifier = Modifier.width(8.dp))
             Text("在浏览器中打开")
         }
-        TextButton(onClick = onBack) {
-            Text("返回")
-        }
+        TextButton(onClick = onBack) { Text("返回") }
     }
 }
 
@@ -177,164 +272,3 @@ internal fun secretRepositoryWebUrl(repoPath: String): String =
 
 private fun encodeWebPathSegment(value: String): String =
     URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
-
-// ============ 概览 ============
-@Composable
-private fun OverviewTab(repo: top.maimaioo.cnbapp.android.data.model.Repo?, repoPath: String, navController: NavController) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        repo?.let { r ->
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Text(r.name, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        if (!r.description.isNullOrBlank()) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(r.description, fontSize = 14.sp)
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Text("★ ${r.star_count}")
-                            Text("⑂ ${r.fork_count}")
-                            Text(r.language ?: "")
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
-            Button(
-                onClick = { navController.navigate(Routes.codeBrowser(repoPath)) },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("浏览代码")
-            }
-        }
-    }
-}
-
-// ============ 提交 ============
-@Composable
-private fun CommitsTab(commits: List<Commit>) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(commits, key = { it.id }) { commit ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(commit.displayTitle, fontWeight = FontWeight.Medium)
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "${commit.displayShortId} · ${commit.displayAuthor}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-    }
-}
-
-// ============ 分支 ============
-@Composable
-private fun BranchesTab(branches: List<top.maimaioo.cnbapp.android.data.model.Branch>, tags: List<top.maimaioo.cnbapp.android.data.model.Tag>) {
-    var showTags by remember { mutableStateOf(false) }
-    Column(modifier = Modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            FilterChip(selected = !showTags, onClick = { showTags = false }, label = { Text("分支") })
-            FilterChip(selected = showTags, onClick = { showTags = true }, label = { Text("标签") })
-        }
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            if (showTags) {
-                items(tags, key = { it.name }) { tag ->
-                    Text(tag.name, modifier = Modifier.padding(vertical = 6.dp))
-                }
-            } else {
-                items(branches, key = { it.name }) { branch ->
-                    Text(branch.name, modifier = Modifier.padding(vertical = 6.dp))
-                }
-            }
-        }
-    }
-}
-
-// ============ Issue ============
-@Composable
-private fun IssuesTab(
-    issues: List<Issue>,
-    repoPath: String,
-    navController: NavController,
-    refreshing: Boolean,
-    error: String?,
-    onRetry: () -> Unit,
-) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        error?.let { message ->
-            item {
-                Column {
-                    Text(message, color = MaterialTheme.colorScheme.error)
-                    TextButton(onClick = onRetry, enabled = !refreshing) { Text("重试同步 Issue") }
-                }
-            }
-        }
-        items(issues, key = { it.number }) { issue ->
-            IssueRow(issue, showRepository = false) {
-                issue.number.toIntOrNull()?.let { number ->
-                    navController.navigate(Routes.issueDetail(repoPath, number))
-                }
-            }
-        }
-    }
-}
-
-// ============ PR ============
-@Composable
-private fun PullsTab(pulls: List<PullRequest>, repoPath: String, navController: NavController) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(pulls, key = { it.number }) { pr ->
-            pr.number.toIntOrNull()?.let { number ->
-                Card(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { navController.navigate(Routes.pullRequestDetail(repoPath, number)) }
-                ) {
-                    Column(modifier = Modifier.padding(12.dp)) {
-                        Text(pr.title, fontWeight = FontWeight.Medium)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "#${pr.number} · ${pr.state} · ${pr.source_branch ?: pr.head?.ref.orEmpty()} → ${pr.target_branch ?: pr.base?.ref.orEmpty()}",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun app() = androidx.compose.ui.platform.LocalContext.current.applicationContext as top.maimaioo.cnbapp.android.CNBApplication

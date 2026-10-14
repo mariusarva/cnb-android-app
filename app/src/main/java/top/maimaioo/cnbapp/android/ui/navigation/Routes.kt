@@ -16,7 +16,7 @@ object Routes {
     const val BUILD_DETAIL = "build/{repoPath}/{sn}"
     const val ISSUE_DETAIL = "issue/{repoPath}/{number}"
     const val PR_DETAIL = "pr/{repoPath}/{number}"
-    const val CODE_BROWSER = "code/{repoPath}"
+    const val CODE_BROWSER = "code/{repoPath}?ref={ref}&path={path}"
     const val UPDATE = "update"
 
     fun repoDetail(repoPath: String, isSecretRepository: Boolean = false): String =
@@ -33,7 +33,13 @@ object Routes {
     fun pullRequestDetail(repoPath: String, number: Int): String =
         "pr/${encode(repoPath)}/$number"
 
-    fun codeBrowser(repoPath: String): String = "code/${encode(repoPath)}"
+    fun codeBrowser(repoPath: String, ref: String? = null, path: String? = null): String {
+        val parameters = listOfNotNull(
+            ref?.takeIf(String::isNotBlank)?.let { "ref=${encode(it)}" },
+            path?.takeIf(String::isNotBlank)?.let { "path=${encode(it)}" },
+        )
+        return "code/${encode(repoPath)}" + if (parameters.isEmpty()) "" else parameters.joinToString("&", prefix = "?")
+    }
 
     private fun encode(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")

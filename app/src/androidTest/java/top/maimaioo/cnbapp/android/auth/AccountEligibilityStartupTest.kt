@@ -15,6 +15,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -96,6 +98,9 @@ class AccountEligibilityStartupTest {
     private var pullFiles = emptyList<ChangedFile>()
     private var paginatedPullCommits = false
     @Volatile private var pullStatisticsFail = false
+    private var repositoryPagesEnabled = false
+    @Volatile private var repositorySecondPageFails = false
+    private val repositoryRequests = CopyOnWriteArrayList<String>()
     private var extraPullRepositories = 0
     private var paginatedOpenPulls = false
     private val pullFileRequests = AtomicInteger()
@@ -117,6 +122,9 @@ class AccountEligibilityStartupTest {
         pullFiles = emptyList()
         paginatedPullCommits = false
         pullStatisticsFail = false
+        repositoryPagesEnabled = false
+        repositorySecondPageFails = false
+        repositoryRequests.clear()
         extraPullRepositories = 0
         paginatedOpenPulls = false
         pullFileRequests.set(0)
@@ -132,11 +140,48 @@ class AccountEligibilityStartupTest {
                 "getCurrentUser", "getUser" -> User(id = 1234L, username = "fixture-user", nickname = "Fixture User")
                 "getMyRepos", "getUserRepos" -> {
                     val pageIndex = if (method.name == "getMyRepos") 0 else 1
-                    if (crossRepoPullEnabled && arguments?.get(pageIndex) == 1) {
+                    if (repositoryPagesEnabled && arguments?.get(pageIndex) == 1) {
+                        repositoryRequests += method.name
+                        listOf(
+                            Repo(id = 1, path = "fixture/app", name = "Repo App", visibilityLevel = "Public"),
+                            Repo(id = 2, path = "fixture/private", name = "Private", visibilityLevel = "Private"),
+                            Repo(id = 3, path = "fixture/key", name = "Key", visibilityLevel = "Secret"),
+                        )
+                    } else if (crossRepoPullEnabled && arguments?.get(pageIndex) == 1) {
                         listOf(Repo(id = 1L, path = "fixture/fork", visibilityLevel = "Public",
                             forkedFromRepo = RepoInfo(path = "fixture/upstream"))) +
                             (1..extraPullRepositories).map { Repo(id = 10L + it, path = "fixture/extra-$it") }
                     } else emptyList<Repo>()
+                }
+                "getRepo" -> {
+                    check(repositoryPagesEnabled)
+                    repositoryRequests += "overview"
+                    Repo(id = 1, path = arguments?.get(0) as String, name = "Repo App", visibilityLevel = "Public", default_branch = "main")
+                }
+                "getBranches" -> {
+                    check(repositoryPagesEnabled)
+                    repositoryRequests += "branches"
+                    listOf(top.maimaioo.cnbapp.android.data.model.Branch(name = "main", protected = true))
+                }
+                "getTags" -> {
+                    check(repositoryPagesEnabled)
+                    repositoryRequests += "tags"
+                    listOf(top.maimaioo.cnbapp.android.data.model.Tag(name = "v-fixture"))
+                }
+                "getCommits" -> {
+                    check(repositoryPagesEnabled)
+                    val page = arguments?.get(2) as Int
+                    repositoryRequests += "commits:$page"
+                    if (page == 2 && repositorySecondPageFails) throw IOException("fixture offline")
+                    (if (page == 1) 1..20 else 21..21).map { Commit(id = "sha-$it", title = "提交 $it") }
+                }
+                "getContents" -> {
+                    check(repositoryPagesEnabled)
+                    val ref = arguments?.get(1) as String?
+                    repositoryRequests += "code:$ref"
+                    top.maimaioo.cnbapp.android.data.model.ContentResponse(entries = listOf(
+                        top.maimaioo.cnbapp.android.data.model.ContentItem(name = "from-tag.txt", path = "from-tag.txt", type = "file"),
+                    ))
                 }
                 "getPulls" -> {
                     checkNotNull(arguments)
@@ -313,6 +358,71 @@ class AccountEligibilityStartupTest {
         waitForText("协作")
         // 手动按钮还会检查 Alpha 更新，其登记是现有更新安全校验的一部分。
         composeRule.waitUntil(timeoutMillis = 5_000L) { fixture.authenticatedRegistrations.size == 3 }
+    }
+
+    private fun openRepositoryList() {
+        repositoryPagesEnabled = true
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("协作")
+        composeRule.onNodeWithText("仓库").performClick()
+        waitForText("fixture/app")
+    }
+
+    @Test
+    fun repositorySearchAndFiltersSurviveMainTabSwitchAndRefreshHitsNetwork() {
+        openRepositoryList()
+        composeRule.onNodeWithText("搜索名称、路径或描述").performTextInput("app")
+        waitForText("显示 1 / 3 个仓库")
+        composeRule.onNodeWithText("私有").performClick()
+        waitForText("没有匹配的仓库，请调整搜索或筛选条件")
+        composeRule.onNodeWithText("首页").performClick()
+        composeRule.onNodeWithText("仓库").performClick()
+        waitForText("显示 0 / 3 个仓库")
+        composeRule.onNodeWithContentDescription("清空搜索").performClick()
+        waitForText("fixture/private")
+        val before = repositoryRequests.count { it == "getMyRepos" }
+        composeRule.onNodeWithContentDescription("刷新仓库").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { repositoryRequests.count { it == "getMyRepos" } > before }
+    }
+
+    @Test
+    fun repositoryTabsLoadOnDemandAndRetryTheFailedCommitPageThenOpenTagCode() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("Repo App")
+        assertEquals(0, repositoryRequests.count { it == "branches" || it == "tags" || it.startsWith("commits:") })
+        composeRule.onNodeWithText("提交").performClick()
+        waitForText("提交 1")
+        repositorySecondPageFails = true
+        composeRule.onNodeWithTag("repository-page-list").performScrollToNode(hasText("加载更多"))
+        composeRule.onNodeWithText("加载更多").performClick()
+        waitForText("加载失败，请检查网络后重试")
+        repositorySecondPageFails = false
+        composeRule.onNodeWithText("重试").performClick()
+        composeRule.onNodeWithTag("repository-page-list").performScrollToNode(hasText("提交 21"))
+        waitForText("提交 21")
+        assertEquals(listOf("commits:1", "commits:2", "commits:2"), repositoryRequests.filter { it.startsWith("commits:") })
+        composeRule.onNodeWithText("分支", useUnmergedTree = true).performClick()
+        waitForText("main")
+        assertEquals(1, repositoryRequests.count { it == "branches" })
+        composeRule.onNodeWithText("标签").performClick()
+        waitForText("v-fixture")
+        composeRule.onNodeWithText("v-fixture").performClick()
+        waitForText("from-tag.txt")
+        assertTrue(repositoryRequests.contains("code:v-fixture"))
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("v-fixture")
+        assertEquals(1, repositoryRequests.count { it == "tags" })
+    }
+
+    @Test
+    fun secretRepositoryShowsWebNoticeWithoutCallingAnyContentEndpoint() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/key").performClick()
+        waitForText("该仓库仅支持网页访问")
+        assertEquals(0, repositoryRequests.count { it == "overview" || it == "branches" || it == "tags" || it.startsWith("commits:") })
     }
 
     @Test
