@@ -18,6 +18,7 @@ import top.maimaioo.cnbapp.android.data.local.AccountSessionStore
 import top.maimaioo.cnbapp.android.data.local.InMemoryAccountSessionStore
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
 import top.maimaioo.cnbapp.android.network.DiagnosticInterceptor
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
@@ -161,6 +162,7 @@ class OAuthManager(
                     "oauth",
                     "取消设备授权失败 ${error::class.java.simpleName}",
                     DiagnosticLevel.WARN,
+                    error = error,
                 )
             }
     }
@@ -206,6 +208,7 @@ class OAuthManager(
         lastRefreshProblem = null
         clearAccountSessionLocked()
         saveTokenLocked(token, fallbackRefreshToken = null)
+        AppDiagnostics.record("oauth", "login_saved=true generation=${_accountGeneration.value}", result = DiagnosticResult.SUCCESS)
         true
     }
 
@@ -274,9 +277,11 @@ class OAuthManager(
                 (credentialStore.accessToken.isNullOrBlank() && credentialStore.refreshToken.isNullOrBlank())
             ) throw AccountSessionException.SignedOut()
             if (snapshot.expectedAccessToken != null && snapshot.expectedAccessToken != credentialStore.accessToken) {
+                AppDiagnostics.record("oauth", "refresh_reused=true reason=credential_changed")
                 return@coordinator currentTokenLocked()
             }
             if (snapshot.version != refreshVersion) {
+                AppDiagnostics.record("oauth", "refresh_reused=true reason=completed_concurrent_request")
                 lastRefreshProblem?.let { throw it }
                 return@coordinator currentTokenLocked()
             }
@@ -291,6 +296,7 @@ class OAuthManager(
         }
         // 没有持有存储锁执行网络，退出不会等网络超时。
         try {
+            AppDiagnostics.record("oauth", "refresh_started=true generation=${snapshot.generation} account_recovery=$invalidateSession", result = DiagnosticResult.START)
             val response = provider.refreshToken(refresh)
             val saved = synchronized(stateLock) {
                 if (snapshot.generation != _accountGeneration.value || credentialStore.refreshToken != refresh) {
@@ -304,6 +310,7 @@ class OAuthManager(
             }
             // 响应已经轮换 refresh token；同一账号先保存，再把协程取消交还调用方。
             checkActive()
+            AppDiagnostics.record("oauth", "refresh_completed=true generation=${snapshot.generation}", result = DiagnosticResult.SUCCESS)
             saved
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -326,7 +333,7 @@ class OAuthManager(
                     else -> 5L
                 }
                 refreshNotBeforeMillis = expiryMillis(wait)
-                AppDiagnostics.record("oauth", "刷新凭据失败 ${error::class.java.simpleName}", DiagnosticLevel.WARN)
+                AppDiagnostics.record("oauth", "刷新凭据失败 HTTP ${(error as? OAuthHttpException)?.statusCode ?: "network"} retry_after_seconds=$wait", DiagnosticLevel.WARN, error = error)
                 throw failure
             }
         }
@@ -351,6 +358,7 @@ class OAuthManager(
         accountProblem = null
         lastRefreshProblem = null
         refreshNotBeforeMillis = 0L
+        AppDiagnostics.record("oauth", "local_session_cleared=true generation=${_accountGeneration.value}")
         return snapshot
     }
 
@@ -368,7 +376,7 @@ class OAuthManager(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                AppDiagnostics.record("oauth", "撤销令牌 HTTP ${(error as? OAuthHttpException)?.statusCode ?: "network"}", DiagnosticLevel.WARN)
+                AppDiagnostics.record("oauth", "撤销令牌 HTTP ${(error as? OAuthHttpException)?.statusCode ?: "network"}", DiagnosticLevel.WARN, error = error)
             }
         }
     }
@@ -388,7 +396,8 @@ class OAuthManager(
                     accountSessionStore.saveAccountSession(session)
                     accountSession = session
                     null
-                } catch (_: Exception) {
+                } catch (failure: Exception) {
+                    AppDiagnostics.record("account", "session_storage_failed=true", DiagnosticLevel.WARN, error = failure)
                     refreshNotBeforeMillis = expiryMillis(5L)
                     AccountSessionException.Unavailable()
                 }
@@ -402,14 +411,20 @@ class OAuthManager(
             }
             AccountSessionDelivery.Unsupported -> AccountSessionException.Unsupported()
         }
+        val deliveryName = when (val delivery = token.accountSessionDelivery) {
+            is AccountSessionDelivery.Available -> "available"
+            is AccountSessionDelivery.Failed -> "failed_${delivery.error.name}"
+            AccountSessionDelivery.Unsupported -> "unsupported"
+        }
+        AppDiagnostics.record("account", "cnb_credentials_saved=true session_delivery=$deliveryName session_valid=${accountSession != null} refresh_rotated=${token.refreshToken != null && token.refreshToken != fallbackRefreshToken}", result = DiagnosticResult.SUCCESS)
     }
 
     private fun clearAccountSessionLocked() {
         accountSession = null
         try {
             accountSessionStore.clearAccountSession()
-        } catch (_: Exception) {
-            AppDiagnostics.record("oauth", "清除持久账号会话失败", DiagnosticLevel.WARN)
+        } catch (failure: Exception) {
+            AppDiagnostics.record("oauth", "清除持久账号会话失败", DiagnosticLevel.WARN, error = failure)
         }
     }
 

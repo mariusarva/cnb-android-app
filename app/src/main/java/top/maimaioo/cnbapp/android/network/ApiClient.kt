@@ -62,6 +62,7 @@ object ApiClient {
         }
 
         val okHttpClient = OkHttpClient.Builder()
+            .addInterceptor(DiagnosticInterceptor("cnb-api"))
             .addInterceptor(authInterceptor(tokenStore, oauthManager))
             .addInterceptor { chain ->
                 val request = chain.request()
@@ -76,7 +77,6 @@ object ApiClient {
                 }
             }
             .authenticator(authenticator)
-            .addInterceptor(DiagnosticInterceptor("cnb-api"))
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

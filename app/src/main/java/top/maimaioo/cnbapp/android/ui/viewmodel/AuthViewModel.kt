@@ -107,11 +107,12 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                 _currentUser.value = currentUser
                 AppDiagnostics.record(
                     "profile",
-                    "用户 ${currentUser.username} avatar=${imageReferenceSummary(currentUser.avatar)}",
+                    "profile_loaded=true avatar_present=${!currentUser.avatar.isNullOrBlank()}",
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                AppDiagnostics.record("profile", "profile_load_failed=true", DiagnosticLevel.WARN, error = error)
                 if (requestVersion != profileRequestVersion) return@launch
                 if (!cnbApp.tokenStore.isLoggedIn) {
                     handleSessionInvalidation()
@@ -162,6 +163,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                     "oauth-ui",
                     "设备授权配置被拒绝: ${configurationError::class.java.simpleName}",
                     DiagnosticLevel.ERROR,
+                    error = configurationError,
                 )
                 _isAuthorizing.value = false
                 _error.value = configurationError.message
@@ -180,6 +182,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                     "oauth-ui",
                     "设备授权申请异常: ${error::class.java.simpleName}",
                     DiagnosticLevel.ERROR,
+                    error = error,
                 )
                 _isAuthorizing.value = false
                 _error.value = "无法发起 CNB 设备授权，请检查网络后重试。"
@@ -246,6 +249,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                         "oauth-ui",
                         "设备授权轮询异常: ${error::class.java.simpleName}",
                         DiagnosticLevel.ERROR,
+                        error = error,
                     )
                     finishWithError("CNB 授权登录失败，请稍后重试。")
                     return@launch
@@ -355,16 +359,6 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         private const val MAX_POLL_INTERVAL_MILLIS = 60_000L
-    }
-}
-
-/** 诊断头像来源时只保留地址位置，避免把签名参数或其他敏感信息写入日志。 */
-private fun imageReferenceSummary(value: String?): String {
-    val uri = value?.trim()?.takeIf(String::isNotBlank)?.let(Uri::parse) ?: return "none"
-    return if (uri.host != null) {
-        "${uri.scheme ?: "relative"}://${uri.host}${uri.encodedPath.orEmpty()}"
-    } else {
-        uri.encodedPath ?: "relative"
     }
 }
 

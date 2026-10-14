@@ -17,6 +17,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 
 /** 底部导航 Tab 定义 */
 private data class BottomTab(
@@ -47,6 +48,7 @@ fun MainScreen(
     val tabs = mainTabs()
     // 离开主界面进入详情时保留所在 Tab，返回后恢复原列表而不是重新选中首页。
     var selectedTab by rememberSaveable { mutableStateOf(tabs[0].route) }
+    LaunchedEffect(selectedTab) { AppDiagnostics.record("navigation", "main_tab=$selectedTab") }
     Scaffold(
         topBar = {
             TopAppBar(

@@ -1,6 +1,8 @@
 package top.maimaioo.cnbapp.android.ui.viewmodel
 
 import android.app.Application
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -162,6 +164,7 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                AppDiagnostics.record("pr-detail", "operation_failed=true source=PullRequestDetailViewModel", DiagnosticLevel.WARN, error = failure)
                 if (version == detailVersion && tabVersion == tabVersions[tab]) {
                     error.value = failure.toPullFailureMessage()
                     if (failure is HttpException && failure.code() in listOf(401, 403, 404)) {
@@ -283,6 +286,7 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                AppDiagnostics.record("pr-detail", "operation_failed=true source=PullRequestDetailViewModel", DiagnosticLevel.WARN, error = error)
                 if (isCurrentCommentsRequest(key, requestVersion)) {
                     commentsRefreshPolicy.requestFailed(error)
                     _commentsError.value = error.toCommentFailureMessage(submitting = false)
@@ -319,6 +323,7 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                AppDiagnostics.record("pr-detail", "operation_failed=true source=PullRequestDetailViewModel", DiagnosticLevel.WARN, error = error)
                 if (activeCommentKey == key) {
                     if (error is HttpException && error.code() == 429) commentsRefreshPolicy.requestFailed(error)
                     _commentSubmissionError.value = error.toCommentFailureMessage(submitting = true)

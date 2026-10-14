@@ -5,6 +5,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
 import top.maimaioo.cnbapp.android.utils.parseRetryAfterMillis
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 
 /** PR 列表、详情及评论共用节奏和限流冷却；等待可取消，不自动重放写请求。 */
 internal class PullRequestRequestGate(
@@ -18,7 +20,10 @@ internal class PullRequestRequestGate(
 
     suspend fun <T> execute(request: suspend () -> T): T = mutex.withLock {
         val remaining = nextRequestAt - nowMillis()
-        if (remaining > 0L) wait(remaining)
+        if (remaining > 0L) {
+            AppDiagnostics.record("pr-rate-limit", "queue_wait_ms=$remaining interval_ms=$intervalMillis")
+            wait(remaining)
+        }
         nextRequestAt = after(intervalMillis)
         try {
             request().also { consecutiveLimits = 0 }
@@ -30,6 +35,7 @@ internal class PullRequestRequestGate(
                 // 不截短服务端 Retry-After；无 header 时也不能每 5 秒继续扫描一个仓库。
                 nextRequestAt = maxOf(nextRequestAt, after(maxOf(backoff, retryAfter)))
                 intervalMillis = 1_000L
+                AppDiagnostics.record("pr-rate-limit", "HTTP 429 backoff_ms=${maxOf(backoff, retryAfter)} consecutive=$consecutiveLimits", DiagnosticLevel.WARN)
             }
             throw failure
         }

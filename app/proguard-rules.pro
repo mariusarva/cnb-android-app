@@ -1,6 +1,7 @@
 # Add project specific ProGuard rules here.
 -keepattributes Signature
 -keepattributes *Annotation*
+-keepattributes SourceFile,LineNumberTable
 
 # kotlinx.serialization
 -keepattributes RuntimeVisibleAnnotations,AnnotationDefault

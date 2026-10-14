@@ -87,6 +87,13 @@ val alphaApiDiagnosticsEnabled = providers.gradleProperty("CNB_ALPHA_API_DIAGNOS
     .map { value -> value.toBooleanStrict() }
     .orElse(false)
 
+// 仅使用公开提交号定位对应的混淆映射；本地构建未注入时明确记为 local。
+val cnbBuildCommit = providers.gradleProperty("CNB_BUILD_COMMIT")
+    .orElse(providers.environmentVariable("CNB_COMMIT"))
+    .orElse(providers.environmentVariable("CNB_COMMIT_SHA"))
+    .orElse("local")
+    .get().takeIf { it.matches(Regex("[0-9a-fA-F]{7,64}")) } ?: "local"
+
 val rawCnbUpdateApiBaseUrl = providers.gradleProperty("CNB_UPDATE_API_BASE_URL")
     .orElse(providers.environmentVariable("CNB_UPDATE_API_BASE_URL"))
     .getOrElse("https://auth.maimaioo.top/")
@@ -234,6 +241,7 @@ android {
         buildConfigField("String", "CNB_OAUTH_MODE", cnbOAuthMode.asBuildConfigString())
         buildConfigField("String", "CNB_APP_ID", configuredCnbAppId.asBuildConfigString())
         buildConfigField("String", "CNB_UPDATE_CHANNEL", cnbUpdateChannel.asBuildConfigString())
+        buildConfigField("String", "CNB_BUILD_COMMIT", cnbBuildCommit.asBuildConfigString())
         // 仅 public_client 构建会写入公开 client_id；Broker 构建为空。
         buildConfigField("String", "CNB_OAUTH_CLIENT_ID", cnbOAuthClientId.asBuildConfigString())
         // 微信开放平台 AppId
@@ -267,11 +275,13 @@ android {
 
     buildTypes {
         debug {
+            manifestPlaceholders["diagnosticsEnabled"] = "true"
             if (cnbHasStableSigning) {
                 signingConfig = signingConfigs.getByName("ciStable")
             }
         }
         release {
+            manifestPlaceholders["diagnosticsEnabled"] = (alphaApiDiagnosticsEnabled.get() && cnbUpdateChannel == "alpha").toString()
             if (cnbHasStableSigning) {
                 signingConfig = signingConfigs.getByName("ciStable")
             }

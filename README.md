@@ -208,30 +208,35 @@ Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLI
    - `device_code` 只在内存中保留到本次轮询结束，不写入日志、诊断界面或持久化存储；
    - 使用 CNB 返回的 `interval`、`slow_down`、`expires_in` 和 `Retry-After`；CNB 返回 `invalid_client`/401 时明确停用该 provider，绝不把 secret 塞进 APK。
 
-Debug 诊断控制台：
+Debug / Alpha 诊断日志：
 
-   - 仅 Debug APK 的登录页显示“打开 Debug 控制台”入口，Release 不合并对应 Activity 和 Manifest；
-   - 控制台显示 OAuth、更新和 API 请求的阶段、HTTP 状态、耗时、异常类型和公开 client_id 脱敏指纹；
-   - 不记录请求体、Authorization、任何 secret、access token、refresh token、device code、poll_token 或授权码；
-   - 诊断同时记录开始、成功和失败事件，每条包含稳定字段 `category`、`level`、`result`；内存最多保留最近 200 条，进程退出后不保留日志；
-   - 筛选框支持 `category=avatar result=success`、`level=warn,error`、`query=后台`；字段之间按 AND 匹配，`category/level/result` 的逗号值按 OR 匹配，多个 `query` 和普通关键词按 AND 匹配；带空格的文字可写为 `query="HTTP 429"`；
-   - “复制脱敏日志”只导出当前筛选后的事件，提交日志前仍应人工检查是否包含业务隐私。
-
-Alpha 发行包保留 CNB API 与头像的脱敏摘要，也包含头像成功事件；不包含 Debug 控制台 Activity。Release 发行包关闭这些诊断。摘要不记录请求 query 值、请求/响应正文或原始异常消息。可通过 ADB 导出，并按稳定字段筛选：
+- 登录页、Alpha 资格页与“我的 → 诊断日志”均可进入；不需要先通过资格门禁。Release 发行包关闭记录和入口，Alpha 继续由现有 `CNB_ALPHA_API_DIAGNOSTICS=true` 构建参数启用。
+- 记录启动/版本/公开提交号、Activity 与页面切换、网络连通状态、OAuth/账号资格恢复、更新检查/下载/校验、API、PR 扫描/缓存/429 冷却、头像/NPC 预加载和业务异常。Java 未捕获异常保留类型、原因链和调用栈；Android 11 及以上补充系统的历史退出分类（包含 ANR、低内存等 reason），不读取系统 bugreport。
+- 私有本地日志覆盖升级、进程重启后保留；最多 5 × 2 MiB，导出最近 7 天。控制台只显示最近 1000 条，“导出完整日志”读取全部保留的轮转文件，“导出筛选日志”对全部历史事件应用当前条件。保存位置由用户选择，不自动上传。
+- 不记录请求/响应正文、query 值、Authorization、token、邀请码、授权码、评论或文件正文、SSID/IP；异常只保存类型和栈，不保存原始 message。每条有 `category/level/result/session/seq/thread`，网络增加 `call_id/endpoint/resource_ref/request_id`、耗时和归一化 `Retry-After`。`resource_ref` 是路径指纹，`endpoint` 优先采用 API 方法名。
+- 筛选支持 `category=avatar result=success`、`level=warn,error`、`query=后台`、`query="HTTP 429"`；多个字段按 AND 匹配，逗号值按 OR 匹配。`result` 支持 `event/start/success/failure/cancelled`。取消请求记为 cancelled，不误报为网络故障。
+- 完整文件附版本、通道、Android API、提交号、导出时区以及本进程日志丢弃/存储失败计数。异常最多 48 帧/原因、8 层原因链，总事件限 16000 字符；超限会裁剪。磁盘轮转、强制杀进程或写入失败可能造成记录缺口。清空只删除本地诊断记录，已导出的文件需自行管理。
 
 ```sh
-# 所有 Alpha 诊断
-adb logcat -v threadtime -s CNBDebug:I
-# 头像成功、头像失败、API 429（需本机安装 rg）
-adb logcat -d -v threadtime -s CNBDebug:I | rg 'category=avatar .*result=success'
-adb logcat -d -v threadtime -s CNBDebug:I | rg 'category=avatar .*result=success .*cache_source=disk'
-adb logcat -d -v threadtime -s CNBDebug:I | rg 'category=avatar .*result=failure'
-adb logcat -d -v threadtime -s CNBDebug:I | rg 'category=cnb-api .*result=failure .*HTTP 429'
-# Debug 构建可通过参数预设控制台筛选
+# 一次保存当前 logcat 缓冲；不依赖 rg，不清空手机日志
+bash .cnb/collect-app-logs.sh --output cnbapp.log
+# 持续记录复现过程，Ctrl+C 停止；多设备时指定序列号
+bash .cnb/collect-app-logs.sh --device your-device-serial --follow --output cnbapp-live.log
+# 也可以直接使用 adb；每行调用栈都带相同筛选字段和 session/seq
+adb logcat -d -v threadtime -s 'CNBDebug:*' > cnbapp.log
+grep -E 'category=avatar .*result=success' cnbapp.log
+grep -E 'category=cnb-api .*result=failure' cnbapp.log
+grep -E 'category=(pr-list|pr-rate-limit|pr-cache)' cnbapp.log
+grep -E 'category=(oauth|account|update|crash)' cnbapp.log
+# Debug 保留原有 ADB 控制台入口，可预设筛选
 adb shell 'am start -n top.maimaioo.cnbapp.android/.debug.DebugConsoleActivity --es diagnostic_filter "category=avatar result=success"'
 ```
 
-`level` 为 `INFO/WARN/ERROR`，`result` 为 `event/start/success/failure`；API 4xx、5xx 分别记为 WARN、ERROR，均属于 failure。头像成功事件的 `cache_source` 为 `memory_cache/disk/network`，记录首次读取来源，避免磁盘预热到内存后误判为仅命中内存；日志不保存图片内容。
+logcat 缓冲可能被系统覆盖；需要跨重启的完整历史时，在 App 中导出完整日志并选择 Download，再用 `adb pull /sdcard/Download/<实际文件名>.log .` 取回。Alpha 的诊断 Activity 不对其他应用导出，ADB 不能直接启动它；可从登录、资格或“我的”进入。
+
+CI 给 Alpha/Release APK 附带同名 `-mapping.txt` 混淆映射，保留源码行号，排查调用栈时必须使用与该版本和提交匹配的文件；使用 Android SDK 的 `retrace <mapping.txt> <stacktrace.txt>` 还原。公开提交号来自 `CNB_COMMIT`/`CNB_COMMIT_SHA`，本地可用 `-PCNB_BUILD_COMMIT=<公开 SHA>` 注入，缺省标为 `local`，不改变版本分配或更新协议。
+
+头像成功的 `cache_source` 为 `memory_cache/disk/network`，记录首次读取来源，避免磁盘预热到内存后误判为仅命中内存；日志不保存图片内容。详见 [完整诊断记录与排查](docs/app-diagnostics.md)。
 
 NPC 头像缓存在固定的 `filesDir/coil_image_cache` 目录，沿用 48 MiB 容量上限；首次升级将旧 `cacheDir/coil_image_cache` 原子迁移，迁移失败时继续使用旧目录。NPC 图片按本地期限复用，避免公开源的 `Cache-Control: no-cache` 导致每次重启重新联网验证。缓存键与 App 版本无关，首次接管沿用旧 URL 键；在登录预热或目录刷新时，仅对对应仓库版本、头像配置有变化或上次成功读取已超过 90 天的图片更新缓存。首次命中旧磁盘缓存补记时间，常规缓存命中和失败不会续期；系统容量淘汰、清除应用数据或卸载后仍需重新下载。
 

@@ -1,6 +1,8 @@
 package top.maimaioo.cnbapp.android.ui.viewmodel
 
 import android.app.Application
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
@@ -105,6 +107,7 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
+                    AppDiagnostics.record("issue", "operation_failed=true source=IssueDetailViewModel", DiagnosticLevel.WARN, error = failure)
                     if (isCurrentIssue(key, generation)) {
                         observeRateLimit(failure)
                         _error.value = failureMessage(failure, "加载 Issue")
@@ -144,6 +147,7 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                AppDiagnostics.record("issue", "operation_failed=true source=IssueDetailViewModel", DiagnosticLevel.WARN, error = failure)
                 if (labelsGeneration == generation) {
                     observeRateLimit(failure)
                     _labelsError.value = failureMessage(failure, "加载标签")
@@ -264,6 +268,7 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                AppDiagnostics.record("issue", "operation_failed=true source=IssueDetailViewModel", DiagnosticLevel.WARN, error = failure)
                 if (isCurrentIssue(key, generation)) {
                     if (failure is IssueMutationReadbackException) {
                         _hasChanges.value = true
@@ -309,6 +314,7 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                AppDiagnostics.record("issue", "operation_failed=true source=IssueDetailViewModel", DiagnosticLevel.WARN, error = failure)
                 if (activeIssueKey == key) {
                     observeRateLimit(failure)
                     _commentsError.value = failureMessage(failure, "发表评论")
@@ -345,6 +351,7 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                AppDiagnostics.record("issue", "operation_failed=true source=IssueDetailViewModel", DiagnosticLevel.WARN, error = failure)
                 if (activeIssueKey == key && commentsGeneration == generation) {
                     observeRateLimit(failure)
                     _commentsError.value = if (afterSending) {

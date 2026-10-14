@@ -1,6 +1,8 @@
 package top.maimaioo.cnbapp.android.ui.viewmodel
 
 import android.app.Application
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -76,6 +78,7 @@ class CodeBrowserViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                AppDiagnostics.record("code", "operation_failed=true source=CodeBrowserViewModel", DiagnosticLevel.WARN, error = failure)
                 if (requestGeneration == generation) _error.value = "加载目录失败，请稍后重试"
             } finally {
                 if (requestGeneration == generation) _loading.value = false
@@ -99,6 +102,7 @@ class CodeBrowserViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                AppDiagnostics.record("code", "operation_failed=true source=CodeBrowserViewModel", DiagnosticLevel.WARN, error = failure)
                 if (requestGeneration == generation) _error.value = "加载文件失败，请稍后重试"
             } finally {
                 if (requestGeneration == generation) _loading.value = false

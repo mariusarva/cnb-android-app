@@ -1,6 +1,8 @@
 package top.maimaioo.cnbapp.android.ui.viewmodel
 
 import android.app.Application
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
@@ -128,6 +130,7 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
+                AppDiagnostics.record("repository", "operation_failed=true source=RepoDetailViewModel", DiagnosticLevel.WARN, error = failure)
                 if (isCurrentIssues(repoPath, generation)) recordIssueFailure(failure)
             } finally {
                 if (isCurrentIssues(repoPath, generation)) _issuesRefreshing.value = false
@@ -147,6 +150,7 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Exception) {
+        AppDiagnostics.record("repository", "operation_failed=true source=RepoDetailViewModel", DiagnosticLevel.WARN, error = failure)
         Result.failure(failure)
     }
 

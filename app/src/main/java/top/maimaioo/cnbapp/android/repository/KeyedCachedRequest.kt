@@ -6,6 +6,7 @@ import kotlinx.coroutines.ensureActive
 import retrofit2.HttpException
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
 
 /** 成功结果按键限量缓存：有效期内复用，保留期内可先展示旧值；刷新失败不覆盖旧值。 */
 internal class KeyedCachedRequest<K : Any, V>(
@@ -71,9 +72,9 @@ internal class KeyedCachedRequest<K : Any, V>(
             action()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
             // 本地缓存故障不改变网络成功结果，也不输出私有仓库内容或账号信息。
-            AppDiagnostics.record("pr-cache", "本地缓存暂不可用，将使用网络数据", DiagnosticLevel.WARN)
+            AppDiagnostics.record("pr-cache", "本地缓存暂不可用，将使用网络数据", DiagnosticLevel.WARN, error = failure)
         }
     }
 
@@ -83,10 +84,12 @@ internal class KeyedCachedRequest<K : Any, V>(
         val result = requests.execute(RequestKey(generation, key)) {
             val cached = cache.get(key)
             if (!forceRefresh && cached != null && nowNanos() - cached.fetchedAtNanos < freshNanos) {
+                AppDiagnostics.record("pr-cache", "cache_source=local hit=true persistent=${store != null}", result = DiagnosticResult.SUCCESS)
                 cached.value
             } else {
                 try {
                     val value = fetch()
+                    AppDiagnostics.record("pr-cache", "cache_source=network force=$forceRefresh persistent=${store != null}", result = DiagnosticResult.SUCCESS)
                     currentCoroutineContext().ensureActive()
                     synchronized(storageLock) {
                         if (cache.generation() != generation) throw CancellationException("登录会话已切换")

@@ -1,6 +1,8 @@
 package top.maimaioo.cnbapp.android.ui.viewmodel
 
 import android.app.Application
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import top.maimaioo.cnbapp.android.CNBApplication
@@ -122,6 +124,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                AppDiagnostics.record("main-data", "operation_failed=true source=MainViewModel", DiagnosticLevel.WARN, error = e)
                 _error.value = e.message ?: "加载主界面数据失败"
             } finally {
                 _loading.value = false
@@ -138,6 +141,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                AppDiagnostics.record("main-data", "operation_failed=true source=MainViewModel", DiagnosticLevel.WARN, error = e)
                 _error.value = e.message ?: "加载首页失败"
             } finally {
                 _loading.value = false
@@ -153,6 +157,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                AppDiagnostics.record("main-data", "operation_failed=true source=MainViewModel", DiagnosticLevel.WARN, error = e)
                 _error.value = e.message ?: "加载仓库失败"
             }
         }
@@ -168,6 +173,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                AppDiagnostics.record("main-data", "operation_failed=true source=MainViewModel", DiagnosticLevel.WARN, error = e)
                 _issuesError.value = e.message ?: "加载 Issue 失败"
             } finally {
                 _issuesRefreshing.value = false
@@ -228,6 +234,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (error: CancellationException) {
                 throw error
             } catch (e: Exception) {
+                AppDiagnostics.record("main-data", "operation_failed=true source=MainViewModel", DiagnosticLevel.WARN, error = e)
                 if (refreshGeneration == buildRefreshGeneration) {
                     _buildsError.value = buildLoadRequestErrorMessage(e)
                 }

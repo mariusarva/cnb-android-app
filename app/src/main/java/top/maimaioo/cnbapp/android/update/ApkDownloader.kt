@@ -7,6 +7,7 @@ import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.data.model.UpdateInfo
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
@@ -55,6 +56,7 @@ class ApkDownloader(
         val completedFile = AtomicReference<File?>()
         try {
             return withContext(Dispatchers.IO) {
+                AppDiagnostics.record("update-download", "channel=${update.channel} version_code=${update.versionCode} expected_bytes=${update.sizeBytes}", result = DiagnosticResult.START)
                 validateManifest(update)
                 val directory = File(context.cacheDir, "updates").apply { mkdirs() }
                 // 每个任务独占产物路径，账号切换取消旧任务时不会删除新任务文件。
@@ -132,6 +134,7 @@ class ApkDownloader(
                     }
                     completedFile.set(apkFile)
                     ensureActive()
+                    AppDiagnostics.record("update-download", "apk_verified=true channel=${update.channel} version_code=${update.versionCode} bytes=${apkFile.length()}", result = DiagnosticResult.SUCCESS)
                     apkFile
                 } catch (error: Exception) {
                     temporaryFile.delete()
@@ -140,13 +143,15 @@ class ApkDownloader(
                     if (error is CancellationException) throw error
                     AppDiagnostics.record(
                         "update-download",
-                        "APK 下载或校验失败: ${error::class.java.simpleName} ${error.message.orEmpty()}",
+                        "APK 下载或校验失败: ${error::class.java.simpleName}",
                         DiagnosticLevel.ERROR,
+                        error = error,
                     )
                     throw error
                 }
             }
         } catch (cancelled: CancellationException) {
+            AppDiagnostics.record("update-download", "download_cancelled=true", result = DiagnosticResult.CANCELLED)
             // IO 已完成但回到 UI 时被取消，也清理此任务的成品文件。
             completedFile.get()?.delete()
             throw cancelled

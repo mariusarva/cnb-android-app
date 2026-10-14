@@ -1,5 +1,10 @@
 package top.maimaioo.cnbapp.android.repository
 
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
+import top.maimaioo.cnbapp.android.diagnostics.diagnosticName
+
 import top.maimaioo.cnbapp.android.AppIdentity
 import android.os.Build
 import kotlinx.coroutines.CancellationException
@@ -140,7 +145,7 @@ class UpdateRepository(
 
     suspend fun verifyAlphaEligibility(force: Boolean = false) {
         try {
-            runOperation(authenticated = true) { operation ->
+            runOperation(name = "verify-alpha", authenticated = true) { operation ->
                 operation.authenticated = true
                 operation.allowSessionRecovery = force
                 if (!force && _alphaEligibility.value == AlphaEligibilityState.Eligible &&
@@ -161,7 +166,7 @@ class UpdateRepository(
     suspend fun registerAlphaInvitation(invitationCode: String) {
         val cleanInvitation = invitationCode.trim().takeIf(String::isNotEmpty)
             ?: throw InvalidInvitationException()
-        runOperation(authenticated = true) { operation ->
+        runOperation(name = "claim-alpha", authenticated = true) { operation ->
             operation.authenticated = true
             publishState(operation, AlphaEligibilityState.Checking)
             val channels = register(operation, cleanInvitation, authenticated = true)
@@ -172,6 +177,7 @@ class UpdateRepository(
 
     /** Release 始终匿名；Alpha 必须使用账号会话，并以登记结果确认资格。 */
     suspend fun check(channel: String): UpdateCheckResult = runOperation(
+        name = "check-update",
         authenticated = channel.trim().equals("alpha", ignoreCase = true),
         preserveConfirmedEligibility = true,
     ) { operation ->
@@ -220,6 +226,7 @@ class UpdateRepository(
             checkCurrent(operation)
             _lastCheckResult.value = result
         }
+        AppDiagnostics.record("update", "channel=$normalizedChannel available=${result is UpdateCheckResult.Available}", result = DiagnosticResult.SUCCESS)
         result
     }
 
@@ -325,6 +332,7 @@ class UpdateRepository(
     }
 
     private suspend fun <T> runOperation(
+        name: String,
         authenticated: Boolean = false,
         preserveConfirmedEligibility: Boolean = false,
         block: suspend (AccountOperation) -> T,
@@ -342,6 +350,7 @@ class UpdateRepository(
         try {
             operationMutex.withLock {
                 checkCurrent(operation)
+                AppDiagnostics.record("update", "operation=$name generation=${operation.accountGeneration} authenticated=$authenticated", result = DiagnosticResult.START)
                 try {
                     val remaining = synchronized(stateLock) {
                         remainingCooldownSeconds().also { seconds ->
@@ -353,8 +362,9 @@ class UpdateRepository(
                         }
                     }
                     if (remaining > 0L) throw RateLimitedException(remaining)
-                    block(operation)
+                    block(operation).also { AppDiagnostics.record("update", "operation=$name completed=true", result = DiagnosticResult.SUCCESS) }
                 } catch (cancelled: CancellationException) {
+                    AppDiagnostics.record("update", "operation=$name cancelled=true", result = DiagnosticResult.CANCELLED)
                     val account = readInitialEligibility()
                     synchronized(stateLock) {
                         if (operation.resetGeneration == resetGeneration &&
@@ -368,6 +378,7 @@ class UpdateRepository(
                     }
                     throw cancelled
                 } catch (failure: Exception) {
+                    AppDiagnostics.record("update", "operation=$name failed=true", DiagnosticLevel.WARN, error = failure)
                     // 在锁内发布失败，避免下一轮操作已成功后被上一轮迟到错误覆盖。
                     publishFailure(operation, failure)
                     throw failure
@@ -402,6 +413,7 @@ class UpdateRepository(
             checkCurrent(operation)
             _eligibleAccountGeneration.value = if (state == AlphaEligibilityState.Eligible) operation.accountGeneration else null
             _alphaEligibility.value = state
+            AppDiagnostics.record("account", "eligibility=${state.diagnosticName()} generation=${operation.accountGeneration}")
         }
     }
 
@@ -449,6 +461,7 @@ class UpdateRepository(
 
     private fun startCooldown(operation: AccountOperation, retryAfterSeconds: Long) {
         val waitSeconds = retryAfterSeconds.coerceAtLeast(1L)
+        AppDiagnostics.record("update", "cooldown_seconds=$waitSeconds", DiagnosticLevel.WARN)
         val millis = if (waitSeconds > Long.MAX_VALUE / 1_000L) Long.MAX_VALUE else waitSeconds * 1_000L
         val now = elapsedRealtimeMillis()
         cooldownUntilMillis = maxOf(cooldownUntilMillis, if (millis > Long.MAX_VALUE - now) Long.MAX_VALUE else now + millis)

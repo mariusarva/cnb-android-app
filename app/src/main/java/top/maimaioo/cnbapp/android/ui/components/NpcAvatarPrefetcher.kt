@@ -236,6 +236,7 @@ internal class NpcAvatarPrefetcher(
                                 "error=${result.throwable::class.java.simpleName} http=${status ?: "unknown"}",
                             DiagnosticLevel.WARN,
                             result = DiagnosticResult.FAILURE,
+                            error = result.throwable,
                         )
                     } else {
                         AvatarFailureBackoff.clearFailure(url)
@@ -268,6 +269,7 @@ internal class NpcAvatarPrefetcher(
                         "后台头像预取失败 来源=${imageReferenceSummary(url)} error=${error::class.java.simpleName}",
                         DiagnosticLevel.WARN,
                         result = DiagnosticResult.FAILURE,
+                        error = error,
                     )
                 } finally {
                     if (!deferred) {

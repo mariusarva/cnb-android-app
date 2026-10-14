@@ -24,6 +24,9 @@ import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.PullRequest
 import top.maimaioo.cnbapp.android.data.model.targetRepoPath
 import top.maimaioo.cnbapp.android.diagnostics.toSafeDiagnosticIdentifier
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
 import top.maimaioo.cnbapp.android.repository.BuildLoadFailureKind
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import top.maimaioo.cnbapp.android.repository.PullRequestPageKey
@@ -123,6 +126,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     fun setTimePeriod(period: PullRequestPeriod) {
         if (_timePeriod.value == period) return
         _timePeriod.value = period
+        AppDiagnostics.record("pr-list", "time_period=${period.name}")
         updatedTimeBegin = period.updatedTimeBegin()
         loaded = false
         // 先取消旧范围扫描，旧响应不能覆盖新范围的列表或失败提示。
@@ -161,6 +165,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     fun refresh(username: String, force: Boolean = true) {
         if (!active || username.isBlank() || _loading.value || _loadingMore.value) return
         _loading.value = true
+        AppDiagnostics.record("pr-list", "scan_started=true period=${_timePeriod.value.name} force=$force", result = DiagnosticResult.START)
         forceRefreshPending = force
         val date = _timePeriod.value.updatedTimeBegin()
         if (date != updatedTimeBegin) queryPages.clear()
@@ -186,12 +191,16 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                 queryPages.keys.retainAll { it.repoPath in repoPaths }
                 publishPages()
                 val queries = queriesForRepositories(repoPaths)
+                AppDiagnostics.record("pr-list", "repositories=${repoPaths.size} queries=${queries.size} cached_items=${_pullRequests.value.size}")
                 fetchPage(queries.associateWith { 1 }, username)
                 loaded = true
                 lastLoadedAtNanos = System.nanoTime()
+                AppDiagnostics.record("pr-list", "scan_completed=true items=${_pullRequests.value.size} failures=${_failedRepositories.value.size}", result = DiagnosticResult.SUCCESS)
             } catch (cancelled: CancellationException) {
+                AppDiagnostics.record("pr-list", "scan_cancelled=true pending=${pendingPages.size}", result = DiagnosticResult.CANCELLED)
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                AppDiagnostics.record("pr-list", "scan_failed=true", DiagnosticLevel.WARN, error = failure)
                 _error.value = "加载 PR 列表失败"
             } finally {
                 _loading.value = false
@@ -226,6 +235,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
     fun retryFailedRepositories() {
         if (!active || _loading.value || _loadingMore.value || failedPageByQuery.isEmpty()) return
         val failures = failedPageByQuery.values.toList()
+        AppDiagnostics.record("pr-list", "retry_queries=${failures.size}", result = DiagnosticResult.START)
         val requests = failures.associate { failure ->
             PullRequestQuery(failure.repoPath, failure.scope, failure.state, updatedTimeBegin) to failure.page
         }.toMutableMap()
@@ -253,7 +263,8 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                 _error.value = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                AppDiagnostics.record("pr-list", "retry_failed=true", DiagnosticLevel.WARN, error = failure)
                 _error.value = "重新读取 PR 仓库目录失败，请稍后重试"
             } finally {
                 _loadingMore.value = false
@@ -277,6 +288,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 账号导航层控制扫描生命周期；恢复后只续载取消前未完成的查询。 */
     fun setActive(value: Boolean, username: String = currentUsername) {
+        if (active != value) AppDiagnostics.record("pr-list", "active=$value pending=${pendingPages.size}")
         val version = ++activeVersion
         active = value
         if (!value) {
@@ -339,6 +351,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
+                    AppDiagnostics.record("pr-list", "page_failed=true repository_ref=${AppDiagnostics.fingerprint(query.repoPath)} scope=${query.scope.name} page=$page", DiagnosticLevel.WARN, error = error)
                     fetchFailure = error.toPullRequestRepositoryFailure(query, page)
                     null
                 }
@@ -363,6 +376,7 @@ class PullRequestListViewModel(app: Application) : AndroidViewModel(app) {
                             publishPages()
                         }
                     } else {
+                        AppDiagnostics.record("pr-list", "repository_ref=${AppDiagnostics.fingerprint(query.repoPath)} scope=${query.scope.name} page=$page items=${pulls.size}", result = DiagnosticResult.SUCCESS)
                         failedPageByQuery.remove(query)
                         if (pulls.size < PR_PAGE_SIZE) {
                             queriesWithMore.remove(query)

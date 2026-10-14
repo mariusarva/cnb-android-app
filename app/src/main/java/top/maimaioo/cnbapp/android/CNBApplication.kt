@@ -15,6 +15,8 @@ import top.maimaioo.cnbapp.android.data.local.UserProfileCache
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
+import top.maimaioo.cnbapp.android.diagnostics.RuntimeDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.diagnosticName
 import top.maimaioo.cnbapp.android.network.ApiClient
 import top.maimaioo.cnbapp.android.network.UpdateApiClient
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
@@ -130,9 +132,15 @@ class CNBApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        runCatching {
+            AppDiagnostics.initialize(this)
+            RuntimeDiagnostics.install(this)
+        }.onFailure {
+            AppDiagnostics.record("diagnostics", "initialization_failed=true", DiagnosticLevel.WARN, error = it)
+        }
         AppDiagnostics.record(
             "app",
-            "启动 ${BuildConfig.APPLICATION_ID} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}); OAuth mode=${BuildConfig.CNB_OAUTH_MODE}",
+            "启动 ${BuildConfig.APPLICATION_ID} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}); OAuth mode=${BuildConfig.CNB_OAUTH_MODE} commit=${BuildConfig.CNB_BUILD_COMMIT}",
         )
         tokenStore = TokenStore(this)
         installationIdStore = InstallationIdStore(this)
@@ -155,11 +163,17 @@ class CNBApplication : Application(), ImageLoaderFactory {
         )
         applicationScope.launch {
             var previousGeneration = oauthManager.accountGeneration.value
+            var previousEligibility: String? = null
             combine(
                 oauthManager.accountGeneration,
                 updateRepository.alphaEligibility,
                 updateRepository.eligibleAccountGeneration,
             ) { generation, _, _ -> generation }.collect { generation ->
+                val eligibility = updateRepository.alphaEligibility.value.diagnosticName()
+                if (eligibility != previousEligibility || generation != previousGeneration) {
+                    AppDiagnostics.record("account", "generation=$generation logged_in=${oauthManager.isLoggedIn} eligibility=$eligibility")
+                    previousEligibility = eligibility
+                }
                 if (generation != previousGeneration) {
                     previousGeneration = generation
                     stopNpcPreloading()

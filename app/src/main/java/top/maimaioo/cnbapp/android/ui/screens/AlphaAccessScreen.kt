@@ -27,6 +27,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.openDiagnostics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
@@ -46,6 +49,7 @@ fun AlphaAccessScreen(
     onOpenUpdate: () -> Unit,
 ) {
     val state by updateViewModel.state.collectAsState()
+    val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     LaunchedEffect(lifecycleOwner, updateViewModel) {
         // 取消和冷却结束会回到待验证；仅当前资格页恢复，隐藏页面不启动请求。
@@ -72,6 +76,9 @@ fun AlphaAccessScreen(
                 Text(it, modifier = Modifier.padding(top = 12.dp), color = MaterialTheme.colorScheme.error)
             }
             TextButton(onClick = onOpenUpdate) { Text("检查 Release 更新") }
+            if (AppDiagnostics.enabled) {
+                TextButton(onClick = { openDiagnostics(context) }) { Text("诊断日志") }
+            }
         }
     }
 }

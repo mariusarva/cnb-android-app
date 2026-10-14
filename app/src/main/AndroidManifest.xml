@@ -33,6 +33,12 @@
             -->
         </activity>
 
+        <activity
+            android:name=".diagnostics.DiagnosticsActivity"
+            android:exported="false"
+            android:enabled="${diagnosticsEnabled}"
+            android:theme="@style/Theme.CNBApp" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

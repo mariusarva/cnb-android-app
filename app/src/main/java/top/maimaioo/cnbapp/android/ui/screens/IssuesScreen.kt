@@ -40,6 +40,7 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestRepositoryFailure
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestScope
 import top.maimaioo.cnbapp.android.ui.viewmodel.pullRequestFailureReason
 import top.maimaioo.cnbapp.android.repository.PullRequestPeriod
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 
 internal fun filterIssueLists(
     assignedOpen: List<Issue>,
@@ -129,6 +130,9 @@ fun CollaborationScreen(
     val currentUser by authViewModel.currentUser.collectAsState()
     val issueLabel = rememberIssueTabLabel()
     var selectedSection by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(selectedSection) {
+        AppDiagnostics.record("navigation", "collaboration_section=${if (selectedSection == 0) "issue" else "pr"}")
+    }
 
     LaunchedEffect(selectedSection, currentUser?.username) {
         if (selectedSection == 0) {

@@ -36,7 +36,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import top.maimaioo.cnbapp.android.BuildConfig
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.openDiagnostics
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 
 /**
@@ -164,19 +165,12 @@ fun LoginScreen(
                 Text("检查应用更新")
             }
 
-            if (BuildConfig.DEBUG) {
+            if (AppDiagnostics.enabled) {
                 TextButton(
-                    onClick = {
-                        context.startActivity(
-                            Intent().setClassName(
-                                context,
-                                "top.maimaioo.cnbapp.android.debug.DebugConsoleActivity",
-                            ),
-                        )
-                    },
+                    onClick = { openDiagnostics(context) },
                     modifier = Modifier.widthIn(min = 160.dp),
                 ) {
-                    Text("打开 Debug 控制台")
+                    Text("诊断日志")
                 }
             }
         }

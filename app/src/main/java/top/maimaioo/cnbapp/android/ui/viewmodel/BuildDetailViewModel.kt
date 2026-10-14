@@ -10,6 +10,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import top.maimaioo.cnbapp.android.CNBApplication
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import top.maimaioo.cnbapp.android.data.model.Build
 import top.maimaioo.cnbapp.android.data.model.BuildStageLog
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
@@ -69,6 +71,7 @@ class BuildDetailViewModel(private val repository: CNBApiRepository) : ViewModel
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                AppDiagnostics.record("build", "operation_failed=true source=BuildDetailViewModel", DiagnosticLevel.WARN, error = error)
                 if (currentKey == key && loadGeneration == requestGeneration) {
                     _error.value = error.message ?: "加载构建详情失败"
                 }
@@ -101,6 +104,7 @@ class BuildDetailViewModel(private val repository: CNBApiRepository) : ViewModel
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                AppDiagnostics.record("build", "operation_failed=true source=BuildDetailViewModel", DiagnosticLevel.WARN, error = error)
                 if (currentKey == buildKey && loadGeneration == requestGeneration) {
                     _stageLogErrors.update { it + (key to stageLogErrorMessage(error)) }
                 }

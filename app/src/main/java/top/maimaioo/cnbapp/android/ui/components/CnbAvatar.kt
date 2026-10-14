@@ -166,6 +166,7 @@ fun CnbAvatar(
                         "error=${error.result.throwable::class.java.simpleName} http=${status ?: "unknown"}",
                     DiagnosticLevel.WARN,
                     result = DiagnosticResult.FAILURE,
+                    error = error.result.throwable,
                 )
                 if (status == "429" && shouldThrottleRequest && retryAttempt < 2) {
                     retryAttempt++

@@ -42,6 +42,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitCancellation
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 
 /**
  * 认证根导航：根据登录态进入登录页或主界面。
@@ -107,6 +108,10 @@ private fun CNBAccountGraph(
     val currentEntry by navController.currentBackStackEntryAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentRoute = currentEntry?.destination?.route
+    LaunchedEffect(currentRoute, targetRoute) {
+        // destination.route 是模板，禁止记录实际仓库、用户或文件参数。
+        AppDiagnostics.record("navigation", "route=${currentRoute.orEmpty()} auth_destination=$targetRoute")
+    }
     val canLoadPullRequests = targetRoute == Routes.MAIN &&
         (currentRoute == Routes.MAIN || currentRoute == Routes.PR_DETAIL)
     val username = currentUser?.username.orEmpty()
