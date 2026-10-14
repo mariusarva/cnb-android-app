@@ -34,6 +34,8 @@ import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.*
 import top.maimaioo.cnbapp.android.ui.components.PullRequestRow
 import top.maimaioo.cnbapp.android.ui.components.RepositoryFeedback
+import top.maimaioo.cnbapp.android.ui.components.RepositoryRefSelector
+import top.maimaioo.cnbapp.android.ui.components.RepositoryRefSheet
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.format.visibilityLabel
@@ -49,6 +51,7 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
     var selectedTab by rememberSaveable(repoPath) { mutableStateOf(RepositoryTab.OVERVIEW) }
     var issueFilter by rememberSaveable(repoPath) { mutableStateOf("open") }
     var pullFilter by rememberSaveable(repoPath) { mutableStateOf("open") }
+    var showCommitBranches by rememberSaveable(repoPath) { mutableStateOf(false) }
     LaunchedEffect(repoPath, isSecretRepository) { viewModel.load(repoPath, isSecretRepository) }
     LaunchedEffect(selectedTab, issueFilter, pullFilter) {
         viewModel.selectTab(selectedTab, issueFilter, pullFilter)
@@ -65,6 +68,8 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
     val overviewCanRetry by viewModel.canRetry.collectAsState()
     val secret by viewModel.secretRepository.collectAsState()
     val commits by viewModel.commits.collectAsState()
+    val commitRef by viewModel.commitRef.collectAsState()
+    val branches by viewModel.branches.collectAsState()
     val issues by viewModel.issues(issueFilter).collectAsState()
     val pulls by viewModel.pulls(pullFilter).collectAsState()
     val activePage = when (selectedTab) {
@@ -99,9 +104,10 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
                 onOpenInBrowser = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(secretRepositoryWebUrl(repoPath)))) },
                 onBack = { navController.popBackStack() })
         } else Column(modifier = Modifier.fillMaxSize().padding(padding)) {
-            ScrollableTabRow(selectedTabIndex = selectedTab.ordinal, edgePadding = 0.dp) {
+            TabRow(selectedTabIndex = selectedTab.ordinal, modifier = Modifier.fillMaxWidth().testTag("repository-tabs")) {
                 RepositoryTab.entries.forEach { tab ->
-                    Tab(selected = selectedTab == tab, onClick = { selectedTab = tab }, text = { Text(tab.label) })
+                    Tab(selected = selectedTab == tab, onClick = { selectedTab = tab },
+                        modifier = Modifier.testTag("repository-tab:${tab.name}"), text = { Text(tab.label) })
                 }
             }
             if (repo == null) {
@@ -111,11 +117,14 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
                 }
             } else {
                 when (selectedTab) {
+                    RepositoryTab.COMMITS -> RepositoryRefSelector(commitRef, commits.canRetry,
+                        { showCommitBranches = true }, testTagPrefix = "commit-ref")
                     RepositoryTab.ISSUES -> RepositoryFilters(issueFilter == "closed", "开启", "关闭") { issueFilter = if (it) "closed" else "open" }
                     RepositoryTab.PULLS -> RepositoryFilters(pullFilter == "closed", "开启", "关闭 / 已合并") { pullFilter = if (it) "closed" else "open" }
                     else -> Unit
                 }
                 val scrollKey = when (selectedTab) {
+                    RepositoryTab.COMMITS -> "commits:$commitRef"
                     RepositoryTab.ISSUES -> "issues:$issueFilter"
                     RepositoryTab.PULLS -> "pulls:$pullFilter"
                     else -> selectedTab.name
@@ -126,16 +135,23 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
                             viewModel::retry, { openCode(repo?.default_branch) },
                             { path -> navController.navigate(Routes.repoDetail(path)) })
                         RepositoryTab.COMMITS -> RepositoryPagedList(commits, "暂无提交", Commit::id, viewModel::loadMore, viewModel::retry) { commit ->
-                            Card(modifier = Modifier.fillMaxWidth().clickable { openCode(commit.id) }) {
+                            Card(modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(commit.displayTitle, fontWeight = FontWeight.Medium)
-                                    Text(listOf(commit.displayShortId, commit.displayAuthor).filter(String::isNotBlank).joinToString(" · "),
-                                        style = MaterialTheme.typography.bodySmall)
-                                    formatBuildTimestamp(commit.committed_date ?: commit.commit?.committer?.date
-                                        ?: commit.authored_date ?: commit.commit?.author?.date, timeZone)?.let {
-                                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        Column(modifier = Modifier.weight(1f).testTag("commit-summary:${commit.id}"),
+                                            verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            Text(listOf(commit.displayShortId, commit.displayAuthor).filter(String::isNotBlank).joinToString(" · "),
+                                                style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            formatBuildTimestamp(commit.committed_date ?: commit.commit?.committer?.date
+                                                ?: commit.authored_date ?: commit.commit?.author?.date, timeZone)?.let {
+                                                Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            }
+                                        }
+                                        TextButton(onClick = { openCode(commit.id) }, modifier = Modifier.testTag("commit-version:${commit.id}")) {
+                                            Text("浏览此版本")
+                                        }
                                     }
-                                    Text("浏览此版本", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                                 }
                             }
                         }
@@ -157,6 +173,12 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
             }
         }
     }
+    if (showCommitBranches && selectedTab == RepositoryTab.COMMITS && repo != null && !isSecretRepository && !secret) {
+        RepositoryRefSheet(branches = branches, currentRef = commitRef, defaultBranch = repo?.default_branch,
+            selectionEnabled = commits.canRetry, onOpen = { viewModel.openCommitBranches() },
+            onMore = { viewModel.loadMoreCommitBranches() }, onRetry = { viewModel.retryCommitBranches() },
+            onSelect = viewModel::selectCommitRef, onDismiss = { showCommitBranches = false }, testTagPrefix = "commit-ref")
+    }
 }
 
 @Composable
@@ -170,7 +192,8 @@ private fun RepositoryFilters(second: Boolean, firstLabel: String, secondLabel: 
 @Composable
 private fun <T> RepositoryPagedList(state: RepositoryPageState<T>, emptyText: String, identity: (T) -> String,
     onMore: () -> Unit, onRetry: () -> Unit, content: @Composable (T) -> Unit) {
-    LazyColumn(modifier = Modifier.fillMaxSize().testTag("repository-page-list"), state = rememberLazyListState(), contentPadding = PaddingValues(16.dp),
+    LazyColumn(modifier = Modifier.fillMaxSize().testTag("repository-page-list"), state = rememberLazyListState(),
+        contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (state.loading) item("loading") {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())

@@ -43,11 +43,17 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
     private var issueFilter = "open"
     private var pullFilter = "open"
     private var issuesDirty = false
+    private val _commitRef = MutableStateFlow<String?>(null)
+    val commitRef: StateFlow<String?> = _commitRef
 
     private val commitLoader = RepositoryPageLoader(viewModelScope, Commit::id, { page, force ->
-        repository.getCommits(requireNotNull(currentRepoPath), page = page, forceRefresh = force)
+        repository.getCommits(requireNotNull(currentRepoPath), ref = _commitRef.value, page = page, forceRefresh = force)
     })
     val commits: StateFlow<RepositoryPageState<Commit>> = commitLoader.state
+    private val branchLoader = RepositoryPageLoader(viewModelScope, Branch::name, { page, force ->
+        repository.getBranches(requireNotNull(currentRepoPath), page = page, forceRefresh = force)
+    })
+    val branches: StateFlow<RepositoryPageState<Branch>> = branchLoader.state
     private val issueLoaders = mutableMapOf<String, RepositoryPageLoader<Issue>>()
     private val pullLoaders = mutableMapOf<String, RepositoryPageLoader<PullRequest>>()
 
@@ -76,6 +82,7 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
         currentRepoPath = repoPath
         _secretRepository.value = isSecretRepository
         _repo.value = if (isSecretRepository) null else repository.getCachedRepo(repoPath)
+        _commitRef.value = _repo.value?.default_branch
         _secretRepository.value = isSecretRepository || _repo.value?.isSecretRepository == true
         _error.value = null
         _loading.value = false
@@ -90,6 +97,21 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
         pullFilter = pulls
         loadSelectedPage()
     }
+
+    /** 分支改变时重置提交游标并取消旧请求；限流冷却中不能通过切换绕过等待。 */
+    fun selectCommitRef(ref: String) {
+        if (_repo.value == null || _secretRepository.value || !commits.value.canRetry || _commitRef.value == ref) return
+        commitLoader.clear()
+        _commitRef.value = ref
+        if (selectedTab == RepositoryTab.COMMITS) commitLoader.loadInitial()
+    }
+
+    fun openCommitBranches() {
+        if (_repo.value != null && !_secretRepository.value) branchLoader.loadInitial()
+    }
+
+    fun loadMoreCommitBranches() = branchLoader.loadMore()
+    fun retryCommitBranches() = branchLoader.retry()
 
     private fun loadSelectedPage() {
         if (_repo.value == null || _secretRepository.value) return
@@ -156,6 +178,7 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
                 val repo = repository.getRepo(repoPath, forceRefresh)
                 if (expectedGeneration != generation) return@launch
                 _repo.value = repo
+                if (_commitRef.value == null) _commitRef.value = repo.default_branch
                 _secretRepository.value = repo.isSecretRepository
                 if (repo.isSecretRepository) clearPages() else loadSelectedPage()
             } catch (cancelled: CancellationException) {
@@ -183,6 +206,7 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun clearPages() {
         commitLoader.clear()
+        branchLoader.clear()
         issueLoaders.values.forEach { it.clear() }
         pullLoaders.values.forEach { it.clear() }
     }

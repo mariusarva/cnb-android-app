@@ -10,12 +10,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AccountTree
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,6 +30,8 @@ import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.ContentItem
 import top.maimaioo.cnbapp.android.ui.components.RepositoryFeedback
+import top.maimaioo.cnbapp.android.ui.components.RepositoryRefSelector
+import top.maimaioo.cnbapp.android.ui.components.RepositoryRefSheet
 import top.maimaioo.cnbapp.android.ui.viewmodel.CodeBrowserViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.CodeBrowserViewModelFactory
 
@@ -48,6 +46,8 @@ fun CodeBrowserScreen(repoPath: String, ref: String, path: String, navController
         viewModel.open(repoPath, ref.ifBlank { null }, path.takeIf(String::isNotBlank))
     }
     val state by viewModel.state.collectAsState()
+    val branches by viewModel.branches.collectAsState()
+    val tags by viewModel.tags.collectAsState()
     var showRefs by rememberSaveable(repoPath) { mutableStateOf(false) }
     val scrollStates = rememberSaveableStateHolder()
     val onBack: () -> Unit = { if (!viewModel.navigateBack()) navController.popBackStack() }
@@ -66,15 +66,8 @@ fun CodeBrowserScreen(repoPath: String, ref: String, path: String, navController
                 onOpenInBrowser = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(secretRepositoryWebUrl(repoPath)))) },
                 onBack = { navController.popBackStack() })
         } else Column(Modifier.fillMaxSize().padding(padding)) {
-            Row(modifier = Modifier.fillMaxWidth().testTag("code-ref-selector")
-                .clickable(enabled = state.ready && state.canRetry) { showRefs = true }
-                .padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.AccountTree, contentDescription = "切换分支或标签", tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
-                Text(state.ref ?: "默认分支", modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    fontWeight = FontWeight.Medium)
-                Icon(Icons.Default.ExpandMore, contentDescription = null)
-            }
+            RepositoryRefSelector(state.ref, state.ready && state.canRetry, { showRefs = true },
+                testTagPrefix = "code-ref", description = "切换分支或标签")
             if (state.directory.isNotBlank()) Text(state.directory, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -108,62 +101,10 @@ fun CodeBrowserScreen(repoPath: String, ref: String, path: String, navController
             }
         }
     }
-    if (showRefs && state.ready && !state.secret) RepositoryRefSheet(viewModel, onDismiss = { showRefs = false })
-}
-
-/** 分支和标签按需读取，搜索时继续读取后续页，列表触底后自动加载。 */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun RepositoryRefSheet(viewModel: CodeBrowserViewModel, onDismiss: () -> Unit) {
-    val codeState by viewModel.state.collectAsState()
-    val branches by viewModel.branches.collectAsState()
-    val tags by viewModel.tags.collectAsState()
-    var showTags by rememberSaveable { mutableStateOf(false) }
-    var query by rememberSaveable { mutableStateOf("") }
-    val listState = rememberLazyListState()
-    LaunchedEffect(showTags) { viewModel.openRefs(showTags) }
-    LaunchedEffect(showTags, query) { listState.scrollToItem(0) }
-    val page = if (showTags) tags else branches
-    val names = if (showTags) tags.items.map { it.name } else branches.items.map { it.name }
-    val filtered = names.filter { it.isNotBlank() && it.contains(query.trim(), ignoreCase = true) }
-
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight(0.75f)) {
-            Text("选择版本", modifier = Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.titleLarge)
-            TabRow(selectedTabIndex = if (showTags) 1 else 0) {
-                Tab(selected = !showTags, onClick = { showTags = false }, text = { Text("分支") })
-                Tab(selected = showTags, onClick = { showTags = true }, text = { Text("标签") })
-            }
-            OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
-                placeholder = { Text(if (showTags) "搜索标签" else "搜索分支") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("code-ref-search"))
-            LazyColumn(state = listState, modifier = Modifier.weight(1f).testTag("code-ref-list")) {
-                items(filtered, key = { it }) { name ->
-                    ListItem(headlineContent = { Text(name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = if (!showTags && name == codeState.defaultBranch) ({ Text("默认分支") }) else null,
-                        trailingContent = if (name == codeState.ref) ({ Icon(Icons.Default.Check, contentDescription = "当前版本") }) else null,
-                        modifier = Modifier.clickable(enabled = codeState.canRetry) { viewModel.selectRef(name); onDismiss() })
-                }
-                if (page.loading) item("loading") {
-                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                }
-                if (page.error != null) item("error") {
-                    Box(Modifier.padding(16.dp)) {
-                        RepositoryFeedback(page.error.orEmpty(), !page.loading && page.canRetry, { viewModel.retryRefs(showTags) })
-                    }
-                }
-                if (page.loaded && !page.hasMore && !page.loading && page.error == null && filtered.isEmpty()) item("empty") {
-                    Text(if (query.isBlank()) "暂无${if (showTags) "标签" else "分支"}" else "没有匹配的${if (showTags) "标签" else "分支"}",
-                        modifier = Modifier.padding(24.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (page.hasMore && !page.loading && page.error == null) item("more") {
-                    LaunchedEffect(showTags, page.items.size, query) { viewModel.loadMoreRefs(showTags) }
-                    Spacer(Modifier.height(16.dp))
-                }
-            }
-        }
-    }
+    if (showRefs && state.ready && !state.secret) RepositoryRefSheet(
+        branches, tags, state.ref, state.defaultBranch, state.canRetry,
+        viewModel::openRefs, viewModel::loadMoreRefs, viewModel::retryRefs,
+        viewModel::selectRef, { showRefs = false }, testTagPrefix = "code-ref")
 }
 
 private val ContentItem.isDirectory: Boolean get() = type == "dir" || type == "tree"

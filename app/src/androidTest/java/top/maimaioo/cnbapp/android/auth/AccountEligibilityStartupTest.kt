@@ -2,6 +2,7 @@ package top.maimaioo.cnbapp.android.auth
 
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -58,6 +59,7 @@ import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.MainActivity
 import java.io.IOException
+import java.io.File
 import top.maimaioo.cnbapp.android.data.model.Commit
 import top.maimaioo.cnbapp.android.data.model.ChannelEligibility
 import top.maimaioo.cnbapp.android.data.model.InstallationRegistrationRequest
@@ -176,9 +178,13 @@ class AccountEligibilityStartupTest {
                 "getCommits" -> {
                     check(repositoryPagesEnabled)
                     val page = arguments?.get(2) as Int
-                    repositoryRequests += "commits:$page"
+                    val ref = arguments?.get(1) as String?
+                    repositoryRequests += "commits:$ref:$page"
                     if (page == 2 && repositorySecondPageFails) throw IOException("fixture offline")
-                    (if (page == 1) 1..20 else 21..21).map { Commit(id = "sha-$it", title = "提交 $it") }
+                    val prefix = if (ref == "main") "" else "mobile-"
+                    (if (page == 1) 1..20 else 21..21).map {
+                        Commit(id = "${prefix}sha-$it", title = if (prefix.isEmpty()) "提交 $it" else "mobile 提交 $it")
+                    }
                 }
                 "getContents" -> {
                     check(repositoryPagesEnabled)
@@ -421,7 +427,7 @@ class AccountEligibilityStartupTest {
         composeRule.onNodeWithText("重试").performClick()
         composeRule.onNodeWithTag("repository-page-list").performScrollToNode(hasText("提交 21"))
         waitForText("提交 21")
-        assertEquals(listOf("commits:1", "commits:2", "commits:2"), repositoryRequests.filter { it.startsWith("commits:") })
+        assertEquals(listOf("commits:main:1", "commits:main:2", "commits:main:2"), repositoryRequests.filter { it.startsWith("commits:") })
         composeRule.onNodeWithText("分支").assertDoesNotExist()
         composeRule.onNodeWithText("概览").performClick()
         composeRule.onNodeWithText("浏览代码").performClick()
@@ -437,6 +443,72 @@ class AccountEligibilityStartupTest {
         composeRule.onNodeWithContentDescription("返回").performClick()
         waitForText("浏览代码")
         assertEquals(1, repositoryRequests.count { it == "tags" })
+    }
+
+    @Test
+    fun commitBranchFilterPaginatesRefreshesAndSurvivesVersionNavigation() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("Repo App")
+        composeRule.onNodeWithText("提交").performClick()
+        waitForText("提交 1")
+        assertEquals(listOf("commits:main:1"), repositoryRequests.filter { it.startsWith("commits:") })
+        assertEquals(0, repositoryRequests.count { it.startsWith("branches:") })
+
+        val tabBounds = composeRule.onNodeWithTag("repository-tabs").fetchSemanticsNode().boundsInRoot
+        val firstTab = composeRule.onNodeWithTag("repository-tab:OVERVIEW").fetchSemanticsNode().boundsInRoot
+        val lastTab = composeRule.onNodeWithTag("repository-tab:PULLS").fetchSemanticsNode().boundsInRoot
+        assertEquals(tabBounds.left, firstTab.left, 1f)
+        assertEquals(tabBounds.right, lastTab.right, 1f)
+        assertEquals(firstTab.width, lastTab.width, 1f)
+        val summary = composeRule.onNodeWithTag("commit-summary:sha-1").fetchSemanticsNode().boundsInRoot
+        val action = composeRule.onNodeWithTag("commit-version:sha-1").fetchSemanticsNode().boundsInRoot
+        assertTrue("版本入口应在提交摘要右侧", action.left >= summary.right)
+
+        composeRule.onNodeWithTag("commit-ref-selector").performClick()
+        waitForText("搜索分支")
+        composeRule.onNodeWithText("标签").assertDoesNotExist()
+        composeRule.onNodeWithTag("commit-ref-search").performTextInput("mobile")
+        waitForText("feat/mobile + test")
+        composeRule.onNodeWithText("feat/mobile + test").performClick()
+        waitForText("mobile 提交 1")
+        composeRule.onNodeWithText("提交 1").assertDoesNotExist()
+        assertTrue(repositoryRequests.contains("branches:2"))
+        assertTrue(repositoryRequests.contains("commits:feat/mobile + test:1"))
+        saveRepositoryScreenshot("repository-commits.png")
+
+        composeRule.onNodeWithTag("repository-page-list").performScrollToNode(hasText("加载更多"))
+        composeRule.onNodeWithText("加载更多").performClick()
+        composeRule.onNodeWithTag("repository-page-list").performScrollToNode(hasText("mobile 提交 21"))
+        waitForText("mobile 提交 21")
+        assertTrue(repositoryRequests.contains("commits:feat/mobile + test:2"))
+        composeRule.onNodeWithTag("commit-version:mobile-sha-21").performClick()
+        waitForText("from-mobile.txt")
+        assertTrue(repositoryRequests.contains("code:mobile-sha-21"))
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("mobile 提交 21")
+        composeRule.onNodeWithText("feat/mobile + test").assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription("刷新当前标签").performClick()
+        composeRule.onNodeWithTag("repository-page-list").performScrollToNode(hasText("mobile 提交 1"))
+        waitForText("mobile 提交 1")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            repositoryRequests.count { it == "commits:feat/mobile + test:1" } == 2
+        }
+        composeRule.onNodeWithTag("commit-ref-selector").performClick()
+        waitForText("搜索分支")
+        composeRule.onNodeWithText("main").performClick()
+        waitForText("提交 1")
+        composeRule.onNodeWithText("mobile 提交 1").assertDoesNotExist()
+    }
+
+    private fun saveRepositoryScreenshot(name: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val screenshot = instrumentation.uiAutomation.takeScreenshot()
+        File(instrumentation.targetContext.getExternalFilesDir(null), name).outputStream().use {
+            check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+        screenshot.recycle()
     }
 
     @Test

@@ -81,6 +81,20 @@ class CNBApiRepositoryPageTest {
     }
 
     @Test
+    fun commitPaginationAndRefreshRemainScopedToTheSelectedBranch(): Unit = runBlocking {
+        val requests = CopyOnWriteArrayList<HttpUrl>()
+        val repo = repository { requests += it; "[]" }
+        val ref = "feat/mobile + 中文"
+        repo.getCommits("org/repo", ref = "main", page = 2)
+        repo.getCommits("org/repo", ref = ref, page = 2)
+        repo.getCommits("org/repo", ref = ref, forceRefresh = true)
+        repo.getCommits("org/repo", ref = ref, page = 2)
+        repo.getCommits("org/repo", ref = "main", page = 2)
+        assertEquals(listOf("main", ref, ref, ref), requests.map { it.queryParameter("sha") })
+        assertEquals(listOf("2", "2", "1", "2"), requests.map { it.queryParameter("page") })
+    }
+
+    @Test
     fun firstPageRefreshInvalidatesOldFollowingPagesWithoutEvictingOtherRepos(): Unit = runBlocking {
         val requests = CopyOnWriteArrayList<HttpUrl>()
         val repo = repository { requests += it; "[]" }
