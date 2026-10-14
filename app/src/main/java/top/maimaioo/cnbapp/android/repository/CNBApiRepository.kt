@@ -5,18 +5,54 @@ import top.maimaioo.cnbapp.android.network.CNBApiService
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.network.CreateCommentRequest
 import top.maimaioo.cnbapp.android.network.CreateIssueRequest
+import top.maimaioo.cnbapp.android.network.SetIssueAssigneesRequest
+import top.maimaioo.cnbapp.android.network.SetIssueLabelsRequest
 import top.maimaioo.cnbapp.android.network.StartBuildRequest
+import top.maimaioo.cnbapp.android.network.UpdateIssueRequest
+import retrofit2.HttpException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.toSafeDiagnosticIdentifier
+import top.maimaioo.cnbapp.android.utils.ISSUE_PRIORITIES
+import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_ASSIGNEES
+import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_LABELS
+import top.maimaioo.cnbapp.android.utils.isValidIssueDate
+import top.maimaioo.cnbapp.android.utils.isValidIssueStateChange
+
+/** 写入已成功，但回读详情失败；调用方只能刷新详情，不能当作未保存而重试写入。 */
+class IssueMutationReadbackException(cause: Throwable) :
+    Exception("标签已保存，但详情未能同步，请刷新后查看", cause)
+
+/** 只保存脱敏请求标识，不保留包含认证请求的 HTTP response。 */
+class PullRequestRepositoryUnavailableException(val requestId: String?) :
+    Exception("仓库 PR 接口不可用（HTTP 404）")
 
 /**
  * CNB 数据仓库：对 API 服务做轻量封装，统一 IO 线程调度。
  */
-class CNBApiRepository(private val api: CNBApiService) {
+class CNBApiRepository(
+    private val api: CNBApiService,
+    npcSettingsCache: NpcSettingsCache = InMemoryNpcSettingsCache(),
+    pullPageStore: RequestCacheStore<PullRequestPageKey, List<PullRequest>>? = null,
+) {
+
+    val npcCatalog = NpcCatalogRepository(api, npcSettingsCache)
+    private val pullRequestGate = PullRequestRequestGate()
+    private val unavailablePullRepositories = BoundedExpiringCache<String, PullRequestRepositoryUnavailableException>(200)
+    private val pullPages = KeyedCachedRequest<PullRequestPageKey, List<PullRequest>>(
+        200, PR_LIST_TTL_NANOS, PR_LIST_RETENTION_NANOS, store = pullPageStore,
+    )
+    private val pullDetails = KeyedCachedRequest<PullRequestKey, PullRequest>(100, PR_DETAIL_TTL_NANOS)
+    private val pullSummaries = BoundedExpiringCache<PullRequestKey, PullRequest>(200)
+    private val pullFiles = KeyedCachedRequest<PullRequestKey, List<ChangedFile>>(12, PR_CONTENT_TTL_NANOS,
+        cacheable = { files -> files.sumOf { it.patch?.length?.toLong() ?: 0L } <= 1024 * 1024L })
+    private val pullCommits = KeyedCachedRequest<PullRequestKey, List<Commit>>(40, PR_CONTENT_TTL_NANOS)
 
     private val currentUserRequest = CachedRequest<User>(ACCOUNT_CACHE_TTL_NANOS)
     private val reposRequest = CachedRequest<List<Repo>>(ACCOUNT_CACHE_TTL_NANOS)
@@ -31,6 +67,11 @@ class CNBApiRepository(private val api: CNBApiService) {
 
     suspend fun getCurrentUser(): User = withContext(Dispatchers.IO) {
         currentUserRequest.get { api.getCurrentUser() }
+    }
+
+    /** 按用户名精确查询用户，供评论 @ 用户候选显式查找使用。 */
+    suspend fun getUser(username: String): User = withContext(Dispatchers.IO) {
+        api.getUser(username)
     }
 
     suspend fun getMyGroups(): List<Group> = withContext(Dispatchers.IO) { api.getMyGroups() }
@@ -65,8 +106,43 @@ class CNBApiRepository(private val api: CNBApiService) {
         }
     }
 
-    suspend fun getMyIssues(state: String? = null): List<Issue> =
-        withContext(Dispatchers.IO) { api.getMyIssues(state = state) }
+    suspend fun getMyIssues(state: String? = null): List<Issue> = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val assigned = async { getMyAssignedIssues(state) }
+            val created = async { getMyCreatedIssues(state) }
+            (assigned.await() + created.await())
+                .distinctBy { it.listIdentity }
+                .sortedByDescending { it.created_at.orEmpty() }
+        }
+    }
+
+    /** 复用账号仓库缓存，并补入 fork 的上游；跨仓 PR 保存在目标仓库。 */
+    suspend fun getPullRequestRepoPaths(forceRefresh: Boolean = false): List<String> = withContext(Dispatchers.IO) {
+        val generation = pullPages.generation()
+        if (forceRefresh) {
+            // 显式重试重新读取服务端目录，也重新验证旧路径；不按相似名称猜测新路径。
+            reposRequest.clear()
+            unavailablePullRepositories.clear()
+        }
+        val paths = pullRequestRepositoryPaths(getMyRepos())
+        if (pullPages.generation() != generation) throw CancellationException("登录会话已切换")
+        val visiblePaths = paths.toSet()
+        pullPages.removeWhere(generation) { it.repoPath !in visiblePaths }
+        paths
+    }
+
+    suspend fun getMyAssignedIssues(state: String? = null): List<Issue> =
+        loadMyIssues(state, filter = "assigned")
+
+    suspend fun getMyCreatedIssues(state: String? = null): List<Issue> =
+        loadMyIssues(state, filter = "created")
+
+    private suspend fun loadMyIssues(state: String?, filter: String): List<Issue> =
+        withContext(Dispatchers.IO) {
+            api.getMyIssues(state = state, filter = filter)
+                .distinctBy { it.listIdentity }
+                .sortedByDescending { it.created_at.orEmpty() }
+        }
 
     suspend fun getMyStaredRepos(): List<Repo> = withContext(Dispatchers.IO) {
         loadAllPages { page, pageSize -> api.getMyStaredRepos(page = page, pageSize = pageSize) }
@@ -140,8 +216,57 @@ class CNBApiRepository(private val api: CNBApiService) {
             api.createIssue(repoPath, CreateIssueRequest(title = title, description = description))
         }
 
-    suspend fun getIssueComments(repoPath: String, number: Int): List<Note> =
-        withContext(Dispatchers.IO) { api.getIssueComments(repoPath, number) }
+    /** 仅提交需要修改的字段；日期是日历日期，不进行时区转换或推断清空语义。 */
+    suspend fun updateIssue(repoPath: String, number: Int, request: UpdateIssueRequest): Issue =
+        withContext(Dispatchers.IO) {
+            require((request.state == null) == (request.stateReason == null)) {
+                "Issue 状态与状态原因必须同时设置"
+            }
+            request.state?.let {
+                require(isValidIssueStateChange(it, request.stateReason)) { "不支持的 Issue 状态或状态原因" }
+            }
+            request.priority?.let {
+                require(it in ISSUE_PRIORITIES) { "不支持的 Issue 优先级" }
+            }
+            request.startDate?.let { require(isValidIssueDate(it)) { "Issue 日期必须是有效的 YYYY-MM-DD" } }
+            request.endDate?.let { require(isValidIssueDate(it)) { "Issue 日期必须是有效的 YYYY-MM-DD" } }
+            if (request.startDate != null && request.endDate != null) {
+                require(request.startDate <= request.endDate) { "开始日期不能晚于截止日期" }
+            }
+            api.updateIssue(repoPath, number, request)
+        }
+
+    /** 处理人按用户名完整替换，资格由服务端校验，空列表表示清空。 */
+    suspend fun setIssueAssignees(repoPath: String, number: Int, usernames: List<String>): Issue =
+        withContext(Dispatchers.IO) {
+            val assignees = usernames.map(String::trim).distinctBy { it.lowercase(java.util.Locale.ROOT) }
+            require(assignees.size <= MAX_ISSUE_ASSIGNEES) { "Issue 最多支持 $MAX_ISSUE_ASSIGNEES 个处理人" }
+            require(assignees.none(String::isBlank)) { "处理人用户名不能为空" }
+            api.setIssueAssignees(repoPath, number, SetIssueAssigneesRequest(assignees))
+        }
+
+    /** 标签按名称完整替换；空列表使用官方明确支持的清空接口。 */
+    suspend fun setIssueLabels(repoPath: String, number: Int, names: List<String>): Issue =
+        withContext(Dispatchers.IO) {
+            val labels = names.distinct()
+            require(labels.size <= MAX_ISSUE_LABELS) { "Issue 最多支持 $MAX_ISSUE_LABELS 个标签" }
+            require(labels.none(String::isBlank)) { "标签名称不能为空" }
+            if (labels.isEmpty()) {
+                api.clearIssueLabels(repoPath, number)
+            } else {
+                api.setIssueLabels(repoPath, number, SetIssueLabelsRequest(labels))
+            }
+            try {
+                api.getIssue(repoPath, number)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                throw IssueMutationReadbackException(error)
+            }
+        }
+
+    suspend fun getIssueComments(repoPath: String, number: Int, page: Int = 1, pageSize: Int = 100): List<Note> =
+        withContext(Dispatchers.IO) { api.getIssueComments(repoPath, number, page, pageSize) }
 
     suspend fun createIssueComment(repoPath: String, number: Int, body: String): Note =
         withContext(Dispatchers.IO) {
@@ -149,19 +274,173 @@ class CNBApiRepository(private val api: CNBApiService) {
         }
 
     suspend fun getLabels(repoPath: String): List<Label> =
-        withContext(Dispatchers.IO) { api.getLabels(repoPath) }
+        withContext(Dispatchers.IO) {
+            loadAllPages { page, _ -> api.getLabels(repoPath, page = page, pageSize = 100) }
+                .distinctBy { it.name }
+        }
 
-    suspend fun getPulls(repoPath: String, state: String? = null): List<PullRequest> =
-        withContext(Dispatchers.IO) { api.getPulls(repoPath, state = state) }
+    suspend fun getPulls(
+        repoPath: String,
+        state: String? = null,
+        authors: String? = null,
+        assignees: String? = null,
+        page: Int = 1,
+        pageSize: Int = 20,
+        forceRefresh: Boolean = false,
+        updatedTimeBegin: String? = null,
+    ): List<PullRequest> = withContext(Dispatchers.IO) {
+        pullPages.restore()
+        val pageGeneration = pullPages.generation()
+        val key = PullRequestPageKey(repoPath, state, authors, assignees, page, pageSize, updatedTimeBegin)
+        val summaryGeneration = pullSummaries.generation()
+        val unavailableGeneration = unavailablePullRepositories.generation()
+        unavailablePullRepositories.get(repoPath)?.let { throw it }
+        val pulls = try {
+            pullPages.get(key, forceRefresh) {
+                pullRequestGate.execute {
+                    currentCoroutineContext().ensureActive()
+                    if (pullPages.generation() != pageGeneration ||
+                        unavailablePullRepositories.generation() != unavailableGeneration
+                    ) throw CancellationException("PR 扫描已失效")
+                    unavailablePullRepositories.get(repoPath)?.let { throw it }
+                    try {
+                        api.getPulls(
+                            repoPath,
+                            state = state,
+                            authors = authors,
+                            assignees = assignees,
+                            page = page,
+                            pageSize = pageSize,
+                            updatedTimeBegin = updatedTimeBegin,
+                        )
+                    } catch (error: HttpException) {
+                        if (error.code() == 404) {
+                            currentCoroutineContext().ensureActive()
+                            if (pullPages.generation() != pageGeneration ||
+                                unavailablePullRepositories.generation() != unavailableGeneration
+                            ) throw CancellationException("PR 扫描已失效")
+                            val headers = error.response()?.headers()
+                            val failure = PullRequestRepositoryUnavailableException(
+                                (headers?.get("X-Request-ID") ?: headers?.get("X-Trace-ID")).toSafeDiagnosticIdentifier(),
+                            )
+                            // 在共享队列释放前标记，阻止同仓库已排队的另一归属/后续页继续请求。
+                            unavailablePullRepositories.put(repoPath, failure, PR_UNAVAILABLE_TTL_NANOS, unavailableGeneration)
+                            pullPages.removeWhere(pageGeneration) { it.repoPath == repoPath }
+                            throw failure
+                        }
+                        throw error
+                    }
+                }
+            }
+        } catch (error: HttpException) {
+            if (error.code() in listOf(401, 403, 404)) {
+                pullPages.removeWhere(pageGeneration) { it.repoPath == repoPath }
+            }
+            throw error
+        }
+        if (unavailablePullRepositories.generation() != unavailableGeneration) {
+            throw CancellationException("PR 扫描已失效")
+        }
+        unavailablePullRepositories.get(repoPath)?.let {
+            // 防止另一归属查询在 404 清理之后才写回成功页。
+            pullPages.removeWhere(pageGeneration) { key -> key.repoPath == repoPath }
+            throw it
+        }
+        if (state == "all" && page == 1 && updatedTimeBegin == null) {
+            // 旧版按状态分页仅供升级首屏展示，不能继续作为 all 查询的页码。
+            pullPages.removeWhere(pageGeneration) {
+                it.repoPath == repoPath && it.authors == authors && it.assignees == assignees &&
+                    it.state in listOf("open", "closed")
+            }
+        }
+        if (pulls.size < pageSize) {
+            // 列表缩短后不能在下次启动重新展示原先的后续页。
+            pullPages.removeWhere(pageGeneration) { it.page > page && it.copy(page = page) == key }
+        }
+        pulls.forEach { pull ->
+            pull.number.toIntOrNull()?.let { number ->
+                pullSummaries.put(
+                    PullRequestKey(pull.targetRepoPath(repoPath), number), pull,
+                    PR_RETENTION_NANOS, summaryGeneration,
+                )
+            }
+        }
+        pulls
+    }
 
-    suspend fun getPull(repoPath: String, number: Int): PullRequest =
-        withContext(Dispatchers.IO) { api.getPull(repoPath, number) }
+    /** 缓存仅属于当前登录会话；过期数据可先展示，网络回读仍按各接口的有效期执行。 */
+    fun getCachedPullPages(): Map<PullRequestPageKey, List<PullRequest>> = pullPages.snapshot()
 
-    suspend fun getPullFiles(repoPath: String, number: Int): List<ChangedFile> =
-        withContext(Dispatchers.IO) { api.getPullFiles(repoPath, number) }
+    /** 冷启动的加密文件读取在 IO 线程完成，先交付旧列表，再由列表扫描回读过期页。 */
+    suspend fun restorePullListCache(): Map<PullRequestPageKey, List<PullRequest>> = withContext(Dispatchers.IO) {
+        pullPages.restore()
+        pullPages.snapshot()
+    }
 
-    suspend fun getPullCommits(repoPath: String, number: Int): List<Commit> =
-        withContext(Dispatchers.IO) { api.getPullCommits(repoPath, number) }
+    fun getCachedPull(repoPath: String, number: Int): PullRequest? =
+        pullDetails.peek(PullRequestKey(repoPath, number)) ?: pullSummaries.get(PullRequestKey(repoPath, number))
+
+    fun getCachedPullFiles(repoPath: String, number: Int): List<ChangedFile>? = pullFiles.peek(PullRequestKey(repoPath, number))
+    fun getCachedPullCommits(repoPath: String, number: Int): List<Commit>? = pullCommits.peek(PullRequestKey(repoPath, number))
+
+    suspend fun getPull(repoPath: String, number: Int, forceRefresh: Boolean = false): PullRequest =
+        withContext(Dispatchers.IO) {
+            val key = PullRequestKey(repoPath, number)
+            val summaryGeneration = pullSummaries.generation()
+            try {
+                pullDetails.get(key, forceRefresh) {
+                    pullRequestGate.execute { api.getPull(repoPath, number) }
+                }
+            } catch (error: HttpException) {
+                if (error.code() in listOf(401, 403, 404)) pullSummaries.remove(key, summaryGeneration)
+                throw error
+            }
+        }
+
+    suspend fun getPullFiles(repoPath: String, number: Int, forceRefresh: Boolean = false): List<ChangedFile> =
+        withContext(Dispatchers.IO) {
+            pullFiles.get(PullRequestKey(repoPath, number), forceRefresh) {
+                pullRequestGate.execute { api.getPullFiles(repoPath, number) }
+            }
+        }
+
+    suspend fun getPullComments(
+        repoPath: String,
+        number: Int,
+        page: Int = 1,
+        pageSize: Int = 20,
+    ): List<Note> = withContext(Dispatchers.IO) {
+        pullRequestGate.execute { api.getPullComments(repoPath, number, page = page, pageSize = pageSize) }
+    }
+
+    suspend fun createPullComment(repoPath: String, number: Int, body: String): Note =
+        withContext(Dispatchers.IO) {
+            pullRequestGate.execute { api.createPullComment(repoPath, number, CreateCommentRequest(body)) }
+        }
+
+    suspend fun getPullCommits(repoPath: String, number: Int, forceRefresh: Boolean = false): List<Commit> =
+        withContext(Dispatchers.IO) {
+            pullCommits.get(PullRequestKey(repoPath, number), forceRefresh) {
+                // 只有完整分页成功才缓存；重复页或后续页失败不能产生“总提交数”。
+                val commits = linkedMapOf<String, Commit>()
+                var complete = false
+                for (page in 1..MAX_PAGE_COUNT) {
+                    val batch = pullRequestGate.execute {
+                        api.getPullCommits(repoPath, number, page, PR_COMMIT_PAGE_SIZE)
+                    }
+                    if (batch.isEmpty()) {
+                        complete = true
+                        break
+                    }
+                    check(batch.all { it.id.isNotBlank() }) { "提交响应缺少 SHA，请稍后重试" }
+                    val before = commits.size
+                    batch.forEach { commits[it.id] = it }
+                    check(commits.size > before) { "提交分页重复，请稍后重试" }
+                }
+                check(complete) { "提交分页过多，请稍后重试" }
+                commits.values.toList()
+            }
+        }
 
     suspend fun getRecentBuilds(repoPath: String, limit: Int): List<Build> = withContext(Dispatchers.IO) {
         require(limit in 1..100) { "构建记录数量必须在 1 到 100 之间" }
@@ -353,7 +632,14 @@ class CNBApiRepository(private val api: CNBApiService) {
     fun clearSessionCache() {
         currentUserRequest.clear()
         reposRequest.clear()
+        npcCatalog.clear()
         clearBuildCache()
+        unavailablePullRepositories.clear()
+        pullPages.clear()
+        pullDetails.clear()
+        pullSummaries.clear()
+        pullFiles.clear()
+        pullCommits.clear()
     }
 
     suspend fun startBuild(repoPath: String, branch: String? = null): Build = withContext(Dispatchers.IO) {
@@ -382,6 +668,13 @@ class CNBApiRepository(private val api: CNBApiService) {
         withContext(Dispatchers.IO) { api.searchRepos(query) }
 
     private companion object {
+        const val PR_COMMIT_PAGE_SIZE = 100
+        const val PR_LIST_TTL_NANOS = 5 * 60_000_000_000L
+        const val PR_UNAVAILABLE_TTL_NANOS = 30 * 60_000_000_000L
+        const val PR_LIST_RETENTION_NANOS = 7 * 24 * 60 * 60_000_000_000L
+        const val PR_DETAIL_TTL_NANOS = 60_000_000_000L
+        const val PR_CONTENT_TTL_NANOS = 5 * 60_000_000_000L
+        const val PR_RETENTION_NANOS = 60 * 60_000_000_000L
         const val ACCOUNT_CACHE_TTL_NANOS = 30_000_000_000L
         const val MAX_CACHED_BUILD_REPOSITORIES = 20
         const val MAX_CACHED_BUILD_SUMMARIES = 200
@@ -440,44 +733,6 @@ private data class StageLogCacheKey(
 
 private const val RECENT_BUILD_CACHE_LIMIT = 100
 
-private class BoundedExpiringCache<K, V>(private val maxEntries: Int) {
-    private data class Entry<V>(val value: V, val insertedAtNanos: Long, val ttlNanos: Long)
-
-    private val entries = LinkedHashMap<K, Entry<V>>(maxEntries, 0.75f, true)
-    private var generation = 0L
-
-    @Synchronized
-    fun generation(): Long = generation
-
-    @Synchronized
-    fun get(key: K): V? {
-        val entry = entries[key] ?: return null
-        if (entry.ttlNanos != Long.MAX_VALUE && System.nanoTime() - entry.insertedAtNanos >= entry.ttlNanos) {
-            entries.remove(key)
-            return null
-        }
-        return entry.value
-    }
-
-    @Synchronized
-    fun put(key: K, value: V, ttlNanos: Long, expectedGeneration: Long) {
-        if (generation != expectedGeneration) return
-        entries[key] = Entry(value, System.nanoTime(), ttlNanos)
-        while (entries.size > maxEntries) {
-            val eldest = entries.entries.iterator()
-            eldest.next()
-            eldest.remove()
-        }
-    }
-
-    @Synchronized
-    fun clear() {
-        generation++
-        entries.clear()
-    }
-
-}
-
 private fun mergeBuildLists(vararg buildLists: List<Build>, limit: Int): List<Build> {
     val buildsById = LinkedHashMap<Pair<String, String>, Build>()
     buildLists.asList().flatten().forEach { build ->
@@ -523,9 +778,29 @@ internal fun mergeRepos(primary: List<Repo>, secondary: List<Repo>): List<Repo> 
     (primary + secondary).forEach { repo ->
         val key = repo.id.takeIf { it != 0L }?.toString()
             ?: repo.path.ifBlank { repo.name }
-        if (key.isNotBlank()) result.putIfAbsent(key, repo)
+        if (key.isNotBlank()) {
+            val existing = result[key]
+            result[key] = if (existing != null && existing.forkedFromRepo?.path.isNullOrBlank() &&
+                !repo.forkedFromRepo?.path.isNullOrBlank()
+            ) {
+                existing.copy(forkedFromRepo = repo.forkedFromRepo)
+            } else {
+                existing ?: repo
+            }
+        }
     }
     return result.values.toList()
+}
+
+/** 只扩大查询的目标仓库集合，作者/处理人过滤仍由每次 PR 请求约束。 */
+internal fun pullRequestRepositoryPaths(repos: List<Repo>): List<String> {
+    val secretPaths = repos.filter(Repo::isSecretRepository).map { it.path }.toSet()
+    return repos.asSequence()
+        .filterNot(Repo::isSecretRepository)
+        .flatMap { sequenceOf(it.path, it.forkedFromRepo?.path.orEmpty()) }
+        .filter { it.isNotBlank() && it !in secretPaths }
+        .distinct()
+        .toList()
 }
 
 internal fun decodeBase64Utf8(value: String): String {
@@ -567,3 +842,17 @@ private suspend fun <T> requestResult(request: suspend () -> T): Result<T> = try
 
 private fun Build.withRepoPath(repoPath: String): Build =
     if (displayRepoPath.isNullOrBlank()) copy(repo_path = repoPath, repo_path_snake = null) else this
+
+/** 分页缓存键保留所有服务端筛选，避免不同归属、状态和页码混用。 */
+@kotlinx.serialization.Serializable
+data class PullRequestPageKey(
+    val repoPath: String,
+    val state: String?,
+    val authors: String?,
+    val assignees: String?,
+    val page: Int,
+    val pageSize: Int,
+    val updatedTimeBegin: String? = null,
+)
+
+private data class PullRequestKey(val repoPath: String, val number: Int)

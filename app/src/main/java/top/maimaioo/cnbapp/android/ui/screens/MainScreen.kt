@@ -4,17 +4,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Forum
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 
 /** 底部导航 Tab 定义 */
 private data class BottomTab(
@@ -24,10 +27,10 @@ private data class BottomTab(
     val unselectedIcon: ImageVector
 )
 
-private val tabs = listOf(
+private fun mainTabs() = listOf(
     BottomTab("home", "首页", Icons.Filled.Home, Icons.Outlined.Home),
     BottomTab("repos", "仓库", Icons.Filled.Folder, Icons.Outlined.Folder),
-    BottomTab("issues", "任务", Icons.Filled.CheckCircle, Icons.Outlined.CheckCircle),
+    BottomTab("issues", "协作", Icons.Filled.Forum, Icons.Outlined.Forum),
     BottomTab("builds", "构建", Icons.Filled.Build, Icons.Outlined.Build),
     BottomTab("profile", "我的", Icons.Filled.Person, Icons.Outlined.Person)
 )
@@ -39,10 +42,13 @@ private val tabs = listOf(
 @Composable
 fun MainScreen(
     navController: NavController,
-    authViewModel: AuthViewModel
+    authViewModel: AuthViewModel,
+    pullRequestViewModel: PullRequestListViewModel,
 ) {
-    var selectedTab by remember { mutableStateOf(tabs[0].route) }
-
+    val tabs = mainTabs()
+    // 离开主界面进入详情时保留所在 Tab，返回后恢复原列表而不是重新选中首页。
+    var selectedTab by rememberSaveable { mutableStateOf(tabs[0].route) }
+    LaunchedEffect(selectedTab) { AppDiagnostics.record("navigation", "main_tab=$selectedTab") }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -80,7 +86,7 @@ fun MainScreen(
             when (selectedTab) {
                 "home" -> HomeScreen(navController, authViewModel)
                 "repos" -> ReposScreen(navController, authViewModel)
-                "issues" -> IssuesScreen(navController, authViewModel)
+                "issues" -> CollaborationScreen(navController, authViewModel, pullRequestViewModel)
                 "builds" -> BuildsScreen(navController, authViewModel)
                 "profile" -> ProfileScreen(navController, authViewModel)
             }

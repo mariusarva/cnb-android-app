@@ -7,6 +7,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.MediaType.Companion.toMediaType
+import okio.Buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,6 +15,79 @@ import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 
 class CNBApiServiceTest {
+
+    @Test
+    fun pullFilesDecodeSeparatePatchesForRepeatedFilenames() = runBlocking {
+        var requestUrl: String? = null
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requestUrl = chain.request().url.toString()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("""
+                    [{"filename":"README.md","status":"modify","additions":1,"deletions":1,
+                      "patch":"@@ -1 +1 @@\n-old\n+new","sha":"first"},
+                     {"filename":"README.md","status":"add","additions":1,
+                      "patch":"@@ -0,0 +1 @@\n+other","sha":"second"},
+                     {"filename":"icon.png","status":"add","patch":null}]
+                """.trimIndent().toResponseBody("application/json; charset=utf-8".toMediaType())).build()
+        }.build()
+        val service = Retrofit.Builder().baseUrl("https://api.cnb.cool/").client(client)
+            .addConverterFactory(Json { ignoreUnknownKeys = true }
+                .asConverterFactory("application/json; charset=utf-8".toMediaType()))
+            .build().create(CNBApiService::class.java)
+
+        val files = service.getPullFiles("org/team/upstream", 2)
+        assertEquals("https://api.cnb.cool/org/team/upstream/-/pulls/2/files", requestUrl)
+        assertEquals(3, files.size)
+        assertEquals("@@ -1 +1 @@\n-old\n+new", files[0].patch)
+        assertEquals("@@ -0,0 +1 @@\n+other", files[1].patch)
+        assertEquals(null, files[2].patch)
+    }
+
+    @Test
+    fun pullCommentsUseCommentEndpointAndPostTheBody() = runBlocking {
+        val requests = mutableListOf<Triple<String, String, String>>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val request = chain.request()
+                val requestBody = Buffer().also { buffer -> request.body?.writeTo(buffer) }.readUtf8()
+                requests += Triple(request.method, request.url.toString(), requestBody)
+                val responseBody = if (request.method == "POST") {
+                    """{"id":12,"body":"Review note","author":{"username":"reviewer"}}"""
+                } else {
+                    "[]"
+                }
+                Response.Builder()
+                    .request(request)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(responseBody.toResponseBody("application/json; charset=utf-8".toMediaType()))
+                    .build()
+            }
+            .build()
+        val service = Retrofit.Builder()
+            .baseUrl("https://api.cnb.cool/")
+            .client(client)
+            .addConverterFactory(
+                Json { ignoreUnknownKeys = true }
+                    .asConverterFactory("application/json; charset=utf-8".toMediaType())
+            )
+            .build()
+            .create(CNBApiService::class.java)
+
+        service.getPullComments("org/repo", 42)
+        val created = service.createPullComment("org/repo", 42, CreateCommentRequest("Review note"))
+
+        assertEquals(
+            listOf(
+                Triple("GET", "https://api.cnb.cool/org/repo/-/pulls/42/comments?page=1&page_size=20", ""),
+                Triple("POST", "https://api.cnb.cool/org/repo/-/pulls/42/comments", "{\"body\":\"Review note\"}"),
+            ),
+            requests,
+        )
+        assertEquals(12L, created.id)
+        assertEquals("Review note", created.body)
+    }
 
     @Test
     fun repositoryPathKeepsNestedUrlSegments() = runBlocking {

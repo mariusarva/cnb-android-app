@@ -15,8 +15,11 @@ import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 internal class BrokerOAuthProvider(
     private val config: OAuthConfig,
     private val installationIdProvider: InstallationIdProvider,
-    private val client: OkHttpClient,
+    client: OkHttpClient,
 ) : OAuthProvider {
+
+    // Poll/revoke 均携带独立凭据，禁止跟随重定向向别的地址泄露凭据。
+    private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val baseUrl = config.authServiceBaseUrl.withoutTrailingSlash()
@@ -56,9 +59,10 @@ internal class BrokerOAuthProvider(
             val body = response.body?.string().orEmpty()
             when {
                 response.code == 200 -> {
-                    val tokenObject = OAuthPayloads.parseObject(body, "Broker token response")["token"]?.jsonObject
+                    val fields = OAuthPayloads.parseObject(body, "Broker token response")
+                    val tokenObject = fields["token"]?.jsonObject
                         ?: throw IllegalStateException("Broker response is missing token")
-                    DeviceTokenResult.Authorized(OAuthPayloads.parseTokenObject(tokenObject))
+                    DeviceTokenResult.Authorized(OAuthPayloads.parseTokenObject(tokenObject, accountFields = fields))
                 }
                 response.code == 202 -> {
                     val interval = response.header("Retry-After")?.toLongOrNull()
@@ -102,11 +106,12 @@ internal class BrokerOAuthProvider(
         }
     }
 
-    override fun revokeToken(token: String, tokenTypeHint: String) {
+    override fun revokeToken(token: String, tokenTypeHint: String, accountSessionToken: String?) {
         val body = "{\"token\":${jsonString(token)},\"token_type_hint\":${jsonString(tokenTypeHint)}}"
-        val request = serviceRequest("/v1/oauth/cnb/tokens/revoke")
+        val builder = serviceRequest("/v1/oauth/cnb/tokens/revoke")
             .post(body.toRequestBody(jsonMediaType))
-            .build()
+        accountSessionToken?.takeIf(String::isNotBlank)?.let { builder.header("Authorization", "Bearer $it") }
+        val request = builder.build()
         client.newCall(request).execute().use { response ->
             if (response.code !in 200..299) throw response.oauthException(response.body?.string().orEmpty())
             AppDiagnostics.record("oauth", "Broker 撤销令牌 HTTP ${response.code}")

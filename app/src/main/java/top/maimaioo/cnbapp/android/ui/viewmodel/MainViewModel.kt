@@ -1,13 +1,18 @@
 package top.maimaioo.cnbapp.android.ui.viewmodel
 
 import android.app.Application
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.*
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
+import top.maimaioo.cnbapp.android.repository.IssueLists
+import top.maimaioo.cnbapp.android.repository.IssueListsLoader
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -30,6 +35,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val repository: CNBApiRepository = (app as CNBApplication).apiRepository
     private val recentBuildsLoader = RecentBuildsLoader(repository::getRecentBuilds)
+    private val issueListsLoader = IssueListsLoader(repository::getMyAssignedIssues, repository::getMyCreatedIssues)
 
     // 首页数据
     private val _myRepos = MutableStateFlow<List<Repo>>(emptyList())
@@ -46,11 +52,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val allRepos: StateFlow<List<Repo>> = _allRepos
 
     // Issue Tab
-    private val _openIssues = MutableStateFlow<List<Issue>>(emptyList())
-    val openIssues: StateFlow<List<Issue>> = _openIssues
+    private val _assignedOpenIssues = MutableStateFlow<List<Issue>>(emptyList())
+    val assignedOpenIssues: StateFlow<List<Issue>> = _assignedOpenIssues
 
-    private val _closedIssues = MutableStateFlow<List<Issue>>(emptyList())
-    val closedIssues: StateFlow<List<Issue>> = _closedIssues
+    private val _assignedClosedIssues = MutableStateFlow<List<Issue>>(emptyList())
+    val assignedClosedIssues: StateFlow<List<Issue>> = _assignedClosedIssues
+
+    private val _createdOpenIssues = MutableStateFlow<List<Issue>>(emptyList())
+    val createdOpenIssues: StateFlow<List<Issue>> = _createdOpenIssues
+
+    private val _createdClosedIssues = MutableStateFlow<List<Issue>>(emptyList())
+    val createdClosedIssues: StateFlow<List<Issue>> = _createdClosedIssues
+
+    private val _issuesRefreshing = MutableStateFlow(false)
+    val issuesRefreshing: StateFlow<Boolean> = _issuesRefreshing
+
+    private val _issuesError = MutableStateFlow<String?>(null)
+    val issuesError: StateFlow<String?> = _issuesError
 
     // 构建 Tab
     private val _builds = MutableStateFlow<List<Build>>(emptyList())
@@ -78,6 +96,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var buildRefreshGeneration = 0L
     private var activeStatusRefreshJob: Job? = null
     private var activeStatusRefreshGeneration = 0L
+    private var issueRefreshJob: Job? = null
 
     init {
         refreshAll()
@@ -93,20 +112,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val repos = async(Dispatchers.IO) { repository.getMyRepos() }
                     val groups = async(Dispatchers.IO) { repository.getMyGroups() }
                     val stared = async(Dispatchers.IO) { repository.getMyStaredRepos() }
-                    val openIssues = async(Dispatchers.IO) { repository.getMyIssues(state = "open") }
-                    val closedIssues = async(Dispatchers.IO) { repository.getMyIssues(state = "closed") }
+                    val issueLists = async { loadIssueLists() }
 
                     val repoList = repos.await()
                     _myRepos.value = repoList
                     _allRepos.value = repoList
                     _myGroups.value = groups.await()
                     _staredRepos.value = stared.await()
-                    _openIssues.value = openIssues.await()
-                    _closedIssues.value = closedIssues.await()
+                    issueLists.await()
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                AppDiagnostics.record("main-data", "operation_failed=true source=MainViewModel", DiagnosticLevel.WARN, error = e)
                 _error.value = e.message ?: "加载主界面数据失败"
             } finally {
                 _loading.value = false
@@ -123,6 +141,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                AppDiagnostics.record("main-data", "operation_failed=true source=MainViewModel", DiagnosticLevel.WARN, error = e)
                 _error.value = e.message ?: "加载首页失败"
             } finally {
                 _loading.value = false
@@ -138,22 +157,47 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                AppDiagnostics.record("main-data", "operation_failed=true source=MainViewModel", DiagnosticLevel.WARN, error = e)
                 _error.value = e.message ?: "加载仓库失败"
             }
         }
     }
 
     fun refreshIssues() {
-        viewModelScope.launch {
+        if (_loading.value || issueRefreshJob?.isActive == true) return
+        issueRefreshJob = viewModelScope.launch {
+            _issuesRefreshing.value = true
+            _issuesError.value = null
             try {
-                _openIssues.value = repository.getMyIssues(state = "open")
-                _closedIssues.value = repository.getMyIssues(state = "closed")
+                loadIssueLists()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _error.value = e.message ?: "加载任务失败"
+                AppDiagnostics.record("main-data", "operation_failed=true source=MainViewModel", DiagnosticLevel.WARN, error = e)
+                _issuesError.value = e.message ?: "加载 Issue 失败"
+            } finally {
+                _issuesRefreshing.value = false
+                issueRefreshJob = null
             }
         }
+    }
+
+    private suspend fun loadIssueLists() {
+        val previous = IssueLists(
+            assignedOpen = _assignedOpenIssues.value,
+            assignedClosed = _assignedClosedIssues.value,
+            createdOpen = _createdOpenIssues.value,
+            createdClosed = _createdClosedIssues.value,
+        )
+        issueListsLoader.load(previous).collect(::updateIssueLists)
+    }
+
+    private fun updateIssueLists(issues: IssueLists) {
+        _assignedOpenIssues.value = issues.assignedOpen
+        _assignedClosedIssues.value = issues.assignedClosed
+        _createdOpenIssues.value = issues.createdOpen
+        _createdClosedIssues.value = issues.createdClosed
+        _issuesError.value = null
     }
 
     fun refreshBuilds(retryFailedOnly: Boolean = false) {
@@ -190,6 +234,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (error: CancellationException) {
                 throw error
             } catch (e: Exception) {
+                AppDiagnostics.record("main-data", "operation_failed=true source=MainViewModel", DiagnosticLevel.WARN, error = e)
                 if (refreshGeneration == buildRefreshGeneration) {
                     _buildsError.value = buildLoadRequestErrorMessage(e)
                 }

@@ -19,6 +19,7 @@ interface UpdateApiService {
         @Header("X-App-ID") appHeader: String,
         @Header("X-Installation-ID") installationId: String,
         @Body request: InstallationRegistrationRequest,
+        @Header("Authorization") authorization: String? = null,
     ): Response<InstallationRegistrationResponse>
 
     @GET("v1/apps/{appId}/updates/check")
@@ -30,5 +31,6 @@ interface UpdateApiService {
         @Query("channel") channel: String,
         @Query("version_code") versionCode: Long,
         @Query("abi") abi: String?,
+        @Header("Authorization") authorization: String? = null,
     ): Response<UpdateCheckResponse>
 }

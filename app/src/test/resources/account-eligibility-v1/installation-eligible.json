@@ -1,0 +1,11 @@
+{
+  "status": "registered",
+  "app_id": "cnb-android-app",
+  "installation_status": "active",
+  "eligible_channels": [
+    {"channel": "release", "source": "public"},
+    {"channel": "alpha", "source": "invitation", "expires_at": null}
+  ],
+  "next_update_check_after": 3600,
+  "server_time": "2026-10-12T08:00:00Z"
+}

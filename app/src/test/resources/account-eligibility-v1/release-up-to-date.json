@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "app_id": "cnb-android-app",
+  "package_name": "top.maimaioo.cnbapp.android",
+  "platform": "android",
+  "channel": "release",
+  "channel_eligible": true,
+  "current_version_code": 14,
+  "minimum_supported_version_code": 1,
+  "update": {"available": false, "required": false, "reason": "none", "release": null},
+  "server_time": "2026-10-12T08:00:00Z"
+}

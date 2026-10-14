@@ -7,7 +7,7 @@
 - 🔐 **CNB 授权登录**：支持 AuthService Broker 与 CNB public client 两种显式 OAuth 2.0 Device Authorization Grant 模式
 - 🏠 **首页**：欢迎卡片、我的组织、最近仓库
 - 📦 **仓库**：仓库列表、仓库详情、代码浏览（目录树 + 文件内容）、分支、Tag
-- 🗂 **任务 Issue**：我创建的 Issue（开启/已关闭）、Issue 详情、发表评论
+- 🗂 **Issue**：分配给我和我创建的 Issue（开启/已关闭）、仓库归属、详情与评论，状态、处理人、标签、优先级及起止日期展示（管理编辑待开放）
 - 🔀 **Pull Request**：PR 列表、PR 详情、提交记录、文件变更
 - 🏗 **流水线构建**：最近构建记录、构建状态
 - 🔎 **搜索**：搜索公开仓库
@@ -208,12 +208,37 @@ Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLI
    - `device_code` 只在内存中保留到本次轮询结束，不写入日志、诊断界面或持久化存储；
    - 使用 CNB 返回的 `interval`、`slow_down`、`expires_in` 和 `Retry-After`；CNB 返回 `invalid_client`/401 时明确停用该 provider，绝不把 secret 塞进 APK。
 
-Debug 诊断控制台：
+Debug / Alpha 诊断日志：
 
-   - 仅 Debug APK 的登录页显示“打开 Debug 控制台”入口，Release 不合并对应 Activity 和 Manifest；
-   - 控制台显示 OAuth、更新和 API 请求的阶段、HTTP 状态、耗时、异常类型和公开 client_id 脱敏指纹；
-   - 不记录请求体、Authorization、任何 secret、access token、refresh token、device code、poll_token 或授权码；
-   - 可用“复制脱敏日志”导出诊断内容，提交日志前仍应人工检查是否包含业务隐私。
+- 登录页、Alpha 资格页与“我的 → 诊断日志”均可进入；不需要先通过资格门禁。Release 发行包关闭记录和入口，Alpha 继续由现有 `CNB_ALPHA_API_DIAGNOSTICS=true` 构建参数启用。
+- 记录启动/版本/公开提交号、Activity 与页面切换、网络连通状态、OAuth/账号资格恢复、更新检查/下载/校验、API、PR 扫描/缓存/429 冷却、头像/NPC 预加载和业务异常。Java 未捕获异常保留类型、原因链和调用栈；Android 11 及以上补充系统的历史退出分类（包含 ANR、低内存等 reason），不读取系统 bugreport。
+- 私有本地日志覆盖升级、进程重启后保留；最多 5 × 2 MiB，导出最近 7 天。控制台只显示最近 1000 条，“导出完整日志”读取全部保留的轮转文件，“导出筛选日志”对全部历史事件应用当前条件。保存位置由用户选择，不自动上传。
+- 不记录请求/响应正文、query 值、Authorization、token、邀请码、授权码、评论或文件正文、SSID/IP；异常只保存类型和栈，不保存原始 message。每条有 `category/level/result/session/seq/thread`，网络增加 `call_id/endpoint/resource_ref/request_id`、耗时和归一化 `Retry-After`。`resource_ref` 是路径指纹，`endpoint` 优先采用 API 方法名。
+- 筛选支持 `category=avatar result=success`、`level=warn,error`、`query=后台`、`query="HTTP 429"`；多个字段按 AND 匹配，逗号值按 OR 匹配。`result` 支持 `event/start/success/failure/cancelled`。取消请求记为 cancelled，不误报为网络故障。
+- 完整文件附版本、通道、Android API、提交号、导出时区以及本进程日志丢弃/存储失败计数。异常最多 48 帧/原因、8 层原因链，总事件限 16000 字符；超限会裁剪。磁盘轮转、强制杀进程或写入失败可能造成记录缺口。清空只删除本地诊断记录，已导出的文件需自行管理。
+
+```sh
+# 一次保存当前 logcat 缓冲；不依赖 rg，不清空手机日志
+bash .cnb/collect-app-logs.sh --output cnbapp.log
+# 持续记录复现过程，Ctrl+C 停止；多设备时指定序列号
+bash .cnb/collect-app-logs.sh --device your-device-serial --follow --output cnbapp-live.log
+# 也可以直接使用 adb；每行调用栈都带相同筛选字段和 session/seq
+adb logcat -d -v threadtime -s 'CNBDebug:*' > cnbapp.log
+grep -E 'category=avatar .*result=success' cnbapp.log
+grep -E 'category=cnb-api .*result=failure' cnbapp.log
+grep -E 'category=(pr-list|pr-rate-limit|pr-cache)' cnbapp.log
+grep -E 'category=(oauth|account|update|crash)' cnbapp.log
+# Debug 保留原有 ADB 控制台入口，可预设筛选
+adb shell 'am start -n top.maimaioo.cnbapp.android/.debug.DebugConsoleActivity --es diagnostic_filter "category=avatar result=success"'
+```
+
+logcat 缓冲可能被系统覆盖；需要跨重启的完整历史时，在 App 中导出完整日志并选择 Download，再用 `adb pull /sdcard/Download/<实际文件名>.log .` 取回。Alpha 的诊断 Activity 不对其他应用导出，ADB 不能直接启动它；可从登录、资格或“我的”进入。
+
+CI 给 Alpha/Release APK 附带同名 `-mapping.txt` 混淆映射，保留源码行号，排查调用栈时必须使用与该版本和提交匹配的文件；使用 Android SDK 的 `retrace <mapping.txt> <stacktrace.txt>` 还原。公开提交号来自 `CNB_COMMIT`/`CNB_COMMIT_SHA`，本地可用 `-PCNB_BUILD_COMMIT=<公开 SHA>` 注入，缺省标为 `local`，不改变版本分配或更新协议。
+
+头像成功的 `cache_source` 为 `memory_cache/disk/network`，记录首次读取来源，避免磁盘预热到内存后误判为仅命中内存；日志不保存图片内容。详见 [完整诊断记录与排查](docs/app-diagnostics.md)。
+
+NPC 头像缓存在固定的 `filesDir/coil_image_cache` 目录，沿用 48 MiB 容量上限；首次升级将旧 `cacheDir/coil_image_cache` 原子迁移，迁移失败时继续使用旧目录。NPC 图片按本地期限复用，避免公开源的 `Cache-Control: no-cache` 导致每次重启重新联网验证。缓存键与 App 版本无关，首次接管沿用旧 URL 键；在登录预热或目录刷新时，仅对对应仓库版本、头像配置有变化或上次成功读取已超过 90 天的图片更新缓存。首次命中旧磁盘缓存补记时间，常规缓存命中和失败不会续期；系统容量淘汰、清除应用数据或卸载后仍需重新下载。
 
 端点实测（2026-09-19，`https://cnb.cool`）：
 
@@ -235,7 +260,11 @@ Debug 构建包含独立的演示截图页面，页面标有“Debug 功能预�
 
 ### 2. 应用更新服务
 
-更新页位于“我的 → 应用更新”，默认检查 Release，也可以切换到 Alpha。Alpha 邀请码只在安装登记请求中发送，不会写入本地存储；Auth-Service 为安装实例返回可用通道。客户端下载前会校验 HTTPS 下载主机、MIME 类型、文件大小、SHA-256、包名、versionCode 和签名证书，之后交给 Android 系统安装器确认。
+更新页位于“我的 → 应用更新”，可选 Release 和 Alpha。Alpha 启动顺序为“CNB 登录 → Auth-Service 账号会话 → 安装登记确认账号资格 → 主界面”。服务端确认无资格时才显示邀请码认领；网络、会话恢复或服务暂不支持时显示恢复入口。Release 登记和检查保持匿名。客户端下载前继续校验 HTTPS 下载主机、MIME 类型、文件大小、SHA-256、包名、versionCode 和签名证书，之后交给 Android 系统安装器确认。
+
+账号资格实现依据共同协议 `cnb-android-app-account-eligibility-contract.md` v1，需具备该协议的后端才能真实联调。OAuth poll 在嵌套 CNB `token` 的同层交付 `account_session`，refresh 在顶层交付；客户端先保存 CNB 凭据与轮换的 refresh token，再处理账号会话结果。两类凭据使用独立加密存储，所有刷新共用协调器。缺少会话字段不能视为账号无资格。
+
+安装 ID 用于安装索引和限流；重装、清除数据或换设备后，登录已有资格账号即可恢复，无需复制旧安装 ID 或邀请码。邀请码只在用户明确认领时提交，不长期保存；覆盖升级会清除旧邀请码并重新确认账号资格。退出和切换账号清理会话、资格与旧请求结果；Alpha 后台预加载在当前账号资格确认后启动。
 
 安装登记请求：
 
@@ -244,6 +273,7 @@ POST /v1/apps/{app_id}/installations
 Content-Type: application/json
 X-App-ID: cnb-android-app
 X-Installation-ID: <本机安装实例 ID>
+Authorization: Bearer <Auth-Service 账号会话，仅 Alpha 登记或认领时使用>
 
 {
   "package_name": "top.maimaioo.cnbapp.android",
@@ -263,7 +293,9 @@ X-App-ID: cnb-android-app
 X-Installation-ID: <本机安装实例 ID>
 ```
 
-检查响应包含当前通道、安装资格、是否有更新、是否必须更新、更新版本和更新说明，以及 APK 的下载地址、大小、MIME 类型、SHA-256 和签名证书指纹。Auth-Service 是更新策略和版本元数据服务，不接收或保存 CNB 用户的 OAuth access token。
+Alpha 检查添加 `Authorization: Bearer <Auth-Service 账号会话>`；匿名 Release 省略该 header。更新检查不发送邀请码或 CNB token，APK 下载也不携带账号会话。账号资格由有效会话下安装登记的 `eligible_channels` 确认，与是否有新版本或 Alpha 发布记录无关。
+
+检查响应继续包含通道、是否有更新、是否必须更新、更新版本和更新说明，以及 APK 的下载地址、大小、MIME 类型、SHA-256 和签名证书指纹。账号会话只发给签发它的 Auth-Service 源，禁止随重定向传递；服务异常和限流不会自动切换通道。实现与验证状态见 [账号资格交付记录](docs/account-eligibility-handoff.md)。
 
 流水线版本规则：除 `main` 外的分支 push 在 Android App 或构建配置文件变更时发布 Alpha；只有指向 `main` 历史中提交的稳定 `vX.Y.Z` tag 才发布正式版本。CNB 的 `tag_push` 规则按 tag 名匹配，不携带创建 tag 时所在分支的信息，因此流水线会在构建前验证 tag 格式和提交是否可从 `main` 到达。当前 Alpha 基线 `0.1.14` 由 `.cnb.yml` 同时用于 Auth-Service 版本分配和 CNB Release 标签。构建前流水线将 release line、通道、Git commit SHA 和幂等键提交给 Auth-Service；服务端返回并负责生成 `versionName` 与全局单调的 `versionCode`。Alpha 版本名为 `0.1.14-alpha.<序号>`，正式版为 `0.1.14`。同一 commit 重试会复用原 allocation。CNB 新分支首次 push 无法计算文件差异，可能忽略 `ifModify` 筛选并执行 Alpha 流水线。
 
@@ -313,12 +345,20 @@ Android 构建镜像由 `.cnb/Dockerfile` 在 CNB 流水线中自行构建，基
 | 用户 | `/user`、`/user/groups`、`/user/repos`、`/user/issues` |
 | 组织 | `/{group}`、`/{slug}/-/sub-groups`、`/{slug}/-/repos` |
 | 仓库 | `/{repo}`、`/{repo}/-/git/branches`、`tags`、`commits`、`contents`、`raw` |
-| Issue | `/{repo}/-/issues`、`/{number}`、`/{number}/comments` |
+| Issue | `/{repo}/-/issues`、`/{number}`、`/{number}/comments`、`/{number}/assignees`、`/{number}/labels`、`/{repo}/-/labels` |
 | PR | `/{repo}/-/pulls`、`/{number}`、`/{number}/commits`、`/{number}/files`、`merge` |
 | 流水线 | `/{repo}/-/build/start`、`status/{sn}`、`logs`、`stop/{sn}` |
 | 制品库 | `/{slug}/-/packages` |
 | 搜索 | `/search/public-repos` |
 | Release | `/{repo}/-/releases` |
+
+### Issue 管理
+
+当前 Issue 管理为只读占位：显示状态、处理人、标签、优先级及起止日期，编辑按钮暂不可用，不请求管理写入接口或用于编辑的仓库标签列表。评论保持现有能力。管理功能已预留完整实现，由 `IssueManagementAvailability.isEnabled` 统一控制；后续取得写入授权后再启用。
+
+预留管理功能包括关闭（已完成/未计划）与重新打开、多选处理人、多选仓库标签、优先级及起止日期。修改需要 OAuth `repo-issue:rw` 和仓库对应的写入/Triage 权限；读取仓库标签需要 `repo-notes:r`。处理人最多 8 人，其资格由服务端校验；标签最多 10 个。起止日期作为 `YYYY-MM-DD` 日历日期保存，不随设备时区偏移；日期或优先级清空语义尚待确认。启用管理后，保存失败保留草稿，429 遵守 `Retry-After`，返回上级时同步 Issue 列表。
+
+本轮本地验证：`git diff --check` 通过；尝试 `gradle compileDebugKotlin -PcnbSkipBuildConfigValidation=true -PcnbSkipOAuthClientIdCheck=true --no-daemon --offline`，因临时 SDK 缺少可识别的 Android 34 平台包（`Failed to find target with hash string 'android-34'`）未能编译。测试与 APK 构建结果以对应提交的 CI/CD 为准。
 
 ## 📄 License
 

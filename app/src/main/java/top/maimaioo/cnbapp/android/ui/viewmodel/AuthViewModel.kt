@@ -48,6 +48,8 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _isLoggedIn = MutableStateFlow(cnbApp.tokenStore.isLoggedIn)
     val isLoggedIn: StateFlow<Boolean> = _isLoggedIn
+    /** 登录、退出会递增；普通令牌刷新保留同一账号代次。 */
+    val accountGeneration: StateFlow<Long> = oauthManager.accountGeneration
 
     private val _currentUser = MutableStateFlow(profileCache.cachedUser())
     val currentUser: StateFlow<User?> = _currentUser
@@ -70,6 +72,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     private var pendingAuthorization: DeviceAuthorization? = null
     private var profileJob: Job? = null
     private var profileRequestVersion = 0L
+    private var authorizationVersion = 0L
 
     init {
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -84,6 +87,8 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun handleSessionInvalidation() {
         if (!_isLoggedIn.value || cnbApp.tokenStore.isLoggedIn) return
+        cnbApp.stopNpcPreloading()
+        cnbApp.updateRepository.resetAccount()
         repository.clearSessionCache()
         clearProfile()
         _isLoggedIn.value = false
@@ -102,11 +107,12 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                 _currentUser.value = currentUser
                 AppDiagnostics.record(
                     "profile",
-                    "用户 ${currentUser.username} avatar=${imageReferenceSummary(currentUser.avatar)}",
+                    "profile_loaded=true avatar_present=${!currentUser.avatar.isNullOrBlank()}",
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                AppDiagnostics.record("profile", "profile_load_failed=true", DiagnosticLevel.WARN, error = error)
                 if (requestVersion != profileRequestVersion) return@launch
                 if (!cnbApp.tokenStore.isLoggedIn) {
                     handleSessionInvalidation()
@@ -142,6 +148,8 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun loginWithCNB() {
         if (_isAuthorizing.value || _loading.value) return
+        val attempt = ++authorizationVersion
+        val account = accountGeneration.value
         _error.value = null
         _isAuthorizing.value = true
         authorizationJob = viewModelScope.launch {
@@ -155,6 +163,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                     "oauth-ui",
                     "设备授权配置被拒绝: ${configurationError::class.java.simpleName}",
                     DiagnosticLevel.ERROR,
+                    error = configurationError,
                 )
                 _isAuthorizing.value = false
                 _error.value = configurationError.message
@@ -173,13 +182,17 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                     "oauth-ui",
                     "设备授权申请异常: ${error::class.java.simpleName}",
                     DiagnosticLevel.ERROR,
+                    error = error,
                 )
                 _isAuthorizing.value = false
                 _error.value = "无法发起 CNB 设备授权，请检查网络后重试。"
                 return@launch
             }
 
-            if (!_isAuthorizing.value) return@launch
+            if (!_isAuthorizing.value || attempt != authorizationVersion || account != accountGeneration.value) {
+                withContextIo { oauthManager.cancelDeviceAuthorization(authorization) }
+                return@launch
+            }
 
             _deviceAuthorization.value = DeviceAuthorizationUiState(
                 userCode = authorization.userCode,
@@ -188,7 +201,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
             pendingAuthorization = authorization
             authorizationJob = null
 
-            startPolling(authorization)
+            startPolling(authorization, attempt, account)
         }
     }
 
@@ -202,14 +215,14 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun startPolling(authorization: DeviceAuthorization) {
+    private fun startPolling(authorization: DeviceAuthorization, attempt: Long, account: Long) {
         pollingJob?.cancel()
         pollingJob = viewModelScope.launch {
             val intervalMillis = authorization.intervalSeconds.coerceAtLeast(1L) * 1_000L
             var waitMillis = intervalMillis
             val deadline = System.currentTimeMillis() + authorization.expiresInSeconds * 1_000L
 
-            while (System.currentTimeMillis() < deadline) {
+            while (System.currentTimeMillis() < deadline && attempt == authorizationVersion && account == accountGeneration.value) {
                 delay(waitMillis)
                 val result = try {
                     withContextIo { oauthManager.pollDeviceToken(authorization) }
@@ -236,15 +249,19 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
                         "oauth-ui",
                         "设备授权轮询异常: ${error::class.java.simpleName}",
                         DiagnosticLevel.ERROR,
+                        error = error,
                     )
                     finishWithError("CNB 授权登录失败，请稍后重试。")
                     return@launch
                 }
+                if (attempt != authorizationVersion || account != accountGeneration.value) return@launch
                 when (result) {
                     is DeviceTokenResult.Authorized -> {
+                        if (!oauthManager.persistToken(result.token, expectedGeneration = account)) return@launch
                         clearProfile()
+                        cnbApp.stopNpcPreloading()
                         repository.clearSessionCache()
-                        oauthManager.persistToken(result.token)
+                        cnbApp.updateRepository.resetAccount()
                         pendingAuthorization = null
                         _deviceAuthorization.value = null
                         _isAuthorizing.value = false
@@ -282,6 +299,7 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun cancelAuthorization() {
+        authorizationVersion += 1
         val authorization = pendingAuthorization
         authorizationJob?.cancel()
         authorizationJob = null
@@ -312,30 +330,17 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun logout() {
-        if (!_isLoggedIn.value) return
+        cancelAuthorization()
+        // 同步清除本地身份，后台 revoke 只持有旧快照，不会清除随后登录的新账号。
+        val revocation = oauthManager.clearLocalSession()
+        cnbApp.stopNpcPreloading()
+        cnbApp.updateRepository.resetAccount()
         repository.clearSessionCache()
         clearProfile()
         _isLoggedIn.value = false
         _error.value = null
-        _loading.value = true
-        val requestVersion = profileRequestVersion
         viewModelScope.launch {
-            val authorization = pendingAuthorization
-            authorizationJob?.cancel()
-            authorizationJob = null
-            pollingJob?.cancel()
-            pollingJob = null
-            pendingAuthorization = null
-            _deviceAuthorization.value = null
-            _isAuthorizing.value = false
-            try {
-                if (authorization != null) {
-                    withContextIo { oauthManager.cancelDeviceAuthorization(authorization) }
-                }
-                oauthManager.revoke()
-            } finally {
-                if (requestVersion == profileRequestVersion) _loading.value = false
-            }
+            oauthManager.revoke(revocation)
         }
     }
 
@@ -354,16 +359,6 @@ class AuthViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         private const val MAX_POLL_INTERVAL_MILLIS = 60_000L
-    }
-}
-
-/** 诊断头像来源时只保留地址位置，避免把签名参数或其他敏感信息写入日志。 */
-private fun imageReferenceSummary(value: String?): String {
-    val uri = value?.trim()?.takeIf(String::isNotBlank)?.let(Uri::parse) ?: return "none"
-    return if (uri.host != null) {
-        "${uri.scheme ?: "relative"}://${uri.host}${uri.encodedPath.orEmpty()}"
-    } else {
-        uri.encodedPath ?: "relative"
     }
 }
 

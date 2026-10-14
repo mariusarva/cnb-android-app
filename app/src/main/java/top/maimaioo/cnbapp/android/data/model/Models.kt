@@ -65,13 +65,14 @@ data class Repo(
     val created_at: String? = null,
     val updated_at: String? = null,
     val last_activity: String? = null,
+    @SerialName("forked_from_repo") val forkedFromRepo: RepoInfo? = null,
 ) {
     /** CNB 以 visibility_level=Secret 标识加密仓库，旧接口仅返回 visibility 时兼容读取。 */
     val isSecretRepository: Boolean
         get() = (visibilityLevel ?: visibility).equals("Secret", ignoreCase = true)
 }
 
-/** 跨仓库 Issue 列表中的仓库摘要。 */
+/** Issue、PR 和 fork 来源中的仓库路径摘要。 */
 @Serializable
 data class RepoInfo(
     val id: String = "",
@@ -97,13 +98,21 @@ data class Issue(
     val created_at: String? = null,
     val updated_at: String? = null,
     val closed_at: String? = null,
-    val is_pull: Boolean = false
+    val is_pull: Boolean = false,
+    @SerialName("state_reason") val stateReason: String? = null,
+    val priority: String? = null,
+    @SerialName("started_at") val startedAt: String? = null,
+    @SerialName("ended_at") val endedAt: String? = null,
 )
+
+/** 跨仓库 Issue 列表按仓库路径和编号区分条目。 */
+val Issue.listIdentity: String
+    get() = repo?.path?.takeIf(String::isNotBlank)?.let { "$it#$number" } ?: "issue:$id"
 
 /** 标签 */
 @Serializable
 data class Label(
-    val id: Long = 0,
+    val id: String = "",
     val name: String = "",
     val color: String? = null,
     val description: String? = null
@@ -117,7 +126,8 @@ data class Note(
     val author: User? = null,
     val created_at: String? = null,
     val updated_at: String? = null,
-    val system: Boolean = false
+    val system: Boolean = false,
+    val statuses: Map<String, List<CommentStatusGroup>> = emptyMap(),
 )
 
 /** Pull Request */
@@ -130,6 +140,7 @@ data class PullRequest(
     val body: String? = null,
     val state: String? = null,
     val author: User? = null,
+    val assignees: List<User> = emptyList(),
     val source_branch: String? = null,
     val target_branch: String? = null,
     val head: PullRef? = null,
@@ -137,14 +148,17 @@ data class PullRequest(
     val mergeable: Boolean? = null,
     val merged: Boolean = false,
     val merged_by: User? = null,
-    val additions: Int = 0,
-    val deletions: Int = 0,
-    val changed_files: Int = 0,
-    val commits: Int = 0,
     @SerialName("comment_count") val comments: Int = 0,
     val created_at: String? = null,
-    val updated_at: String? = null
+    val updated_at: String? = null,
+    val repo: RepoInfo? = null,
 )
+
+/** 跨仓 PR 的编号和详情均属于目标仓库，不能用 fork 源仓库替代。 */
+fun PullRequest.targetRepoPath(fallback: String): String =
+    repo?.path?.takeIf(String::isNotBlank)
+        ?: base?.repo?.path?.takeIf(String::isNotBlank)
+        ?: fallback
 
 /** 提交信息 */
 @Serializable
@@ -193,6 +207,7 @@ data class CommitSignature(
 @Serializable
 data class PullRef(
     val ref: String? = null,
+    val repo: RepoInfo? = null,
 )
 
 /** 分支 */

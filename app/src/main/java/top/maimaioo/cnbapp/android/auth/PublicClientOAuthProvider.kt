@@ -9,8 +9,10 @@ import okhttp3.Request
 /** CNB public-client provider；只发送公开 client_id，永远不尝试猜测 secret。 */
 internal class PublicClientOAuthProvider(
     private val config: OAuthConfig,
-    private val client: OkHttpClient,
+    client: OkHttpClient,
 ) : OAuthProvider {
+
+    private val client = client.newBuilder().followRedirects(false).followSslRedirects(false).build()
 
     private val baseUrl = config.webBaseUrl.withoutTrailingSlash()
     @Volatile
@@ -118,7 +120,7 @@ internal class PublicClientOAuthProvider(
         }
     }
 
-    override fun revokeToken(token: String, tokenTypeHint: String) {
+    override fun revokeToken(token: String, tokenTypeHint: String, accountSessionToken: String?) {
         ensureEnabled()
         val request = Request.Builder()
             .url("$baseUrl/oauth2/revoke")

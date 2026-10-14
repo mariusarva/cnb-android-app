@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -62,7 +63,7 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
     val failures by mainViewModel.buildsFailures.collectAsState()
     val updatedAt by mainViewModel.buildsUpdatedAt.collectAsState()
     val deviceTimeZone = rememberDeviceTimeZone()
-    var showFailures by remember { mutableStateOf(false) }
+    var showFailures by rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 

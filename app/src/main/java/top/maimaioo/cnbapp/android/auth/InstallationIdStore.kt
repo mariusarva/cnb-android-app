@@ -2,8 +2,7 @@ package top.maimaioo.cnbapp.android.auth
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
+import top.maimaioo.cnbapp.android.data.local.createEncryptedPreferences
 import java.security.SecureRandom
 
 interface InstallationIdProvider {
@@ -58,16 +57,7 @@ class InstallationIdStore(context: Context) : InstallationIdProvider, AlphaInvit
 
     init {
         val appContext = context.applicationContext
-        val masterKey = MasterKey.Builder(appContext)
-            .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-            .build()
-        preferences = EncryptedSharedPreferences.create(
-            appContext,
-            "cnb_installation_identity",
-            masterKey,
-            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-        )
+        preferences = createEncryptedPreferences(appContext, "cnb_installation_identity")
     }
 
     @Synchronized

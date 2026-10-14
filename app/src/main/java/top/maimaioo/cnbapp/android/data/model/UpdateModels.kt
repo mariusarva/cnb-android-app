@@ -12,7 +12,11 @@ data class InstallationRegistrationRequest(
     val platform: String,
     val abi: String? = null,
     @SerialName("invitation_code") val invitationCode: String? = null,
-)
+) {
+    override fun toString(): String = "InstallationRegistrationRequest(" +
+        "packageName=$packageName, versionCode=$versionCode, platform=$platform, " +
+        "invitationCode=${if (invitationCode == null) "null" else "[REDACTED]"})"
+}
 
 @Serializable
 data class InstallationRegistrationResponse(

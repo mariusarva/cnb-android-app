@@ -7,7 +7,14 @@ import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.data.model.UpdateInfo
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticResult
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -17,6 +24,8 @@ import java.io.IOException
 import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.TimeUnit
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 class ApkDownloader(
     private val context: Context,
@@ -41,76 +50,111 @@ class ApkDownloader(
 
     suspend fun download(
         update: UpdateInfo,
+        requestKey: String = UUID.randomUUID().toString(),
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit,
-    ): File = withContext(Dispatchers.IO) {
-        validateManifest(update)
-        val directory = File(context.cacheDir, "updates").apply { mkdirs() }
-        val filename = "cnbapp-${update.channel}-${update.versionCode}.apk"
-        val temporaryFile = File(directory, "$filename.part")
-        val apkFile = File(directory, filename)
-        temporaryFile.delete()
-
+    ): File {
+        val completedFile = AtomicReference<File?>()
         try {
-            val request = Request.Builder().url(update.downloadUrl).get().build()
-            httpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw IOException("APK download failed")
-                }
-                validateUrl(response.request.url.toString())
-                val body = response.body ?: throw IOException("APK response was empty")
-                val responseContentType = body.contentType()?.toString()
-                    ?.substringBefore(';')
-                    ?.trim()
-                    ?.lowercase(Locale.ROOT)
-                if (responseContentType != null &&
-                    responseContentType !in setOf(update.contentType, "application/octet-stream")
-                ) {
-                    throw IOException("APK content type mismatch")
-                }
-                val totalBytes = update.sizeBytes
-                val digest = MessageDigest.getInstance("SHA-256")
-                var downloadedBytes = 0L
-                body.byteStream().use { input ->
-                    temporaryFile.outputStream().use { output ->
-                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                        while (true) {
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            if (count == 0) continue
-                            if (downloadedBytes + count > update.sizeBytes) {
-                                throw IOException("APK exceeded the declared size")
+            return withContext(Dispatchers.IO) {
+                AppDiagnostics.record("update-download", "channel=${update.channel} version_code=${update.versionCode} expected_bytes=${update.sizeBytes}", result = DiagnosticResult.START)
+                validateManifest(update)
+                val directory = File(context.cacheDir, "updates").apply { mkdirs() }
+                // 每个任务独占产物路径，账号切换取消旧任务时不会删除新任务文件。
+                val safeRequestKey = requestKey.replace(Regex("[^A-Za-z0-9-]"), "_")
+                val filename = "cnbapp-${update.channel}-${update.versionCode}-$safeRequestKey-${UUID.randomUUID()}.apk"
+                val temporaryFile = File(directory, "$filename.part")
+                val apkFile = File(directory, filename)
+                temporaryFile.delete()
+
+                try {
+                    val request = Request.Builder().url(update.downloadUrl).get().build()
+                    val call = httpClient.newCall(request)
+                    coroutineScope {
+                        // 阻塞读取本身不会响应 Job.cancel；独立子协程在取消时终止 OkHttp Call。
+                        val cancellationWatcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                            try { awaitCancellation() } finally { call.cancel() }
+                        }
+                        try {
+                            call.execute().use { response ->
+                                if (!response.isSuccessful) {
+                                    throw IOException("APK download failed")
+                                }
+                                validateUrl(response.request.url.toString())
+                                val body = response.body ?: throw IOException("APK response was empty")
+                                val responseContentType = body.contentType()?.toString()
+                                    ?.substringBefore(';')
+                                    ?.trim()
+                                    ?.lowercase(Locale.ROOT)
+                                if (responseContentType != null &&
+                                    responseContentType !in setOf(update.contentType, "application/octet-stream")
+                                ) {
+                                    throw IOException("APK content type mismatch")
+                                }
+                                val totalBytes = update.sizeBytes
+                                val digest = MessageDigest.getInstance("SHA-256")
+                                var downloadedBytes = 0L
+                                body.byteStream().use { input ->
+                                    temporaryFile.outputStream().use { output ->
+                                        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                                        while (true) {
+                                            ensureActive()
+                                            val count = input.read(buffer)
+                                            if (count < 0) break
+                                            if (count == 0) continue
+                                            if (downloadedBytes + count > update.sizeBytes) {
+                                                throw IOException("APK exceeded the declared size")
+                                            }
+                                            output.write(buffer, 0, count)
+                                            digest.update(buffer, 0, count)
+                                            downloadedBytes += count
+                                            onProgress(downloadedBytes, totalBytes)
+                                        }
+                                    }
+                                }
+
+                                if (downloadedBytes != update.sizeBytes) {
+                                    throw IOException("APK size mismatch")
+                                }
+                                val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
+                                if (!actualSha256.equals(update.sha256, ignoreCase = true)) {
+                                    throw IOException("Downloaded APK checksum mismatch")
+                                }
                             }
-                            output.write(buffer, 0, count)
-                            digest.update(buffer, 0, count)
-                            downloadedBytes += count
-                            onProgress(downloadedBytes, totalBytes)
+                        } finally {
+                            cancellationWatcher.cancel()
                         }
                     }
-                }
 
-                if (downloadedBytes != update.sizeBytes) {
-                    throw IOException("APK size mismatch")
-                }
-                val actualSha256 = digest.digest().joinToString("") { "%02x".format(it) }
-                if (!actualSha256.equals(update.sha256, ignoreCase = true)) {
-                    throw IOException("Downloaded APK checksum mismatch")
+                    ensureActive()
+                    verifyApk(temporaryFile, update)
+                    ensureActive()
+                    if (apkFile.exists()) apkFile.delete()
+                    if (!temporaryFile.renameTo(apkFile)) {
+                        throw IOException("Unable to prepare APK for installation")
+                    }
+                    completedFile.set(apkFile)
+                    ensureActive()
+                    AppDiagnostics.record("update-download", "apk_verified=true channel=${update.channel} version_code=${update.versionCode} bytes=${apkFile.length()}", result = DiagnosticResult.SUCCESS)
+                    apkFile
+                } catch (error: Exception) {
+                    temporaryFile.delete()
+                    apkFile.delete()
+                    ensureActive()
+                    if (error is CancellationException) throw error
+                    AppDiagnostics.record(
+                        "update-download",
+                        "APK 下载或校验失败: ${error::class.java.simpleName}",
+                        DiagnosticLevel.ERROR,
+                        error = error,
+                    )
+                    throw error
                 }
             }
-
-            verifyApk(temporaryFile, update)
-            if (apkFile.exists()) apkFile.delete()
-            if (!temporaryFile.renameTo(apkFile)) {
-                throw IOException("Unable to prepare APK for installation")
-            }
-            apkFile
-        } catch (error: Exception) {
-            AppDiagnostics.record(
-                "update-download",
-                "APK 下载或校验失败: ${error::class.java.simpleName} ${error.message.orEmpty()}",
-                DiagnosticLevel.ERROR,
-            )
-            temporaryFile.delete()
-            throw error
+        } catch (cancelled: CancellationException) {
+            AppDiagnostics.record("update-download", "download_cancelled=true", result = DiagnosticResult.CANCELLED)
+            // IO 已完成但回到 UI 时被取消，也清理此任务的成品文件。
+            completedFile.get()?.delete()
+            throw cancelled
         }
     }
 

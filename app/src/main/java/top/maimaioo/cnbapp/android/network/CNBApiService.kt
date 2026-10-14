@@ -31,6 +31,7 @@ interface CNBApiService {
     @GET("user/issues")
     suspend fun getMyIssues(
         @Query("state") state: String? = null,
+        @Query("filter") filter: String = "assigned",
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
     ): List<Issue>
@@ -40,6 +41,14 @@ interface CNBApiService {
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
     ): List<Repo>
+
+    /** CNB 以 NPC 标记筛选用户已 Star 的 NPC 仓库。 */
+    @GET("user/stared-repos")
+    suspend fun getStarredNpcRepos(
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 100,
+        @Query("flags") flags: String = "NPC",
+    ): List<NpcStarredRepo>
 
     @GET("users/{username}")
     suspend fun getUser(@Path("username") username: String): User
@@ -153,6 +162,28 @@ interface CNBApiService {
         @Body body: UpdateIssueRequest
     ): Issue
 
+    /** 完整替换处理人列表；空数组表示移除全部处理人。 */
+    @PATCH("{repo}/-/issues/{number}/assignees")
+    suspend fun setIssueAssignees(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path("number") number: Int,
+        @Body body: SetIssueAssigneesRequest
+    ): Issue
+
+    /** 官方标签写入响应结构不统一，成功后由数据仓库回读 Issue。 */
+    @PUT("{repo}/-/issues/{number}/labels")
+    suspend fun setIssueLabels(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path("number") number: Int,
+        @Body body: SetIssueLabelsRequest
+    )
+
+    @DELETE("{repo}/-/issues/{number}/labels")
+    suspend fun clearIssueLabels(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path("number") number: Int,
+    )
+
     @GET("{repo}/-/issues/{number}/comments")
     suspend fun getIssueComments(
         @Path(value = "repo", encoded = true) repo: String,
@@ -169,15 +200,22 @@ interface CNBApiService {
     ): Note
 
     @GET("{repo}/-/labels")
-    suspend fun getLabels(@Path(value = "repo", encoded = true) repo: String): List<Label>
+    suspend fun getLabels(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 100,
+    ): List<Label>
 
     // ============ Pull Request ============
     @GET("{repo}/-/pulls")
     suspend fun getPulls(
         @Path(value = "repo", encoded = true) repo: String,
         @Query("state") state: String? = null,
+        @Query("authors") authors: String? = null,
+        @Query("assignees") assignees: String? = null,
         @Query("page") page: Int = 1,
-        @Query("page_size") pageSize: Int = 20
+        @Query("page_size") pageSize: Int = 20,
+        @Query("updated_time_begin") updatedTimeBegin: String? = null,
     ): List<PullRequest>
 
     @GET("{repo}/-/pulls/{number}")
@@ -189,7 +227,9 @@ interface CNBApiService {
     @GET("{repo}/-/pulls/{number}/commits")
     suspend fun getPullCommits(
         @Path(value = "repo", encoded = true) repo: String,
-        @Path("number") number: Int
+        @Path("number") number: Int,
+        @Query("page") page: Int = 1,
+        @Query("page_size") pageSize: Int = 100,
     ): List<Commit>
 
     @GET("{repo}/-/pulls/{number}/files")
@@ -302,9 +342,19 @@ data class CreateIssueRequest(
 @Serializable
 data class UpdateIssueRequest(
     val title: String? = null,
-    val description: String? = null,
-    val state: String? = null
+    @SerialName("body") val description: String? = null,
+    val state: String? = null,
+    @SerialName("state_reason") val stateReason: String? = null,
+    val priority: String? = null,
+    @SerialName("start_date") val startDate: String? = null,
+    @SerialName("end_date") val endDate: String? = null,
 )
+
+@Serializable
+data class SetIssueAssigneesRequest(val assignees: List<String>)
+
+@Serializable
+data class SetIssueLabelsRequest(val labels: List<String>)
 
 @Serializable
 data class CreateCommentRequest(
@@ -331,8 +381,8 @@ data class CompareResult(
 data class ChangedFile(
     val filename: String = "",
     val status: String? = null,
-    val additions: Int = 0,
-    val deletions: Int = 0,
+    val additions: Int? = null,
+    val deletions: Int? = null,
     val patch: String? = null
 )
 

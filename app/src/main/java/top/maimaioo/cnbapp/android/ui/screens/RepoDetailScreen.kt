@@ -12,6 +12,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -19,6 +20,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.data.model.Commit
 import top.maimaioo.cnbapp.android.data.model.Issue
@@ -36,20 +41,30 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.RepoDetailViewModelFactory
 fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navController: NavController) {
     val viewModel: RepoDetailViewModel = viewModel(factory = RepoDetailViewModelFactory(app()))
     LaunchedEffect(repoPath, isSecretRepository) { viewModel.load(repoPath, isSecretRepository) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val savedStateHandle = (lifecycleOwner as? NavBackStackEntry)?.savedStateHandle
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME, lifecycleOwner = lifecycleOwner) {
+        // 只消费当前仓库页面的标记，返回后同步 Issue，不重复读取仓库概览等数据。
+        if (savedStateHandle?.remove<Boolean>("issue-list-dirty") == true && !isSecretRepository) {
+            viewModel.refreshIssues(repoPath)
+        }
+    }
 
     val repo by viewModel.repo.collectAsState()
     val branches by viewModel.branches.collectAsState()
     val tags by viewModel.tags.collectAsState()
     val commits by viewModel.commits.collectAsState()
     val issues by viewModel.issues.collectAsState()
+    val issuesRefreshing by viewModel.issuesRefreshing.collectAsState()
+    val issuesError by viewModel.issuesError.collectAsState()
     val pulls by viewModel.pulls.collectAsState()
     val loading by viewModel.loading.collectAsState()
     // 直接根据路由判断，避免首帧先闪过普通仓库 Tab；ViewModel 仍会再次校验并拦截请求。
     val secretRepository = isSecretRepository
     val context = LocalContext.current
 
-    var selectedTab by remember { mutableStateOf(0) }
-    val tabs = listOf("概览", "提交", "分支", "任务", "PR")
+    var selectedTab by rememberSaveable(repoPath) { mutableIntStateOf(0) }
+    val tabs = listOf("概览", "提交", "分支", "Issue", "PR")
 
     Scaffold(
         topBar = {
@@ -107,7 +122,14 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
                         0 -> OverviewTab(repo, repoPath, navController)
                         1 -> CommitsTab(commits)
                         2 -> BranchesTab(branches, tags)
-                        3 -> IssuesTab(issues, repoPath, navController)
+                        3 -> IssuesTab(
+                            issues,
+                            repoPath,
+                            navController,
+                            issuesRefreshing,
+                            issuesError,
+                            onRetry = { viewModel.refreshIssues(repoPath) },
+                        )
                         4 -> PullsTab(pulls, repoPath, navController)
                     }
                 }
@@ -135,7 +157,7 @@ private fun SecretRepositoryNotice(
         )
         Spacer(modifier = Modifier.height(12.dp))
         Text(
-            text = "${repoPath.trim('/')} 是受保护的密钥仓库。为保护密钥，CNB App 无法读取仓库内容、分支、提交、任务或合并请求。",
+            text = "${repoPath.trim('/')} 是受保护的密钥仓库。为保护密钥，CNB App 无法读取仓库内容、分支、提交、Issue 或合并请求。",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(modifier = Modifier.height(20.dp))
@@ -253,14 +275,29 @@ private fun BranchesTab(branches: List<top.maimaioo.cnbapp.android.data.model.Br
 
 // ============ Issue ============
 @Composable
-private fun IssuesTab(issues: List<Issue>, repoPath: String, navController: NavController) {
+private fun IssuesTab(
+    issues: List<Issue>,
+    repoPath: String,
+    navController: NavController,
+    refreshing: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        error?.let { message ->
+            item {
+                Column {
+                    Text(message, color = MaterialTheme.colorScheme.error)
+                    TextButton(onClick = onRetry, enabled = !refreshing) { Text("重试同步 Issue") }
+                }
+            }
+        }
         items(issues, key = { it.number }) { issue ->
-            IssueRow(issue) {
+            IssueRow(issue, showRepository = false) {
                 issue.number.toIntOrNull()?.let { number ->
                     navController.navigate(Routes.issueDetail(repoPath, number))
                 }

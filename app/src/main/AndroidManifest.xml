@@ -9,9 +9,9 @@
     <application
         android:name=".CNBApplication"
         android:allowBackup="false"
-        android:icon="@drawable/ic_launcher_mascot"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
-        android:roundIcon="@drawable/ic_launcher_mascot"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.CNBApp"
         android:usesCleartextTraffic="false"
@@ -21,6 +21,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.CNBApp">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -31,6 +32,12 @@
                 用户在浏览器授权，应用轮询 /oauth2/token 获取令牌。
             -->
         </activity>
+
+        <activity
+            android:name=".diagnostics.DiagnosticsActivity"
+            android:exported="false"
+            android:enabled="${diagnosticsEnabled}"
+            android:theme="@style/Theme.CNBApp" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

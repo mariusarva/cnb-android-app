@@ -2,8 +2,6 @@ package top.maimaioo.cnbapp.android.data.local
 
 import android.content.Context
 import android.content.SharedPreferences
-import androidx.security.crypto.EncryptedSharedPreferences
-import androidx.security.crypto.MasterKey
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 
@@ -12,19 +10,35 @@ interface OAuthCredentialStore {
     var refreshToken: String?
     var expiresAtMillis: Long
 
+    /** 成功交付的轮换凭据一起持久化，避免丢失新的 refresh token。 */
+    fun saveCredentials(accessToken: String, refreshToken: String?, expiresAtMillis: Long) {
+        this.accessToken = accessToken
+        this.refreshToken = refreshToken
+        this.expiresAtMillis = expiresAtMillis
+    }
+
     fun clearCredentials()
     fun clear()
+
+    /** 凭据被其他调用方清除时同步通知 OAuth 协调器，避免残留账号会话。 */
+    fun setCredentialsClearedListener(listener: () -> Unit) = Unit
 }
 
 /** Encrypted storage for long-lived OAuth credentials. */
-class TokenStore(context: Context) : OAuthCredentialStore, UserProfileStore {
+class TokenStore(context: Context) : OAuthCredentialStore, UserProfileStore,
+    AccountSessionStore by EncryptedAccountSessionStore(context) {
 
     private val appContext = context.applicationContext
-    private val prefs: SharedPreferences = createEncryptedPreferences(appContext)
+    private val prefs: SharedPreferences = createEncryptedPreferences(appContext, PREFS_NAME)
     private val _sessionInvalidated = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val sessionInvalidated = _sessionInvalidated.asSharedFlow()
     private val profileLock = Any()
     private var profileSessionVersion = 0L
+    private var credentialsClearedListener: (() -> Unit)? = null
+
+    override fun setCredentialsClearedListener(listener: () -> Unit) {
+        credentialsClearedListener = listener
+    }
 
     init {
         migrateLegacyPreferences()
@@ -48,6 +62,13 @@ class TokenStore(context: Context) : OAuthCredentialStore, UserProfileStore {
         set(value) {
             prefs.edit().putLong(KEY_EXPIRES_AT, value).apply()
         }
+
+    override fun saveCredentials(accessToken: String, refreshToken: String?, expiresAtMillis: Long) {
+        check(prefs.edit().putString(KEY_ACCESS_TOKEN, accessToken)
+            .putString(KEY_REFRESH_TOKEN, refreshToken).putLong(KEY_EXPIRES_AT, expiresAtMillis).commit()) {
+            "Unable to persist OAuth credentials"
+        }
+    }
 
     var userJson: String?
         get() = prefs.getString(KEY_USER_JSON, null)
@@ -73,6 +94,7 @@ class TokenStore(context: Context) : OAuthCredentialStore, UserProfileStore {
         userJson = null
     }
 
+    @Synchronized
     override fun clearCredentials() {
         val hadCredentials = synchronized(profileLock) {
             val hadCredentials = !accessToken.isNullOrBlank() || !refreshToken.isNullOrBlank()
@@ -85,9 +107,12 @@ class TokenStore(context: Context) : OAuthCredentialStore, UserProfileStore {
                 .apply()
             hadCredentials
         }
+        runCatching { clearAccountSession() }
+        credentialsClearedListener?.invoke()
         if (hadCredentials) _sessionInvalidated.tryEmit(Unit)
     }
 
+    @Synchronized
     override fun clear() {
         val hadCredentials = synchronized(profileLock) {
             val hadCredentials = !accessToken.isNullOrBlank() || !refreshToken.isNullOrBlank()
@@ -95,6 +120,8 @@ class TokenStore(context: Context) : OAuthCredentialStore, UserProfileStore {
             prefs.edit().clear().putBoolean(KEY_MIGRATED, true).apply()
             hadCredentials
         }
+        runCatching { clearAccountSession() }
+        credentialsClearedListener?.invoke()
         if (hadCredentials) _sessionInvalidated.tryEmit(Unit)
     }
 
@@ -146,17 +173,5 @@ class TokenStore(context: Context) : OAuthCredentialStore, UserProfileStore {
         private const val LEGACY_PENDING_VERIFIER = "oauth_pending_verifier"
         private const val LEGACY_PENDING_CREATED_AT = "oauth_pending_created_at"
 
-        private fun createEncryptedPreferences(context: Context): SharedPreferences {
-            val masterKey = MasterKey.Builder(context)
-                .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                .build()
-            return EncryptedSharedPreferences.create(
-                context,
-                PREFS_NAME,
-                masterKey,
-                EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-            )
-        }
     }
 }

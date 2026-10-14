@@ -69,8 +69,9 @@ import top.maimaioo.cnbapp.android.data.model.Issue
 import top.maimaioo.cnbapp.android.data.model.Note
 import top.maimaioo.cnbapp.android.data.model.Repo
 import top.maimaioo.cnbapp.android.data.model.User
+import top.maimaioo.cnbapp.android.ui.format.rememberIssueTabLabel
 import top.maimaioo.cnbapp.android.ui.screens.BuildCard
-import top.maimaioo.cnbapp.android.ui.screens.CommentCard
+import top.maimaioo.cnbapp.android.ui.components.CommentCard
 import top.maimaioo.cnbapp.android.ui.screens.GroupCard
 import top.maimaioo.cnbapp.android.ui.screens.IssueRow
 import top.maimaioo.cnbapp.android.ui.screens.RepoCard
@@ -97,10 +98,10 @@ private data class DebugTab(
     val icon: ImageVector,
 )
 
-private val debugTabs = listOf(
+private fun debugTabs(issueLabel: String) = listOf(
     DebugTab("home", "首页", Icons.Filled.Home, Icons.Outlined.Home),
     DebugTab("repos", "仓库", Icons.Filled.Folder, Icons.Outlined.Folder),
-    DebugTab("issues", "任务", Icons.Filled.CheckCircle, Icons.Outlined.CheckCircle),
+    DebugTab("issues", issueLabel, Icons.Filled.CheckCircle, Icons.Outlined.CheckCircle),
     DebugTab("builds", "构建", Icons.Filled.Build, Icons.Outlined.Build),
     DebugTab("profile", "我的", Icons.Filled.Person, Icons.Outlined.Person),
 )
@@ -179,7 +180,8 @@ private fun ScreenshotScreen(page: String) {
         return
     }
 
-    val selected = debugTabs.firstOrNull { it.route == page } ?: debugTabs.first()
+    val tabs = debugTabs(rememberIssueTabLabel())
+    val selected = tabs.firstOrNull { it.route == page } ?: tabs.first()
     Scaffold(
         topBar = {
             TopAppBar(
@@ -197,7 +199,7 @@ private fun ScreenshotScreen(page: String) {
         },
         bottomBar = {
             NavigationBar {
-                debugTabs.forEach { tab ->
+                tabs.forEach { tab ->
                     NavigationBarItem(
                         selected = tab.route == selected.route,
                         onClick = {},

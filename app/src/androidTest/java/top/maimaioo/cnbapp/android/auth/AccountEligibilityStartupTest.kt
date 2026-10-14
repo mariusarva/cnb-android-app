@@ -1,0 +1,917 @@
+package top.maimaioo.cnbapp.android.auth
+
+import android.content.Intent
+import android.content.SharedPreferences
+import android.os.SystemClock
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.printToLog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.test.core.app.ActivityScenario
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import java.lang.reflect.Proxy
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
+import retrofit2.Response
+import top.maimaioo.cnbapp.android.AppIdentity
+import top.maimaioo.cnbapp.android.BuildConfig
+import top.maimaioo.cnbapp.android.CNBApplication
+import top.maimaioo.cnbapp.android.MainActivity
+import java.io.IOException
+import top.maimaioo.cnbapp.android.data.model.Commit
+import top.maimaioo.cnbapp.android.data.model.ChannelEligibility
+import top.maimaioo.cnbapp.android.data.model.InstallationRegistrationRequest
+import top.maimaioo.cnbapp.android.data.model.InstallationRegistrationResponse
+import top.maimaioo.cnbapp.android.data.model.PullRequest
+import top.maimaioo.cnbapp.android.data.model.PullRef
+import top.maimaioo.cnbapp.android.data.model.Repo
+import top.maimaioo.cnbapp.android.data.model.RepoInfo
+import top.maimaioo.cnbapp.android.data.model.UpdateCheckResponse
+import top.maimaioo.cnbapp.android.data.model.User
+import top.maimaioo.cnbapp.android.data.model.Issue
+import top.maimaioo.cnbapp.android.network.CNBApiService
+import top.maimaioo.cnbapp.android.network.ChangedFile
+import top.maimaioo.cnbapp.android.network.UpdateApiService
+import top.maimaioo.cnbapp.android.repository.CNBApiRepository
+import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
+import top.maimaioo.cnbapp.android.repository.UpdateRepository
+import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModelFactory
+
+/**
+ * 真实 MainActivity 启动和账号守卫；仅独立 .eligibilitytest 包执行，绝不清理用户主包。
+ * 通过真实 OAuth/加密存储和 UpdateRepository 配合 test-only API fixture，不连接未部署后端。
+ */
+@RunWith(AndroidJUnit4::class)
+class AccountEligibilityStartupTest {
+    @get:Rule val composeRule = createEmptyComposeRule()
+    private lateinit var app: CNBApplication
+    private lateinit var fixture: UpdateFixture
+    private var scenario: ActivityScenario<MainActivity>? = null
+    private var installationIdToRestore: String? = null
+    private var originalOAuthProvider: OAuthProvider? = null
+    private var authScopeJob: Job? = null
+    private var generationResetScope: CoroutineScope? = null
+    private var generationResetJob: Job? = null
+    private val npcRequests = AtomicInteger()
+    @Volatile private var crossRepoPullEnabled = false
+    private var pullFiles = emptyList<ChangedFile>()
+    private var paginatedPullCommits = false
+    @Volatile private var pullStatisticsFail = false
+    private var extraPullRepositories = 0
+    private var paginatedOpenPulls = false
+    private val pullFileRequests = AtomicInteger()
+    private val pullCommitRequests = AtomicInteger()
+    private val pullQueries = CopyOnWriteArrayList<PullQuery>()
+    private val pullDetailPaths = CopyOnWriteArrayList<String>()
+
+    @Before
+    fun prepareIsolatedApplication() {
+        val application = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as CNBApplication
+        assumeTrue("只在独立测试包运行，不改用户已安装的 App 数据", application.packageName.endsWith(".eligibilitytest"))
+        assumeTrue("账号资格启动验证要求 Alpha 构建", BuildConfig.CNB_UPDATE_CHANNEL == "alpha")
+        app = application
+        app.stopNpcPreloading()
+        app.oauthManager.clearLocalSession()
+        app.installationIdStore.clearAlphaInvitation()
+        npcRequests.set(0)
+        crossRepoPullEnabled = false
+        pullFiles = emptyList()
+        paginatedPullCommits = false
+        pullStatisticsFail = false
+        extraPullRepositories = 0
+        paginatedOpenPulls = false
+        pullFileRequests.set(0)
+        pullCommitRequests.set(0)
+        pullQueries.clear()
+        pullDetailPaths.clear()
+        fixture = UpdateFixture()
+        val cnb = Proxy.newProxyInstance(
+            CNBApiService::class.java.classLoader,
+            arrayOf(CNBApiService::class.java),
+        ) { _, method, arguments ->
+            when (method.name) {
+                "getCurrentUser", "getUser" -> User(id = 1234L, username = "fixture-user", nickname = "Fixture User")
+                "getMyRepos", "getUserRepos" -> {
+                    val pageIndex = if (method.name == "getMyRepos") 0 else 1
+                    if (crossRepoPullEnabled && arguments?.get(pageIndex) == 1) {
+                        listOf(Repo(id = 1L, path = "fixture/fork", visibilityLevel = "Public",
+                            forkedFromRepo = RepoInfo(path = "fixture/upstream"))) +
+                            (1..extraPullRepositories).map { Repo(id = 10L + it, path = "fixture/extra-$it") }
+                    } else emptyList<Repo>()
+                }
+                "getPulls" -> {
+                    checkNotNull(arguments)
+                    val query = PullQuery(arguments[0] as String, arguments[1] as String?,
+                        arguments[2] as String?, arguments[3] as String?, arguments[4] as Int,
+                        arguments[6] as String?)
+                    pullQueries += query
+                    if (crossRepoPullEnabled && query.repoPath == "fixture/upstream" &&
+                        query.authors == "fixture-user"
+                    ) when {
+                        query.state == "all" && query.page == 1 -> listOf(crossRepoPull(),
+                            crossRepoPull().copy(number = "3", title = "关闭 PR 回归", state = "closed"),
+                            crossRepoPull().copy(number = "4", title = "合并 PR 回归", state = "merged", merged = true),
+                        ) + if (paginatedOpenPulls) (1..17).map {
+                                crossRepoPull().copy(number = "${100 + it}", title = "开启 PR $it")
+                            } else if (query.updatedTimeBegin == null) listOf(
+                                crossRepoPull().copy(number = "5", title = "旧 PR 回归", updated_at = "2020-01-01T00:00:00Z"),
+                            ) else emptyList()
+                        query.state == "all" && query.page == 2 && paginatedOpenPulls ->
+                            listOf(crossRepoPull().copy(number = "200", title = "开启尾页 PR"))
+                        else -> emptyList()
+                    } else emptyList<PullRequest>()
+                }
+                "getMyIssues" -> if (crossRepoPullEnabled) {
+                    val state = arguments?.get(0) as String
+                    listOf(Issue(number = if (state == "open") "1" else "2", state = state,
+                        title = if (state == "open") "开启 Issue 回归" else "关闭 Issue 回归",
+                        repo = RepoInfo(path = "fixture/upstream")))
+                } else emptyList<Issue>()
+                "getPull" -> {
+                    check(crossRepoPullEnabled)
+                    checkNotNull(arguments)
+                    pullDetailPaths += arguments[0] as String
+                    crossRepoPull()
+                }
+                "getPullCommits" -> {
+                    pullCommitRequests.incrementAndGet()
+                    if (pullStatisticsFail) throw IOException("fixture unavailable")
+                    if (paginatedPullCommits) when (arguments?.get(2)) {
+                        1 -> listOf(Commit(id = "first", title = "统计第一页"))
+                        2 -> listOf(Commit(id = "second", title = "统计第二页"))
+                        else -> emptyList<Commit>()
+                    } else emptyList<Commit>()
+                }
+                "getPullFiles" -> {
+                    check(arguments?.get(0) == "fixture/upstream")
+                    pullFileRequests.incrementAndGet()
+                    if (pullStatisticsFail) throw IOException("fixture unavailable")
+                    pullFiles
+                }
+                "getStarredNpcRepos" -> { npcRequests.incrementAndGet(); emptyList<Any>() }
+                "toString" -> "CNBApiService(test fixture)"
+                "hashCode" -> System.identityHashCode(this)
+                "equals" -> false
+                // 主界面列表、构建与 Star/fork 目录使用空页，所有 suspend 调用同步返回，不触网。
+                else -> {
+                    check(method.parameterTypes.lastOrNull()?.name == "kotlin.coroutines.Continuation")
+                    check(arguments != null)
+                    emptyList<Any>()
+                }
+            }
+        } as CNBApiService
+        replaceApplicationField("apiRepository", CNBApiRepository(cnb))
+        replaceApplicationField("updateRepository", UpdateRepository(
+            api = fixture,
+            installationIdProvider = app.installationIdStore,
+            accountSessionProvider = app.oauthManager,
+        ))
+    }
+
+    @After
+    fun closeApplication() {
+        scenario?.close()
+        scenario = null
+        // 等待 Activity 的授权/撤销子任务退出后再恢复 provider，假 token 永不流入生产网络。
+        runBlocking {
+            authScopeJob?.join()
+            generationResetJob?.cancelAndJoin()
+        }
+        authScopeJob = null
+        generationResetJob = null
+        generationResetScope?.cancel()
+        generationResetScope = null
+        if (::app.isInitialized) {
+            app.stopNpcPreloading()
+            installationIdToRestore?.let { previousId ->
+                check(installationPreferences().edit().putString("installation_id", previousId).commit())
+            }
+            installationIdToRestore = null
+            app.oauthManager.clearLocalSession()
+            app.installationIdStore.clearAlphaInvitation()
+            originalOAuthProvider?.let { replaceOAuthProvider(it) }
+            originalOAuthProvider = null
+        }
+    }
+
+    @Test
+    fun freshStartupWithoutInvitationShowsLoginAndDoesNotLoadNpc() {
+        launchActivity()
+        waitForText("欢迎使用 CNB")
+        composeRule.onNodeWithText("欢迎使用 CNB").assertIsDisplayed()
+        composeRule.onNodeWithText("邀请码").assertDoesNotExist()
+        composeRule.onNodeWithText("协作").assertDoesNotExist()
+        assertEquals(0, fixture.requests.size)
+        assertEquals(0, npcRequests.get())
+        assertNull(app.installationIdStore.getAlphaInvitation())
+        assertTrue(InstallationIdGenerator.isValid(app.installationIdStore.getOrCreate()))
+    }
+
+    @Test
+    fun existingAccountGrantRestoresMainWithoutLocalInvitation() {
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("协作")
+        composeRule.onNodeWithText("协作").assertIsDisplayed()
+        composeRule.onNodeWithText("邀请码").assertDoesNotExist()
+        assertRegistrationUsedAccountSession("a")
+        assertNull(app.installationIdStore.getAlphaInvitation())
+    }
+
+    @Test
+    fun cancelledEligibilityResumesWhenReturningFromPublicUpdates() {
+        fixture.grantedSessions += "account-session-a"
+        fixture.firstRegistrationBarrier = CompletableDeferred()
+        authorize("a")
+        launchActivity()
+        waitForText("正在验证账号 Alpha 资格")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { fixture.authenticatedRegistrations.size == 1 }
+        composeRule.onNodeWithText("检查 Release 更新").performClick()
+        waitForText("没有可直接覆盖安装的 Release 更新")
+        assertEquals(AlphaEligibilityState.NotChecked, app.updateRepository.alphaEligibility.value)
+        assertTrue(fixture.requests.any { it.authorization == null })
+        assertEquals(0, npcRequests.get())
+        // 资格页在更新页下面时不能自动启动验证；返回后无需再点重试。
+        Thread.sleep(1_200L)
+        assertEquals(1, fixture.authenticatedRegistrations.size)
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("协作")
+        assertEquals(2, fixture.authenticatedRegistrations.size)
+        assertRegistrationUsedAccountSession("a")
+        assertNull(app.installationIdStore.getAlphaInvitation())
+    }
+
+    @Test
+    fun eligibilityResumesAfterRateLimitCooldownWithoutEarlyRequests() {
+        fixture.grantedSessions += "account-session-a"
+        fixture.registrationResponses += registrationError(429, retryAfter = "2")
+        authorize("a")
+        launchActivity()
+        waitForText("资格验证请求过于频繁", substring = true)
+        assertEquals(1, fixture.authenticatedRegistrations.size)
+        assertEquals(0, npcRequests.get())
+        waitForText("协作")
+        val registrations = fixture.authenticatedRegistrations
+        assertEquals(2, registrations.size)
+        assertTrue("不能在 Retry-After 到期前发送资格请求",
+            registrations[1].startedAtMillis - registrations[0].startedAtMillis >= 2_000L)
+        assertRegistrationUsedAccountSession("a")
+    }
+
+    @Test
+    fun unavailableEligibilityWaitsForExplicitRetry() {
+        fixture.grantedSessions += "account-session-a"
+        fixture.registrationResponses += registrationError(503)
+        authorize("a")
+        launchActivity()
+        waitForText("暂时无法验证账号资格", substring = true)
+        // 服务异常不当作待验证反复请求，也不误判成需要邀请码。
+        Thread.sleep(1_200L)
+        assertEquals(1, fixture.authenticatedRegistrations.size)
+        composeRule.onNodeWithText("邀请码").assertDoesNotExist()
+        composeRule.onNodeWithText("重新验证账号资格").assertIsEnabled().performClick()
+        waitForText("协作")
+        // 手动按钮还会检查 Alpha 更新，其登记是现有更新安全校验的一部分。
+        composeRule.waitUntil(timeoutMillis = 5_000L) { fixture.authenticatedRegistrations.size == 3 }
+    }
+
+    @Test
+    fun createdCrossRepoPullAppearsInCollaborationAndOpensTargetRepository() {
+        openCrossRepoPull()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size >= 4 }
+        assertEquals(setOf("fixture/fork", "fixture/upstream"), pullQueries.map { it.repoPath }.toSet())
+        assertTrue(pullQueries.all { it.state == "all" &&
+            ((it.authors == "fixture-user" && it.assignees == null) ||
+                (it.authors == null && it.assignees == "fixture-user")) })
+        assertEquals(listOf("fixture/upstream"), pullDetailPaths.toList())
+    }
+
+    @Test
+    fun reopeningPullReusesBackgroundStatisticsAndSelectedTabContent() {
+        pullFiles = listOf(ChangedFile(filename = "cached.kt", patch = "+cached"))
+        openCrossRepoPull()
+        composeRule.waitUntil(timeoutMillis = 5_000L) {
+            pullFileRequests.get() == 1 && pullCommitRequests.get() == 1
+        }
+        composeRule.onNodeWithText("提交").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullCommitRequests.get() == 1 }
+        composeRule.onNodeWithText("文件").performClick()
+        waitForText("cached.kt")
+        assertEquals(1, pullFileRequests.get())
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.onNodeWithText("跨仓 PR 回归").performClick()
+        waitForText("概览")
+        composeRule.waitForIdle()
+        assertEquals(1, pullDetailPaths.size)
+        composeRule.onNodeWithText("文件").performClick()
+        waitForText("cached.kt")
+        assertEquals(1, pullFileRequests.get())
+        composeRule.onNodeWithContentDescription("刷新 PR 详情").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullFileRequests.get() == 2 }
+        waitForText("cached.kt")
+    }
+
+    @Test
+    fun overviewShowsFileTotalsAndAllCommitPagesWithoutSwitchingTabs() {
+        paginatedPullCommits = true
+        pullFiles = listOf(
+            ChangedFile(filename = "first.kt", additions = 5, deletions = 2),
+            ChangedFile(filename = "second.kt", additions = 4, deletions = 1),
+        )
+        openCrossRepoPull()
+        waitForText("+9 / -3")
+        waitForText("2 提交")
+        composeRule.onNodeWithText("2 文件").assertIsDisplayed()
+        assertEquals(1, pullFileRequests.get())
+        assertEquals(3, pullCommitRequests.get())
+        composeRule.onNodeWithText("提交").performClick()
+        waitForText("统计第二页")
+        assertEquals(3, pullCommitRequests.get())
+    }
+
+    @Test
+    fun failedStatisticsShowUnknownAndRetryRecoversWithoutFalseZeros() {
+        pullStatisticsFail = true
+        pullFiles = listOf(ChangedFile(filename = "fixed.kt", additions = 7, deletions = 2))
+        openCrossRepoPull()
+        waitForText("部分统计未能加载")
+        composeRule.onNodeWithText("— 文件").assertIsDisplayed()
+        composeRule.onNodeWithText("— 提交").assertIsDisplayed()
+        composeRule.onNodeWithText("0 文件").assertDoesNotExist()
+        composeRule.onNodeWithText("0 提交").assertDoesNotExist()
+        composeRule.onNodeWithText("+0 / -0").assertDoesNotExist()
+        pullStatisticsFail = false
+        composeRule.onNodeWithText("重试统计").performClick()
+        waitForText("+7 / -2")
+        waitForText("0 提交")
+        composeRule.onNodeWithText("1 文件").assertIsDisplayed()
+    }
+
+    @Test
+    fun recreatedCollaborationReusesPagesAndExplicitRefreshReadsAgain() {
+        openCrossRepoPull()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 4 }
+        composeRule.onNodeWithText("首页").performClick()
+        composeRule.onNodeWithText("协作").performClick()
+        composeRule.onNodeWithText("PR").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.waitForIdle()
+        assertEquals(4, pullQueries.size)
+        composeRule.onNodeWithContentDescription("刷新 PR").performClick()
+        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 8 }
+        waitForText("跨仓 PR 回归")
+    }
+
+    @Test
+    fun pullDateRangeDefaultsToThreeMonthsAndAllTimeReloadsOnlyItsOwnPages() {
+        openCrossRepoPull()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 4 }
+        composeRule.onNodeWithText("最近 3 个月").assertIsDisplayed()
+        assertTrue(pullQueries.all { it.updatedTimeBegin ==
+            top.maimaioo.cnbapp.android.repository.PullRequestPeriod.THREE_MONTHS.updatedTimeBegin() })
+        composeRule.onNodeWithText("旧 PR 回归").assertDoesNotExist()
+        composeRule.onNodeWithText("最近 3 个月").performClick()
+        composeRule.onNodeWithText("全部时间").performClick()
+        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 8 }
+        waitForText("旧 PR 回归")
+        assertTrue(pullQueries.takeLast(4).all { it.updatedTimeBegin == null })
+        composeRule.onNodeWithText("全部时间").performClick()
+        composeRule.onNodeWithText("最近 3 个月").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("旧 PR 回归").assertDoesNotExist()
+        assertEquals("返回有效范围复用分页缓存", 8, pullQueries.size)
+    }
+
+    @Test
+    fun pullFileTabAcceptsRepeatedNamesAndReopensAfterScrolling() {
+        // 同名记录不能直接用 filename 作 LazyColumn key，也不能去重后丢掉变更。
+        pullFiles = listOf(
+            ChangedFile(filename = "README.md", status = "modify", additions = 1, deletions = 0),
+            ChangedFile(filename = "README.md", status = "add", additions = 2, deletions = 0),
+        ) + (1..20).map { ChangedFile(filename = "src/File$it.kt", status = "modify") }
+        openCrossRepoPull()
+        waitForText("文件")
+        composeRule.onNodeWithText("文件").performClick()
+        waitForText("README.md")
+        composeRule.onAllNodesWithText("README.md").assertCountEquals(2)
+        composeRule.onNodeWithText("modify · +1 / -0").assertIsDisplayed()
+        composeRule.onNodeWithText("add · +2 / -0").assertIsDisplayed()
+        composeRule.onNode(hasScrollAction()).performScrollToNode(hasText("src/File20.kt"))
+        composeRule.onNodeWithText("src/File20.kt").assertIsDisplayed()
+        composeRule.onNodeWithText("概览").performClick()
+        composeRule.onNodeWithText("文件").performClick()
+        composeRule.onAllNodesWithText("README.md").assertCountEquals(2)
+    }
+
+    @Test
+    fun pullFileTabAcceptsBlankNamesAndBinaryChanges() {
+        pullFiles = listOf(
+            ChangedFile(status = "delete", additions = 0, deletions = 3),
+            ChangedFile(status = "rename", additions = 4, deletions = 0),
+            ChangedFile(filename = "assets/icon.png", status = "add"),
+        )
+        openCrossRepoPull()
+        waitForText("文件")
+        composeRule.onNodeWithText("文件").performClick()
+        waitForText("assets/icon.png")
+        composeRule.onNodeWithText("delete · +0 / -3").assertIsDisplayed()
+        composeRule.onNodeWithText("rename · +4 / -0").assertIsDisplayed()
+        composeRule.onNodeWithText("assets/icon.png").assertIsDisplayed()
+        val before = pullFileRequests.get()
+        composeRule.onNodeWithText("assets/icon.png").performClick()
+        composeRule.onNodeWithText("接口未提供文本差异，可能是二进制文件或差异内容受限。").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回文件列表").performClick()
+        assertEquals(before, pullFileRequests.get())
+    }
+
+    @Test
+    fun tappingDuplicateFileRowsShowsTheirOwnPatchWithoutMoreRequests() {
+        pullFiles = listOf(
+            ChangedFile(filename = "README.md", status = "modify", additions = 1, deletions = 0,
+                patch = "@@ -10 +20 @@\n-old line\n+new line"),
+            ChangedFile(filename = "README.md", status = "add", additions = 2, deletions = 0,
+                patch = "@@ -0,0 +1,2 @@\n+second file\n+中文内容"),
+        )
+        openCrossRepoPull()
+        waitForText("文件")
+        composeRule.onNodeWithText("文件").performClick()
+        waitForText("README.md")
+        val requestsBefore = pullFileRequests.get()
+        composeRule.onNodeWithText("modify · +1 / -0").performClick()
+        composeRule.onNodeWithText("-old line").assertIsDisplayed()
+        composeRule.onNodeWithText("+new line").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回文件列表").performClick()
+        composeRule.onNodeWithText("add · +2 / -0").performClick()
+        composeRule.onNodeWithText("+second file").assertIsDisplayed()
+        composeRule.onNodeWithText("+中文内容").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回文件列表").performClick()
+        composeRule.onAllNodesWithText("README.md").assertCountEquals(2)
+        assertEquals(requestsBefore, pullFileRequests.get())
+    }
+
+    @Test
+    fun repositoryScanContinuesAcrossMainTabsAndBackgroundPausesPendingQueries() {
+        extraPullRepositories = 20
+        openCrossRepoPull(waitForAllPulls = false)
+        waitForText("文件")
+        composeRule.waitForIdle()
+        val detailCount = pullQueries.size
+        assertTrue(detailCount < 44)
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size > detailCount }
+        composeRule.onNodeWithText("文件").assertIsDisplayed()
+
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        val pausedCount = pullQueries.size
+        // 详情不暂停扫描；应用退到后台仍必须停止消耗列表请求配额。
+        Thread.sleep(1_600L)
+        assertEquals(pausedCount, pullQueries.size)
+        assertTrue(pausedCount < 44)
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        waitForText("文件")
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size > pausedCount }
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("跨仓 PR 回归")
+        assertEquals("成功读取的第一页不能重新扫描", 1,
+            pullQueries.count { it.repoPath == "fixture/fork" && it.authors == "fixture-user" && it.state == "all" })
+
+        composeRule.onNodeWithText("首页").performClick()
+        composeRule.waitForIdle()
+        val homeCount = pullQueries.size
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size > homeCount }
+    }
+
+    @Test
+    fun collaborationDefaultsToOpenAndFiltersMixedPullPagesLocally() {
+        crossRepoPullEnabled = true
+        paginatedOpenPulls = true
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("协作")
+        composeRule.onNodeWithText("协作").performClick()
+        waitForText("开启 Issue 回归")
+        composeRule.onNodeWithText("开启").assertIsSelected()
+        composeRule.onNodeWithText("关闭").assertIsNotSelected()
+        composeRule.onNodeWithText("关闭 Issue 回归").assertDoesNotExist()
+        composeRule.onNodeWithText("开启").performClick()
+        composeRule.onNodeWithText("关闭").performClick()
+        waitForText("关闭 Issue 回归")
+        composeRule.onNodeWithText("开启 Issue 回归").assertDoesNotExist()
+
+        composeRule.onNodeWithText("PR").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.onNodeWithText("开启").assertIsSelected()
+        composeRule.onNodeWithText("关闭").assertIsNotSelected()
+        composeRule.waitUntil(timeoutMillis = 8_000L) { pullQueries.size == 5 }
+        assertTrue(pullQueries.all { it.state == "all" })
+        assertEquals(listOf(1, 1, 1, 1, 2), pullQueries.map { it.page })
+        composeRule.onNodeWithText("关闭 PR 回归").assertDoesNotExist()
+        composeRule.onNodeWithText("合并 PR 回归").assertDoesNotExist()
+        // 新增时间筛选后，小屏上的状态按钮需要先横向滚动到可见位置。
+        composeRule.onNodeWithText("开启").performScrollTo().performClick()
+        composeRule.onNodeWithText("关闭").performScrollTo().performClick()
+        composeRule.onNodeWithText("关闭").assertIsSelected()
+        waitForText("关闭 PR 回归")
+        composeRule.onNodeWithText("合并 PR 回归").assertIsDisplayed()
+        composeRule.onNodeWithText("跨仓 PR 回归").assertDoesNotExist()
+        assertEquals("切换状态筛选不新增查询", 5, pullQueries.size)
+    }
+
+    private fun openCrossRepoPull(waitForAllPulls: Boolean = true) {
+        crossRepoPullEnabled = true
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("协作")
+        composeRule.onNodeWithText("协作").performClick()
+        waitForText("PR")
+        composeRule.onNodeWithText("PR").performClick()
+        waitForText("跨仓 PR 回归")
+        composeRule.onNodeWithText("我创建的").performClick()
+        composeRule.onNodeWithText("跨仓 PR 回归").assertIsDisplayed()
+        composeRule.onNodeWithText("fixture/upstream").assertIsDisplayed()
+        if (waitForAllPulls) composeRule.waitUntil(timeoutMillis = 5_000L) { pullQueries.size >= 4 }
+        composeRule.onNodeWithText("跨仓 PR 回归").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000L) { pullDetailPaths.isNotEmpty() }
+    }
+
+    private fun crossRepoPull() = PullRequest(number = "2", title = "跨仓 PR 回归", state = "open",
+        updated_at = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.ROOT).apply {
+            timeZone = java.util.TimeZone.getTimeZone("UTC")
+        }.format(java.util.Date()),
+        author = User(username = "fixture-user"), repo = RepoInfo(path = "fixture/upstream"),
+        head = PullRef(ref = "refs/heads/feature", repo = RepoInfo(path = "fixture/fork")),
+        base = PullRef(ref = "refs/heads/main", repo = RepoInfo(path = "fixture/upstream")))
+
+    private data class PullQuery(val repoPath: String, val state: String?, val authors: String?, val assignees: String?,
+        val page: Int, val updatedTimeBegin: String?)
+
+    @Test
+    fun sameAccountOnNewInstallationRestoresGrantWithoutInvitation() {
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("协作")
+        val previousId = app.installationIdStore.getOrCreate()
+        val accountGeneration = app.oauthManager.accountGeneration.value
+        assertTrue(fixture.requests.any { it.installationId == previousId })
+        scenario?.close()
+        scenario = null
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+
+        // 只移除隔离测试包的安装标识；真实 Store 生成新值，账号凭据和服务端资格保留。
+        installationIdToRestore = previousId
+        check(installationPreferences().edit().remove("installation_id").commit())
+        val replacementId = app.installationIdStore.getOrCreate()
+        assertNotEquals(previousId, replacementId)
+        assertTrue(InstallationIdGenerator.isValid(replacementId))
+        replaceApplicationField("updateRepository", UpdateRepository(
+            api = fixture,
+            installationIdProvider = app.installationIdStore,
+            accountSessionProvider = app.oauthManager,
+        ))
+        launchActivity()
+        waitForText("协作")
+        composeRule.onNodeWithText("协作").assertIsDisplayed()
+        composeRule.onNodeWithText("邀请码").assertDoesNotExist()
+        assertRegistrationUsedAccountSession("a")
+        assertEquals(replacementId, fixture.requests.last().installationId)
+        assertEquals(accountGeneration, app.oauthManager.accountGeneration.value)
+        assertNull(app.installationIdStore.getAlphaInvitation())
+    }
+
+    @Test
+    fun revokedAccountGrantIsBlockedWhenActivityReturnsToForeground() {
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("协作")
+        val registrationCount = fixture.requests.size
+        val accountGeneration = app.oauthManager.accountGeneration.value
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        fixture.grantedSessions.clear()
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+
+        waitForText("邀请码")
+        composeRule.onNodeWithText("认领 Alpha 资格").assertIsDisplayed()
+        composeRule.onNodeWithText("邀请码").assertIsDisplayed()
+        composeRule.onNodeWithText("协作").assertDoesNotExist()
+        assertTrue(fixture.requests.size > registrationCount)
+        assertRegistrationUsedAccountSession("a")
+        assertTrue(app.oauthManager.isLoggedIn)
+        assertEquals(accountGeneration, app.oauthManager.accountGeneration.value)
+        assertNull(app.installationIdStore.getAlphaInvitation())
+    }
+
+    @Test
+    fun authenticatedAccountWithoutGrantShowsClaimAndDoesNotLoadNpc() {
+        authorize("a")
+        launchActivity()
+        waitForText("邀请码")
+        composeRule.onNodeWithText("邀请码").assertIsDisplayed()
+        composeRule.onNodeWithText("认领 Alpha 资格").assertIsDisplayed()
+        composeRule.onNodeWithText("协作").assertDoesNotExist()
+        assertRegistrationUsedAccountSession("a")
+        assertEquals(0, npcRequests.get())
+    }
+
+    @Test
+    fun unqualifiedAccountCanExitWithButtonAndAuthorizeAgainDuringConcurrentReset() {
+        val oauth = OAuthFixture(::fixtureToken)
+        originalOAuthProvider = replaceOAuthProvider(oauth)
+        assertTrue(fixture.grantedSessions.isEmpty())
+        authorize("a")
+        val resetCount = AtomicInteger()
+        val repository = app.updateRepository
+        generationResetScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        generationResetJob = generationResetScope!!.launch(start = CoroutineStart.UNDISPATCHED) {
+            app.oauthManager.accountGeneration.drop(1).collect {
+                // 与 Application 的后台代次订阅并行，覆盖主线程退出与后台重置同时发生。
+                repository.resetAccount()
+                resetCount.incrementAndGet()
+            }
+        }
+        launchActivity()
+
+        for ((index, account) in listOf("a", "b", "c").withIndex()) {
+            waitForText("邀请码")
+            composeRule.onNodeWithText("协作").assertDoesNotExist()
+            assertEquals(AlphaEligibilityState.Ineligible, repository.alphaEligibility.value)
+            assertRegistrationUsedAccountSession(account)
+            val generation = app.oauthManager.accountGeneration.value
+
+            // 使用真实点击和真实 AuthViewModel.logout，不以测试线程直接清除会话替代。
+            composeRule.onNodeWithText("退出并切换账号").assertIsEnabled().performClick()
+            waitForText("欢迎使用 CNB")
+            composeRule.onNodeWithText("使用 CNB 账号授权登录").assertIsEnabled()
+            composeRule.onNodeWithText("邀请码").assertDoesNotExist()
+            assertFalse(app.oauthManager.isLoggedIn)
+            assertNull(app.tokenStore.accessToken)
+            assertNull(app.tokenStore.refreshToken)
+            assertNull(app.tokenStore.readAccountSession())
+            assertEquals(AlphaEligibilityState.SignedOut, repository.alphaEligibility.value)
+            assertNull(repository.eligibleAccountGeneration.value)
+            assertEquals(generation + 1L, app.oauthManager.accountGeneration.value)
+            composeRule.waitUntil(timeoutMillis = 5_000L) { oauth.revocations.size >= (index + 1) * 2 }
+            oauth.revocations.takeLast(2).forEach {
+                assertEquals("account-session-$account", it.accountSession)
+                assertTrue(it.token.endsWith("-$account"))
+            }
+
+            oauth.nextAccount = listOf("b", "c", "d")[index]
+            oauth.authorizationReady = false
+            composeRule.onNodeWithText("使用 CNB 账号授权登录").performClick()
+            waitForText("选择一种方式完成授权")
+            composeRule.onNodeWithText("等待 CNB 授权").assertIsDisplayed()
+            assertEquals(index + 1, oauth.authorizationRequests.get())
+            assertFalse(app.oauthManager.isLoggedIn)
+            oauth.authorizationReady = true
+            waitForText("邀请码")
+            assertTrue(app.oauthManager.isLoggedIn)
+            assertEquals(generation + 2L, app.oauthManager.accountGeneration.value)
+            assertRegistrationUsedAccountSession(oauth.nextAccount)
+            assertEquals(AlphaEligibilityState.Ineligible, repository.alphaEligibility.value)
+            assertNull(repository.eligibleAccountGeneration.value)
+            composeRule.onNodeWithText("协作").assertDoesNotExist()
+        }
+        composeRule.waitUntil(timeoutMillis = 5_000L) { resetCount.get() >= 6 }
+        assertEquals(6, oauth.revocations.size)
+        assertNull(app.installationIdStore.getAlphaInvitation())
+    }
+
+    @Test
+    fun successfulCnbLoginWithProfileFailureShowsRecoveryWithoutInvitation() {
+        app.oauthManager.persistToken(TokenResponse(
+            accessToken = "cnb-fixture-access-a", refreshToken = "cnb-fixture-refresh-a",
+            expiresIn = 28_800L, tokenType = "bearer", scope = "account-profile:r",
+            accountSessionDelivery = AccountSessionDelivery.Failed(
+                AccountSessionDeliveryError.PROFILE_REQUIRED,
+            ),
+        ))
+        app.updateRepository.resetAccount()
+        launchActivity()
+        waitForText("账号身份验证缺少资料访问权限", substring = true)
+        composeRule.onNodeWithText("账号身份验证缺少资料访问权限", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("邀请码").assertDoesNotExist()
+        composeRule.onNodeWithText("协作").assertDoesNotExist()
+        assertTrue(app.oauthManager.isLoggedIn)
+        assertEquals(0, fixture.requests.size)
+        assertEquals(0, npcRequests.get())
+    }
+
+    @Test
+    fun switchingAccountCannotInheritPreviousAccountsGrant() {
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("协作")
+        scenario?.close()
+        scenario = null
+        // 同步清除会话但不调用真实 revoke；伪造测试 token 不允许发给生产 OAuth 服务。
+        app.oauthManager.clearLocalSession()
+        app.apiRepository.clearSessionCache()
+        authorize("b")
+        launchActivity()
+        waitForText("邀请码")
+        composeRule.onNodeWithText("邀请码").assertIsDisplayed()
+        composeRule.onNodeWithText("协作").assertDoesNotExist()
+        assertRegistrationUsedAccountSession("b")
+        assertNull(app.installationIdStore.getAlphaInvitation())
+    }
+
+    private fun authorize(account: String) {
+        assertTrue(app.oauthManager.persistToken(fixtureToken(account)))
+        app.updateRepository.resetAccount()
+    }
+
+    private fun fixtureToken(account: String) = TokenResponse(
+        accessToken = "cnb-fixture-access-$account", refreshToken = "cnb-fixture-refresh-$account",
+        expiresIn = 28_800L, tokenType = "bearer", scope = "account-profile:r",
+        accountSessionDelivery = AccountSessionDelivery.Available("account-session-$account", 3_600L),
+    )
+
+    private fun launchActivity() {
+        scenario = ActivityScenario.launch(Intent(app, MainActivity::class.java))
+        if (originalOAuthProvider != null) {
+            scenario!!.onActivity { activity ->
+                authScopeJob = ViewModelProvider(activity, AuthViewModelFactory(app))[AuthViewModel::class.java]
+                    .viewModelScope.coroutineContext[Job]
+            }
+        }
+    }
+
+    private fun waitForText(text: String, substring: Boolean = false) {
+        try {
+            composeRule.waitUntil(timeoutMillis = 15_000L) {
+                composeRule.onAllNodesWithText(text, substring = substring).fetchSemanticsNodes().isNotEmpty()
+            }
+        } catch (error: Throwable) {
+            runCatching { composeRule.onRoot(useUnmergedTree = true).printToLog("CNBEligibilityTest") }
+            throw error
+        }
+    }
+
+    private fun assertRegistrationUsedAccountSession(account: String) {
+        assertTrue(fixture.requests.isNotEmpty())
+        val registration = fixture.requests.last()
+        assertEquals("Bearer account-session-$account", registration.authorization)
+        assertFalse(registration.authorization.orEmpty().contains("cnb-fixture"))
+        assertNull(registration.body.invitationCode)
+        assertEquals(app.installationIdStore.getOrCreate(), registration.installationId)
+    }
+
+    /** 反射只存在于 androidTest；生产应用没有测试后端、mock 开关或绕过资格的入口。 */
+    private fun replaceApplicationField(name: String, value: Any) {
+        CNBApplication::class.java.getDeclaredField(name).apply { isAccessible = true }.set(app, value)
+    }
+
+    /** 仅测试替换 OAuth 协议适配器，真实会话存储、MainActivity 和 logout 流程保持运行。 */
+    private fun replaceOAuthProvider(provider: OAuthProvider): OAuthProvider {
+        check(app.packageName.endsWith(".eligibilitytest"))
+        return OAuthManager::class.java.getDeclaredField("provider").apply { isAccessible = true }.let { field ->
+            val previous = field.get(app.oauthManager) as OAuthProvider
+            field.set(app.oauthManager, provider)
+            previous
+        }
+    }
+
+    /** 只操作隔离测试包的真实加密 Store，不为生产代码增加测试入口。 */
+    private fun installationPreferences(): SharedPreferences {
+        check(app.packageName.endsWith(".eligibilitytest"))
+        return InstallationIdStore::class.java.getDeclaredField("preferences")
+            .apply { isAccessible = true }.get(app.installationIdStore) as SharedPreferences
+    }
+
+    private class OAuthFixture(private val tokenForAccount: (String) -> TokenResponse) : OAuthProvider {
+        val authorizationRequests = AtomicInteger()
+        val revocations = CopyOnWriteArrayList<Revocation>()
+        @Volatile var nextAccount = "b"
+        @Volatile var authorizationReady = false
+
+        override fun requestDeviceAuthorization(): DeviceAuthorization {
+            val request = authorizationRequests.incrementAndGet()
+            return DeviceAuthorization(
+                userCode = "FIXTURE-$request", verificationUri = "https://auth.example/device",
+                verificationUriComplete = "https://auth.example/device?user_code=FIXTURE-$request",
+                expiresInSeconds = 600L, intervalSeconds = 1L,
+                transaction = OAuthTransaction.Broker("fixture-device-$request", "fixture-poll-$request"),
+            )
+        }
+
+        override fun pollDeviceToken(authorization: DeviceAuthorization): DeviceTokenResult =
+            if (authorizationReady) DeviceTokenResult.Authorized(tokenForAccount(nextAccount)) else DeviceTokenResult.Pending()
+
+        override fun cancelDeviceAuthorization(authorization: DeviceAuthorization) = Unit
+
+        override fun refreshToken(refreshToken: String): TokenResponse {
+            check(refreshToken.startsWith("cnb-fixture-refresh-"))
+            return tokenForAccount(refreshToken.removePrefix("cnb-fixture-refresh-"))
+        }
+
+        override fun revokeToken(token: String, tokenTypeHint: String, accountSessionToken: String?) {
+            check(token.startsWith("cnb-fixture-"))
+            revocations += Revocation(token, accountSessionToken)
+        }
+    }
+
+    private data class Revocation(val token: String, val accountSession: String?)
+
+    private class UpdateFixture : UpdateApiService {
+        val grantedSessions = CopyOnWriteArrayList<String>()
+        val requests = CopyOnWriteArrayList<Registration>()
+        val registrationResponses = ConcurrentLinkedQueue<Response<InstallationRegistrationResponse>>()
+        var firstRegistrationBarrier: CompletableDeferred<Unit>? = null
+        val authenticatedRegistrations: List<Registration> get() = requests.filter { it.authorization != null }
+
+        override suspend fun registerInstallation(
+            appId: String, appHeader: String, installationId: String,
+            request: InstallationRegistrationRequest, authorization: String?,
+        ): Response<InstallationRegistrationResponse> {
+            check(appId == AppIdentity.cnbAppId && appHeader == AppIdentity.cnbAppId)
+            check(authorization == null || authorization.startsWith("Bearer account-session-"))
+            requests += Registration(authorization, installationId, request, SystemClock.elapsedRealtime())
+            if (authorization != null) {
+                if (authenticatedRegistrations.size == 1) firstRegistrationBarrier?.await()
+                registrationResponses.poll()?.let { return it }
+            }
+            val channels = buildList {
+                add(ChannelEligibility("release", "public"))
+                if (authorization?.removePrefix("Bearer ") in grantedSessions) add(ChannelEligibility("alpha", "invitation"))
+            }
+            return Response.success(InstallationRegistrationResponse(
+                status = "registered", appId = appId, installationStatus = "active", eligibleChannels = channels,
+            ))
+        }
+
+        override suspend fun check(
+            appId: String, appHeader: String, installationId: String, platform: String, channel: String,
+            versionCode: Long, abi: String?, authorization: String?,
+        ): Response<UpdateCheckResponse> {
+            check(channel == "release" || authorization?.startsWith("Bearer account-session-") == true)
+            return Response.success(UpdateCheckResponse(
+                schemaVersion = 1, appId = appId, packageName = BuildConfig.APPLICATION_ID,
+                platform = platform, channel = channel, channelEligible = true, currentVersionCode = versionCode,
+            ))
+        }
+    }
+
+    private data class Registration(
+        val authorization: String?, val installationId: String, val body: InstallationRegistrationRequest,
+        val startedAtMillis: Long,
+    )
+
+    private fun registrationError(status: Int, retryAfter: String? = null): Response<InstallationRegistrationResponse> {
+        val raw = okhttp3.Response.Builder()
+            .request(okhttp3.Request.Builder().url("https://auth.example.test/").build())
+            .protocol(okhttp3.Protocol.HTTP_1_1).code(status).message("fixture failure")
+            .apply { retryAfter?.let { header("Retry-After", it) } }.build()
+        return Response.error("{\"error\":\"service_unavailable\"}".toResponseBody("application/json".toMediaType()), raw)
+    }
+}
