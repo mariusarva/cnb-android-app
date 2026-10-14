@@ -22,6 +22,7 @@ import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
 import top.maimaioo.cnbapp.android.ui.components.CommentCard
+import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.data.model.commentIdentity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -270,7 +271,11 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
             }
 
             items(comments, key = { it.commentIdentity() }) { note ->
-                CommentCard(note, timeZone, npcState.entries)
+                CommentCard(note, timeZone, npcState.entries) { target ->
+                    navController.navigate(Routes.buildDetail(target.repoPath, target.sn)) {
+                        launchSingleTop = true
+                    }
+                }
             }
         }
     }

@@ -16,17 +16,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.net.URI
 import java.util.TimeZone
 import top.maimaioo.cnbapp.android.data.model.CommentStatusGroup
 import top.maimaioo.cnbapp.android.data.model.Note
 import top.maimaioo.cnbapp.android.data.model.NpcRepositoryEntry
 import top.maimaioo.cnbapp.android.data.model.npcStatuses
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
+import top.maimaioo.cnbapp.android.utils.CnbBuildTarget
+import top.maimaioo.cnbapp.android.utils.parseCnbBuildTarget
 
 /** Issue 与 PR 共用评论卡片；NPC 状态完全来自该评论的 statuses.npc。 */
 @Composable
@@ -34,6 +34,7 @@ fun CommentCard(
     note: Note,
     timeZone: TimeZone = TimeZone.getDefault(),
     npcEntries: List<NpcRepositoryEntry> = emptyList(),
+    onOpenBuild: ((CnbBuildTarget) -> Unit)? = null,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -46,7 +47,7 @@ fun CommentCard(
             Text(note.body.orEmpty(), fontSize = 14.sp)
             note.npcStatuses.forEach { group ->
                 Spacer(Modifier.height(8.dp))
-                NpcCommentStatus(group, npcEntries)
+                NpcCommentStatus(group, npcEntries, onOpenBuild)
             }
         }
     }
@@ -54,7 +55,11 @@ fun CommentCard(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun NpcCommentStatus(group: CommentStatusGroup, entries: List<NpcRepositoryEntry>) {
+private fun NpcCommentStatus(
+    group: CommentStatusGroup,
+    entries: List<NpcRepositoryEntry>,
+    onOpenBuild: ((CnbBuildTarget) -> Unit)?,
+) {
     val slug = group.slug.ifBlank {
         if (group.name.equals("CodeBuddy", ignoreCase = true)) "npc/CodeBuddy" else ""
     }
@@ -93,7 +98,6 @@ private fun NpcCommentStatus(group: CommentStatusGroup, entries: List<NpcReposit
         }
     }
     if (showDetails) {
-        val uriHandler = LocalUriHandler.current
         AlertDialog(
             onDismissRequest = { showDetails = false },
             title = { Text(name) },
@@ -105,8 +109,14 @@ private fun NpcCommentStatus(group: CommentStatusGroup, entries: List<NpcReposit
                             NpcStateLabel(status.state)
                             if (status.context.isNotBlank()) Text(status.context, fontWeight = FontWeight.Medium)
                             if (status.description.isNotBlank()) Text(status.description)
-                            status.targetUrl?.takeIf(::isCnbBuildStatusUrl)?.let { url ->
-                                TextButton(onClick = { uriHandler.openUri(url) }) { Text("查看构建") }
+                            parseCnbBuildTarget(status.targetUrl)?.let { target ->
+                                TextButton(
+                                    enabled = onOpenBuild != null,
+                                    onClick = {
+                                        showDetails = false
+                                        onOpenBuild?.invoke(target)
+                                    },
+                                ) { Text("查看构建") }
                             }
                         }
                     }
@@ -135,10 +145,3 @@ private fun NpcStateLabel(state: String, count: Int? = null) {
         Text(if (count == null) label else "$label $count", color = color, style = MaterialTheme.typography.labelMedium)
     }
 }
-
-/** 构建跳转只接收 CNB HTTPS 地址，不打开接口返回的其他主机或自定义 scheme。 */
-private fun isCnbBuildStatusUrl(value: String): Boolean = runCatching {
-    val uri = URI(value)
-    uri.scheme == "https" && uri.host.equals("cnb.cool", ignoreCase = true) &&
-        uri.userInfo == null && (uri.port == -1 || uri.port == 443) && uri.path.contains("/-/build/logs/")
-}.getOrDefault(false)

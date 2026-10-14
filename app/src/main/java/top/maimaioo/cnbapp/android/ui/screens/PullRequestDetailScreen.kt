@@ -31,6 +31,8 @@ import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.format.formatLineChanges
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
 import top.maimaioo.cnbapp.android.ui.components.CommentCard
+import top.maimaioo.cnbapp.android.ui.navigation.Routes
+import top.maimaioo.cnbapp.android.utils.CnbBuildTarget
 import top.maimaioo.cnbapp.android.ui.components.FileDiffDialog
 import top.maimaioo.cnbapp.android.ui.mentions.commentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.mentions.combineCommentMentionCandidates
@@ -220,6 +222,11 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
                     timeZone = timeZone,
                     canRefresh = !submittingComment && !commentsRefreshing,
                     onRetry = { viewModel.loadComments(repoPath, number, force = true) },
+                    onOpenBuild = { target ->
+                        navController.navigate(Routes.buildDetail(target.repoPath, target.sn)) {
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
         }
@@ -238,6 +245,7 @@ private fun PRComments(
     timeZone: java.util.TimeZone,
     canRefresh: Boolean,
     onRetry: () -> Unit,
+    onOpenBuild: (CnbBuildTarget) -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -286,7 +294,7 @@ private fun PRComments(
         }
 
         items(comments, key = { it.commentIdentity() }) { note ->
-            CommentCard(note, timeZone, npcEntries)
+            CommentCard(note, timeZone, npcEntries, onOpenBuild)
         }
     }
 }
