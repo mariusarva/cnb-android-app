@@ -5,10 +5,13 @@ import top.maimaioo.cnbapp.android.network.CNBApiService
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.network.CreateCommentRequest
 import top.maimaioo.cnbapp.android.network.CreateIssueRequest
+import top.maimaioo.cnbapp.android.network.CreatePullRequest
+import top.maimaioo.cnbapp.android.network.IssueCloseReason
 import top.maimaioo.cnbapp.android.network.SetIssueAssigneesRequest
 import top.maimaioo.cnbapp.android.network.SetIssueLabelsRequest
 import top.maimaioo.cnbapp.android.network.StartBuildRequest
 import top.maimaioo.cnbapp.android.network.UpdateIssueRequest
+import top.maimaioo.cnbapp.android.network.UpdatePullRequest
 import retrofit2.HttpException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +22,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.toSafeDiagnosticIdentifier
+import top.maimaioo.cnbapp.android.utils.CollaborationWriteAvailability
 import top.maimaioo.cnbapp.android.utils.ISSUE_PRIORITIES
 import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_ASSIGNEES
 import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_LABELS
@@ -260,10 +264,26 @@ class CNBApiRepository(
     suspend fun getIssue(repoPath: String, number: Int): Issue =
         withContext(Dispatchers.IO) { api.getIssue(repoPath, number) }
 
+    /** 预留创建操作，当前只读开关在发请求之前拦截；写入成功后失效该仓库分页。 */
     suspend fun createIssue(repoPath: String, title: String, description: String?): Issue =
         withContext(Dispatchers.IO) {
-            api.createIssue(repoPath, CreateIssueRequest(title = title, description = description))
+            CollaborationWriteAvailability.requireIssueWrite()
+            require(title.isNotBlank()) { "Issue 标题不能为空" }
+            val generation = issuePages.generation()
+            api.createIssue(repoPath, CreateIssueRequest(title = title, description = description)).also {
+                issuePages.removeWhere(generation) { it.repoPath == repoPath }
+            }
         }
+
+    /** 预留关闭操作，复用状态与原因校验；当前只读开关禁止真实写入。 */
+    suspend fun closeIssue(repoPath: String, number: Int, reason: IssueCloseReason): Issue = withContext(Dispatchers.IO) {
+        CollaborationWriteAvailability.requireIssueWrite()
+        require(number > 0) { "Issue 编号必须大于 0" }
+        val generation = issuePages.generation()
+        updateIssue(repoPath, number, UpdateIssueRequest(state = "closed", stateReason = reason.apiValue)).also {
+            issuePages.removeWhere(generation) { it.repoPath == repoPath }
+        }
+    }
 
     /** 仅提交需要修改的字段；日期是日历日期，不进行时区转换或推断清空语义。 */
     suspend fun updateIssue(repoPath: String, number: Int, request: UpdateIssueRequest): Issue =
@@ -445,6 +465,41 @@ class CNBApiRepository(
                 throw error
             }
         }
+
+    /** 预留创建操作，路径为目标仓库；当前只读开关禁止请求，不自动重放写入。 */
+    suspend fun createPull(repoPath: String, request: CreatePullRequest): PullRequest = withContext(Dispatchers.IO) {
+        CollaborationWriteAvailability.requirePullRequestWrite()
+        require(request.title.isNotBlank()) { "PR 标题不能为空" }
+        require(request.head.isNotBlank() && request.base.isNotBlank()) { "PR 源分支和目标分支不能为空" }
+        require(request.headRepo == null || request.headRepo.isNotBlank()) { "PR 源仓库不能为空" }
+        pullPages.restore()
+        val generation = pullPages.generation()
+        pullRequestGate.execute {
+            if (pullPages.generation() != generation) throw CancellationException("登录会话已切换")
+            api.createPull(repoPath, request)
+        }.also {
+            pullPages.removeWhere(generation) { it.repoPath == repoPath }
+        }
+    }
+
+    /** 预留关闭操作，仅修改状态；关闭不等于合并，复用 PR 队列并失效列表与详情缓存。 */
+    suspend fun closePull(repoPath: String, number: Int): PullRequest = withContext(Dispatchers.IO) {
+        CollaborationWriteAvailability.requirePullRequestWrite()
+        require(number > 0) { "PR 编号必须大于 0" }
+        pullPages.restore()
+        val pageGeneration = pullPages.generation()
+        val detailGeneration = pullDetails.generation()
+        val summaryGeneration = pullSummaries.generation()
+        val key = PullRequestKey(repoPath, number)
+        pullRequestGate.execute {
+            if (pullPages.generation() != pageGeneration) throw CancellationException("登录会话已切换")
+            api.updatePull(repoPath, number, UpdatePullRequest(state = "closed"))
+        }.also {
+            pullPages.removeWhere(pageGeneration) { it.repoPath == repoPath }
+            pullDetails.removeWhere(detailGeneration) { it == key }
+            pullSummaries.remove(key, summaryGeneration)
+        }
+    }
 
     suspend fun getPullFiles(repoPath: String, number: Int, forceRefresh: Boolean = false): List<ChangedFile> =
         withContext(Dispatchers.IO) {

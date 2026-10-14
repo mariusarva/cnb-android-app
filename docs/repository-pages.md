@@ -26,6 +26,23 @@ PR 复用原分页缓存、请求队列、404 暂停和 429 冷却。其他仓�
 
 已标记的密钥仓库在首帧显示网页提示，不读取概览或内容；概览进一步发现 Secret 时也拦截后续内容请求。未开放 Issue 管理写操作，账号资格、OAuth、更新下载校验和 Auth-Service 协议不变。
 
+## Issue / PR 创建与关闭接口预留（2026-10-15）
+
+当前仅预留数据层方法，不增加创建或关闭入口、不申请新 OAuth 权限。`CollaborationWriteAvailability` 的 Issue、PR 开关均为 `false`，仓库层 `createIssue`、`closeIssue`、`createPull`、`closePull` 在任何请求及缓存变更前拒绝调用。既有 Issue 管理界面复用同一 Issue 开关；查看和评论继续使用已有权限。
+
+按官方 Swagger 核对的契约：
+
+| 操作 | 官方接口 | 请求要点 | 未来所需权限 |
+| --- | --- | --- | --- |
+| 创建 Issue | `POST /{repo}/-/issues` | `title`、可选 `body`；现有 `description` 参数序列化为 `body` | `repo-issue:rw` |
+| 关闭 Issue | `PATCH /{repo}/-/issues/{number}` | 同时传 `state=closed` 和 `state_reason=completed/not_planned` | `repo-issue:rw` |
+| 创建 PR | `POST /{repo}/-/pulls` | `title`、`head`、`base`、可选 `body`/`head_repo`；路径始终为目标仓库 | `repo-pr:rw` |
+| 关闭 PR | `PATCH /{repo}/-/pulls/{number}` | 仅传 `state=closed`，关闭与合并独立 | `repo-pr:rw` |
+
+预留方法包含基础参数校验及写入成功后的仓库分页缓存失效，PR 关闭另清理对应详情和摘要缓存。PR 写请求复用现有队列/429 冷却，不自动重放；排队期间换账号会取消旧操作。今后启用前仍需接入实际写授权与仓库角色判断、确认交互、失败处理及真实账号验收，不能仅将开关改为 `true`。本次契约测试由本地拦截器模拟，不访问真实创建/关闭接口。
+
+本地验证：273 项 JVM 测试全部通过，新增 6 项覆盖请求方法/路径/字段、跨仓 PR 目标路径、关闭与合并区别、只读状态下零创建/关闭请求，以及查看和评论回归。`lintDebug`、Debug 和本地未签名 Alpha Release 构建通过；lint 0 错误、31 项警告、3 项信息，本轮改动文件无 lint 警告。未启用写开关、未对真实仓库创建或关闭 Issue/PR；未安装手机日常包。
+
 ## 原版验证（9105e86）
 
 - SDK `/private/tmp/cnb-account-sdk`，JDK 21，使用占位 Broker 地址；Alpha 构建通过临时 init 脚本把 Debug 隔离为 `.eligibilitytest`。切换通道使用 `clean --no-build-cache`。

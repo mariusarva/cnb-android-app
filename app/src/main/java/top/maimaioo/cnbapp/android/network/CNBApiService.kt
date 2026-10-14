@@ -161,6 +161,7 @@ interface CNBApiService {
         @Path("number") number: Int
     ): Issue
 
+    /** 预留创建接口，需要 repo-issue:rw；当前 App 的管理入口保持只读。 */
     @POST("{repo}/-/issues")
     suspend fun createIssue(
         @Path(value = "repo", encoded = true) repo: String,
@@ -234,6 +235,21 @@ interface CNBApiService {
     suspend fun getPull(
         @Path(value = "repo", encoded = true) repo: String,
         @Path("number") number: Int
+    ): PullRequest
+
+    /** 预留创建接口：路径为目标仓库，head_repo 指定跨仓库 PR 的源仓库；需 repo-pr:rw。 */
+    @POST("{repo}/-/pulls")
+    suspend fun createPull(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Body body: CreatePullRequest,
+    ): PullRequest
+
+    /** 预留关闭接口：PATCH state=closed；与合并接口分开，需 repo-pr:rw。 */
+    @PATCH("{repo}/-/pulls/{number}")
+    suspend fun updatePull(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path("number") number: Int,
+        @Body body: UpdatePullRequest,
     ): PullRequest
 
     @GET("{repo}/-/pulls/{number}/commits")
@@ -346,9 +362,32 @@ interface CNBApiService {
 @Serializable
 data class CreateIssueRequest(
     val title: String,
-    val description: String? = null,
+    @SerialName("body") val description: String? = null,
     val labels: List<String>? = null,
     val assignees: List<String>? = null
+)
+
+/** Issue 关闭必须明确原因；重开原因不能用于关闭。 */
+enum class IssueCloseReason(val apiValue: String) {
+    COMPLETED("completed"), NOT_PLANNED("not_planned"),
+}
+
+/** 同仓库 PR 可省略 head_repo；base 属于请求路径指定的目标仓库。 */
+@Serializable
+data class CreatePullRequest(
+    val title: String,
+    val head: String,
+    val base: String,
+    val body: String? = null,
+    @SerialName("head_repo") val headRepo: String? = null,
+)
+
+/** 官方 PATCH 支持部分更新，关闭时只传 state，保留原标题与描述。 */
+@Serializable
+data class UpdatePullRequest(
+    val title: String? = null,
+    val body: String? = null,
+    val state: String? = null,
 )
 
 @Serializable
