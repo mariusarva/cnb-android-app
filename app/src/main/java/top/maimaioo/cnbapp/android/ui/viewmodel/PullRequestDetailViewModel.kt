@@ -19,11 +19,15 @@ import retrofit2.HttpException
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Commit
 import top.maimaioo.cnbapp.android.data.model.Note
+import top.maimaioo.cnbapp.android.data.model.commentIdentity
 import top.maimaioo.cnbapp.android.data.model.PullRequest
 import top.maimaioo.cnbapp.android.data.model.PullRequestStatistics
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import top.maimaioo.cnbapp.android.ui.comments.CommentRefreshPolicy
+import top.maimaioo.cnbapp.android.ui.comments.COMMENT_PAGE_SIZE
+import top.maimaioo.cnbapp.android.ui.comments.loadCommentPages
+import top.maimaioo.cnbapp.android.ui.comments.mergeCommentSnapshot
 
 /**
  * PR 详情 ViewModel。
@@ -86,6 +90,7 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
     private val commentsRefreshPolicy = CommentRefreshPolicy()
     private val unconfirmedComments = mutableListOf<Note>()
     private var lastCommentPage = 0
+    private var pendingNpcPages = emptySet<Int>()
 
     private var detailKey: String? = null
     private var detailVersion = 0L
@@ -209,7 +214,7 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
             while (activeCommentKey == key && commentsObservationVersion == observationVersion) {
                 currentCoroutineContext().ensureActive()
                 val waitMillis = commentsRefreshPolicy.remainingDelay(automatic = true)
-                if (waitMillis > 0L || _submittingComment.value) {
+                if (waitMillis > 0L || _submittingComment.value || commentsRefreshPolicy.automaticRefreshBlocked) {
                     delay(maxOf(waitMillis, 1_000L))
                     continue
                 }
@@ -235,52 +240,20 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
         commentsRefreshPolicy.requestStarted()
         commentsJob = viewModelScope.launch {
             try {
-                val result = mutableListOf<Note>()
-                val seenComments = hashSetOf<String>()
-                val firstPage = repository.getPullComments(repoPath, number, 1, COMMENTS_PAGE_SIZE)
-                currentCoroutineContext().ensureActive()
-                if (!isCurrentCommentsRequest(key, requestVersion)) return@launch
-                // API 没有 since/sort 参数；自动刷新只检查首屏和尾部两页并按 ID 合并，避免新评论导致全量扫描。
-                // 显式刷新才执行完整分页，以便同步服务端删除的评论。
-                var refreshAll = !automatic || loadedCommentsKey != key
-                result += firstPage.filter { seenComments.add(it.commentIdentity()) }
-                if (loadedCommentsKey != key) publishComments(result)
-                var page = if (refreshAll) 2 else (lastCommentPage - 1).coerceAtLeast(2)
-                var lastNonEmptyPage = if (firstPage.isEmpty()) 0 else 1
-                val tailStartPage = page
-                var tailPageRead = false
-                while (true) {
-                    if (firstPage.isEmpty()) {
-                        refreshAll = true
-                        break
-                    }
-                    delay(COMMENTS_PAGE_INTERVAL_MILLIS)
-                    val batch = repository.getPullComments(repoPath, number, page, COMMENTS_PAGE_SIZE)
-                    currentCoroutineContext().ensureActive()
-                    if (!isCurrentCommentsRequest(key, requestVersion)) return@launch
-                    if (batch.isEmpty()) {
-                        // 大量删除可能令原尾页消失；回到第二页，避免漏掉已前移的新评论。
-                        if (!refreshAll && !tailPageRead && tailStartPage > 2) {
-                            refreshAll = true
-                            page = 2
-                            continue
-                        }
-                        break
-                    }
-                    tailPageRead = true
-                    val newComments = batch.filter { seenComments.add(it.commentIdentity()) }
-                    check(newComments.isNotEmpty()) { "评论分页重复，请稍后重试" }
-                    result += newComments
-                    lastNonEmptyPage = page
-                    // 首次分页渐进显示；刷新期间保留原列表，完成后再替换，避免闪白和滚动跳动。
-                    if (loadedCommentsKey != key) publishComments(result)
-                    check(page < MAX_COMMENT_PAGES) { "评论分页过多，请稍后重试" }
-                    page++
-                }
+                val result = loadCommentPages(
+                    automatic = automatic,
+                    loaded = loadedCommentsKey == key,
+                    lastPage = lastCommentPage,
+                    pendingNpcPages = pendingNpcPages,
+                    onProgress = { notes ->
+                        if (isCurrentCommentsRequest(key, requestVersion)) publishComments(notes)
+                    },
+                ) { page -> repository.getPullComments(repoPath, number, page, COMMENT_PAGE_SIZE) }
                 if (isCurrentCommentsRequest(key, requestVersion)) {
-                    publishComments(result, replace = refreshAll)
+                    publishComments(result.comments, replace = result.replace)
                     loadedCommentsKey = key
-                    lastCommentPage = lastNonEmptyPage
+                    lastCommentPage = result.lastPage
+                    pendingNpcPages = result.pendingNpcPages
                     commentsRefreshPolicy.requestSucceeded()
                 }
             } catch (cancelled: CancellationException) {
@@ -350,6 +323,7 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
         commentsObservationVersion++
         loadedCommentsKey = null
         lastCommentPage = 0
+        pendingNpcPages = emptySet()
         unconfirmedComments.clear()
         commentsRefreshPolicy.reset()
         _comments.value = emptyList()
@@ -370,21 +344,10 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
         activeCommentKey == key && requestingCommentsKey == key && commentsRequestVersion == version
 
     private fun publishComments(result: List<Note>, replace: Boolean = true) {
-        val received = result.mapTo(hashSetOf()) { it.commentIdentity() }
-        unconfirmedComments.removeAll { it.commentIdentity() in received }
-        // 服务端短暂返回发送前快照时，保留本地已确认发送成功的评论，直到列表接口回显。
-        val merged = if (replace) result else {
-            val updated = result.associateBy { it.commentIdentity() }
-            val existingIds = _comments.value.mapTo(hashSetOf()) { it.commentIdentity() }
-            _comments.value.map { updated[it.commentIdentity()] ?: it } +
-                result.filter { it.commentIdentity() !in existingIds }
-        }
-        _comments.value = (merged + unconfirmedComments).distinctBy { it.commentIdentity() }
+        _comments.value = mergeCommentSnapshot(_comments.value, result, unconfirmedComments, replace)
     }
 
     private fun commentKey(repoPath: String, number: Int): String = "$repoPath#$number"
-
-    private fun Note.commentIdentity(): String = if (id > 0L) "id:$id" else "$created_at:${author?.username}:$body"
 
     private fun Exception.toPullFailureMessage(): String = when (this) {
         is HttpException -> when (code()) {
@@ -414,9 +377,6 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
     }
 }
 
-private const val COMMENTS_PAGE_SIZE = 100
-private const val COMMENTS_PAGE_INTERVAL_MILLIS = 500L
-private const val MAX_COMMENT_PAGES = 1_000
 
 class PullRequestDetailViewModelFactory(
     private val app: CNBApplication

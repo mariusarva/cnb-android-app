@@ -23,11 +23,14 @@ import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Commit
 import top.maimaioo.cnbapp.android.data.model.Note
+import top.maimaioo.cnbapp.android.data.model.NpcRepositoryEntry
+import top.maimaioo.cnbapp.android.data.model.commentIdentity
 import top.maimaioo.cnbapp.android.data.model.PullRequestStatistics
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.format.formatLineChanges
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
+import top.maimaioo.cnbapp.android.ui.components.CommentCard
 import top.maimaioo.cnbapp.android.ui.components.FileDiffDialog
 import top.maimaioo.cnbapp.android.ui.mentions.commentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.mentions.combineCommentMentionCandidates
@@ -210,6 +213,7 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
                 2 -> PRFiles(files)
                 PR_COMMENTS_TAB_INDEX -> PRComments(
                     comments = comments,
+                    npcEntries = npcState.entries,
                     loading = commentsLoading,
                     error = commentsError,
                     submissionError = commentSubmissionError,
@@ -227,6 +231,7 @@ private const val PR_COMMENTS_TAB_INDEX = 3
 @Composable
 private fun PRComments(
     comments: List<Note>,
+    npcEntries: List<NpcRepositoryEntry>,
     loading: Boolean,
     error: String?,
     submissionError: String?,
@@ -280,8 +285,8 @@ private fun PRComments(
             }
         }
 
-        items(comments, key = { it.id }) { note ->
-            CommentCard(note, timeZone)
+        items(comments, key = { it.commentIdentity() }) { note ->
+            CommentCard(note, timeZone, npcEntries)
         }
     }
 }

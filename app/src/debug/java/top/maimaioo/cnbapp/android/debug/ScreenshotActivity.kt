@@ -71,7 +71,7 @@ import top.maimaioo.cnbapp.android.data.model.Repo
 import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.ui.format.rememberIssueTabLabel
 import top.maimaioo.cnbapp.android.ui.screens.BuildCard
-import top.maimaioo.cnbapp.android.ui.screens.CommentCard
+import top.maimaioo.cnbapp.android.ui.components.CommentCard
 import top.maimaioo.cnbapp.android.ui.screens.GroupCard
 import top.maimaioo.cnbapp.android.ui.screens.IssueRow
 import top.maimaioo.cnbapp.android.ui.screens.RepoCard

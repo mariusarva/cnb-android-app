@@ -126,7 +126,8 @@ data class Note(
     val author: User? = null,
     val created_at: String? = null,
     val updated_at: String? = null,
-    val system: Boolean = false
+    val system: Boolean = false,
+    val statuses: Map<String, List<CommentStatusGroup>> = emptyMap(),
 )
 
 /** Pull Request */

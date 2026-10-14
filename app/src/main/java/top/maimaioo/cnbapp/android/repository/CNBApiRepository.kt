@@ -265,8 +265,8 @@ class CNBApiRepository(
             }
         }
 
-    suspend fun getIssueComments(repoPath: String, number: Int): List<Note> =
-        withContext(Dispatchers.IO) { api.getIssueComments(repoPath, number) }
+    suspend fun getIssueComments(repoPath: String, number: Int, page: Int = 1, pageSize: Int = 100): List<Note> =
+        withContext(Dispatchers.IO) { api.getIssueComments(repoPath, number, page, pageSize) }
 
     suspend fun createIssueComment(repoPath: String, number: Int, body: String): Note =
         withContext(Dispatchers.IO) {

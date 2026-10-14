@@ -17,12 +17,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
-import java.util.TimeZone
 import top.maimaioo.cnbapp.android.CNBApplication
-import top.maimaioo.cnbapp.android.data.model.Note
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
+import top.maimaioo.cnbapp.android.ui.components.CommentCard
+import top.maimaioo.cnbapp.android.data.model.commentIdentity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import top.maimaioo.cnbapp.android.ui.components.IssueManagementCard
 import top.maimaioo.cnbapp.android.ui.mentions.commentMentionCandidates
 import top.maimaioo.cnbapp.android.ui.mentions.combineCommentMentionCandidates
@@ -95,6 +98,12 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
     }
     LaunchedEffect(Unit) { userMentionsViewModel.loadCurrentUser() }
     LaunchedEffect(repoPath, number) { viewModel.load(repoPath, number) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(repoPath, number, lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            viewModel.observeComments(repoPath, number)
+        }
+    }
 
     val timeZone = rememberDeviceTimeZone()
 
@@ -260,24 +269,9 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
                 }
             }
 
-            items(comments, key = { it.id }) { note ->
-                CommentCard(note, timeZone)
+            items(comments, key = { it.commentIdentity() }) { note ->
+                CommentCard(note, timeZone, npcState.entries)
             }
-        }
-    }
-}
-
-@Composable
-fun CommentCard(note: Note, timeZone: TimeZone = TimeZone.getDefault()) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            Text(
-                text = "@${note.author?.username ?: ""} · ${formatBuildTimestamp(note.created_at, timeZone).orEmpty()}",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(note.body ?: "", fontSize = 14.sp)
         }
     }
 }

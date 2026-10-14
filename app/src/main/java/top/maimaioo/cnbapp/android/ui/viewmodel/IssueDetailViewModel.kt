@@ -10,6 +10,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,9 +21,14 @@ import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Issue
 import top.maimaioo.cnbapp.android.data.model.Label
 import top.maimaioo.cnbapp.android.data.model.Note
+import top.maimaioo.cnbapp.android.data.model.commentIdentity
 import top.maimaioo.cnbapp.android.network.UpdateIssueRequest
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
 import top.maimaioo.cnbapp.android.repository.IssueMutationReadbackException
+import top.maimaioo.cnbapp.android.ui.comments.CommentRefreshPolicy
+import top.maimaioo.cnbapp.android.ui.comments.COMMENT_PAGE_SIZE
+import top.maimaioo.cnbapp.android.ui.comments.loadCommentPages
+import top.maimaioo.cnbapp.android.ui.comments.mergeCommentSnapshot
 import top.maimaioo.cnbapp.android.utils.formatIssueDate
 import top.maimaioo.cnbapp.android.utils.isValidIssueDate
 import top.maimaioo.cnbapp.android.utils.ISSUE_PRIORITIES
@@ -81,6 +88,11 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
     private var cooldownUntilMillis = 0L
     private var cooldownJob: Job? = null
     private val unconfirmedComments = mutableListOf<Note>()
+    private val commentsRefreshPolicy = CommentRefreshPolicy()
+    private var commentsLoaded = false
+    private var lastCommentPage = 0
+    private var pendingNpcPages = emptySet<Int>()
+    private var commentsObservationVersion = 0L
 
     fun load(repoPath: String, number: Int) {
         val key = selectIssue(repoPath, number)
@@ -295,8 +307,7 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
         }
         val key = issueKey(repoPath, number)
         if (activeIssueKey != key) return
-        commentsJob?.cancel()
-        ++commentsGeneration
+        cancelCommentsRequest()
         _commentsLoading.value = false
         commentSubmissionKey = key
         _commentSending.value = true
@@ -306,7 +317,7 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
                 val created = repository.createIssueComment(repoPath, number, body)
                 if (activeIssueKey == key) {
                     unconfirmedComments += created
-                    _comments.value = (_comments.value + created).distinctBy { it.id }
+                    _comments.value = (_comments.value + created).distinctBy { it.commentIdentity() }
                     onDone()
                     // 发送成功即清稿；后续读取失败只提示刷新失败，避免重复发送评论。
                     loadComments(repoPath, number, afterSending = true)
@@ -326,27 +337,63 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun loadComments(repoPath: String, number: Int, afterSending: Boolean = false) {
-        if (remainingCooldownSeconds() > 0L) {
-            _commentsError.value = if (afterSending) {
-                "评论已发送，请等待限流冷却结束后刷新查看"
-            } else {
-                cooldownMessage()
+    /** 前台刷新评论与其附带的 NPC 状态；离开详情或进入后台时停止请求。 */
+    suspend fun observeComments(repoPath: String, number: Int) {
+        val key = selectIssue(repoPath, number)
+        val observation = ++commentsObservationVersion
+        commentsRefreshPolicy.refreshOnResume()
+        try {
+            while (activeIssueKey == key && commentsObservationVersion == observation) {
+                currentCoroutineContext().ensureActive()
+                val wait = commentsRefreshPolicy.remainingDelay(automatic = true)
+                if (wait > 0L || remainingCooldownSeconds() > 0L || _commentSending.value ||
+                    commentsRefreshPolicy.automaticRefreshBlocked
+                ) {
+                    delay(maxOf(wait, 1_000L))
+                    continue
+                }
+                loadComments(repoPath, number, automatic = true)?.join()
             }
-            return
+        } finally {
+            if (activeIssueKey == key && commentsObservationVersion == observation) cancelCommentsRequest()
+        }
+    }
+
+    private fun loadComments(
+        repoPath: String,
+        number: Int,
+        afterSending: Boolean = false,
+        automatic: Boolean = false,
+    ): Job? {
+        if (remainingCooldownSeconds() > 0L || commentsRefreshPolicy.remainingDelay(automatic) > 0L) {
+            if (!automatic) _commentsError.value = if (afterSending) {
+                "评论已发送，请稍后刷新查看"
+            } else "评论暂时无法刷新，请稍后重试"
+            return null
         }
         val key = issueKey(repoPath, number)
-        commentsJob?.cancel()
+        if (commentsJob?.isActive == true) return commentsJob
         val generation = ++commentsGeneration
         _commentsLoading.value = _comments.value.isEmpty()
         _commentsError.value = null
+        commentsRefreshPolicy.requestStarted()
         commentsJob = viewModelScope.launch {
             try {
-                val loaded = repository.getIssueComments(repoPath, number)
+                val loaded = loadCommentPages(
+                    automatic = automatic || afterSending,
+                    loaded = commentsLoaded,
+                    lastPage = lastCommentPage,
+                    pendingNpcPages = pendingNpcPages,
+                    onProgress = { notes ->
+                        if (activeIssueKey == key && commentsGeneration == generation) publishComments(notes)
+                    },
+                ) { page -> repository.getIssueComments(repoPath, number, page, COMMENT_PAGE_SIZE) }
                 if (activeIssueKey == key && commentsGeneration == generation) {
-                    val confirmedIds = loaded.mapTo(hashSetOf()) { it.id }
-                    unconfirmedComments.removeAll { it.id in confirmedIds }
-                    _comments.value = (loaded + unconfirmedComments).distinctBy { it.id }
+                    publishComments(loaded.comments, replace = loaded.replace)
+                    commentsLoaded = true
+                    lastCommentPage = loaded.lastPage
+                    pendingNpcPages = loaded.pendingNpcPages
+                    commentsRefreshPolicy.requestSucceeded()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -354,6 +401,7 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
                 AppDiagnostics.record("issue", "operation_failed=true source=IssueDetailViewModel", DiagnosticLevel.WARN, error = failure)
                 if (activeIssueKey == key && commentsGeneration == generation) {
                     observeRateLimit(failure)
+                    commentsRefreshPolicy.requestFailed(failure)
                     _commentsError.value = if (afterSending) {
                         "评论已发送，但刷新评论失败，请稍后刷新查看"
                     } else {
@@ -361,9 +409,24 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
                     }
                 }
             } finally {
-                if (activeIssueKey == key && commentsGeneration == generation) _commentsLoading.value = false
+                if (activeIssueKey == key && commentsGeneration == generation) {
+                    _commentsLoading.value = false
+                    commentsJob = null
+                }
             }
         }
+        return commentsJob
+    }
+
+    private fun cancelCommentsRequest() {
+        commentsGeneration++
+        commentsJob?.cancel()
+        commentsJob = null
+        _commentsLoading.value = false
+    }
+
+    private fun publishComments(result: List<Note>, replace: Boolean = true) {
+        _comments.value = mergeCommentSnapshot(_comments.value, result, unconfirmedComments, replace)
     }
 
     fun clearError() { _error.value = null }
@@ -380,6 +443,13 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
             activeIssueKey = key
             pendingReadbackKey = null
             unconfirmedComments.clear()
+            commentsLoaded = false
+            lastCommentPage = 0
+            pendingNpcPages = emptySet()
+            commentsObservationVersion++
+            commentsRefreshPolicy.reset()
+            commentsJob = null
+            _commentsLoading.value = false
             _issue.value = null
             _comments.value = emptyList()
             _error.value = null

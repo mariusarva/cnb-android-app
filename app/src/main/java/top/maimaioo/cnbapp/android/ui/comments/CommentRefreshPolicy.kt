@@ -10,12 +10,15 @@ internal class CommentRefreshPolicy {
     private var retryAllowedAt = 0L
     private var lastRequestAt: Long? = null
     private var failureCount = 0
+    var automaticRefreshBlocked = false
+        private set
 
     fun reset() {
         nextAutomaticRefreshAt = 0L
         retryAllowedAt = 0L
         lastRequestAt = null
         failureCount = 0
+        automaticRefreshBlocked = false
     }
 
     fun refreshOnResume() {
@@ -38,12 +41,15 @@ internal class CommentRefreshPolicy {
     }
 
     fun requestSucceeded() {
+        automaticRefreshBlocked = false
         failureCount = 0
         retryAllowedAt = 0L
         nextAutomaticRefreshAt = SystemClock.elapsedRealtime() + REFRESH_INTERVAL_MILLIS
     }
 
     fun requestFailed(error: Exception) {
+        // 权限或资源终态保留手动重试入口，后台不重复发相同的失败请求。
+        automaticRefreshBlocked = error is HttpException && error.code() in listOf(401, 403, 404)
         failureCount = (failureCount + 1).coerceAtMost(5)
         val backoff = (FAILURE_RETRY_MILLIS * (1L shl (failureCount - 1)))
             .coerceAtMost(MAX_FAILURE_RETRY_MILLIS)
