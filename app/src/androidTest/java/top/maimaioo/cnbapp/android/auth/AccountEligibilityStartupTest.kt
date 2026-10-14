@@ -102,6 +102,8 @@ class AccountEligibilityStartupTest {
     @Volatile private var pullStatisticsFail = false
     private var repositoryCodeFails = false
     private var repositoryPagesEnabled = false
+    private var repositoryOverviewSecret = false
+    private var repositoryOverviewForbidden = false
     @Volatile private var repositorySecondPageFails = false
     private val repositoryRequests = CopyOnWriteArrayList<String>()
     private var extraPullRepositories = 0
@@ -127,6 +129,8 @@ class AccountEligibilityStartupTest {
         pullStatisticsFail = false
         repositoryCodeFails = false
         repositoryPagesEnabled = false
+        repositoryOverviewSecret = false
+        repositoryOverviewForbidden = false
         repositorySecondPageFails = false
         repositoryRequests.clear()
         extraPullRepositories = 0
@@ -160,7 +164,10 @@ class AccountEligibilityStartupTest {
                 "getRepo" -> {
                     check(repositoryPagesEnabled)
                     repositoryRequests += "overview"
-                    Repo(id = 1, path = arguments?.get(0) as String, name = "Repo App", visibilityLevel = "Public", default_branch = "main")
+                    if (repositoryOverviewForbidden) throw retrofit2.HttpException(Response.error<Any>(403, "denied".toResponseBody()))
+                    Repo(id = 1, path = arguments?.get(0) as String, name = "Repo App",
+                        visibilityLevel = if (repositoryOverviewSecret) "Secret" else "Public", default_branch = "main",
+                        description = "仓库信息示例", star_count = 12, fork_count = 3, license = "MIT")
                 }
                 "getBranches" -> {
                     check(repositoryPagesEnabled)
@@ -415,7 +422,7 @@ class AccountEligibilityStartupTest {
     fun repositoryTabsLoadOnDemandAndRetryTheFailedCommitPageThenOpenTagCode() {
         openRepositoryList()
         composeRule.onNodeWithText("fixture/app").performClick()
-        waitForText("Repo App")
+        waitForText("from-main.txt")
         assertEquals(0, repositoryRequests.count { it.startsWith("branches:") || it == "tags" || it.startsWith("commits:") })
         composeRule.onNodeWithText("提交").performClick()
         waitForText("提交 1")
@@ -429,8 +436,7 @@ class AccountEligibilityStartupTest {
         waitForText("提交 21")
         assertEquals(listOf("commits:main:1", "commits:main:2", "commits:main:2"), repositoryRequests.filter { it.startsWith("commits:") })
         composeRule.onNodeWithText("分支").assertDoesNotExist()
-        composeRule.onNodeWithText("概览").performClick()
-        composeRule.onNodeWithText("浏览代码").performClick()
+        composeRule.onNodeWithText("代码").performClick()
         waitForText("from-main.txt")
         assertEquals(0, repositoryRequests.count { it.startsWith("branches:") || it == "tags" })
         composeRule.onNodeWithTag("code-ref-selector").performClick()
@@ -441,7 +447,7 @@ class AccountEligibilityStartupTest {
         waitForText("from-tag.txt")
         assertTrue(repositoryRequests.contains("code:v-fixture"))
         composeRule.onNodeWithContentDescription("返回").performClick()
-        waitForText("浏览代码")
+        waitForText("显示 3 / 3 个仓库")
         assertEquals(1, repositoryRequests.count { it == "tags" })
     }
 
@@ -449,14 +455,14 @@ class AccountEligibilityStartupTest {
     fun commitBranchFilterPaginatesRefreshesAndSurvivesVersionNavigation() {
         openRepositoryList()
         composeRule.onNodeWithText("fixture/app").performClick()
-        waitForText("Repo App")
+        waitForText("from-main.txt")
         composeRule.onNodeWithText("提交").performClick()
         waitForText("提交 1")
         assertEquals(listOf("commits:main:1"), repositoryRequests.filter { it.startsWith("commits:") })
         assertEquals(0, repositoryRequests.count { it.startsWith("branches:") })
 
         val tabBounds = composeRule.onNodeWithTag("repository-tabs").fetchSemanticsNode().boundsInRoot
-        val firstTab = composeRule.onNodeWithTag("repository-tab:OVERVIEW").fetchSemanticsNode().boundsInRoot
+        val firstTab = composeRule.onNodeWithTag("repository-tab:CODE").fetchSemanticsNode().boundsInRoot
         val lastTab = composeRule.onNodeWithTag("repository-tab:PULLS").fetchSemanticsNode().boundsInRoot
         assertEquals(tabBounds.left, firstTab.left, 1f)
         assertEquals(tabBounds.right, lastTab.right, 1f)
@@ -512,11 +518,93 @@ class AccountEligibilityStartupTest {
     }
 
     @Test
+    fun repositoryInformationAndTabSwitchPreserveCodeBranchAndFileWhileRefreshReadsCurrentVersion() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("from-main.txt")
+        composeRule.onNodeWithTag("repository-tab:CODE").assertIsSelected()
+        composeRule.onNodeWithText("概览").assertDoesNotExist()
+        composeRule.onNodeWithText("浏览代码").assertDoesNotExist()
+        saveRepositoryScreenshot("repository-code.png")
+        composeRule.onNodeWithTag("code-ref-selector").performClick()
+        waitForText("搜索分支")
+        composeRule.onNodeWithTag("code-ref-search").performTextInput("mobile")
+        waitForText("feat/mobile + test")
+        composeRule.onNodeWithText("feat/mobile + test").performClick()
+        waitForText("from-mobile.txt")
+        composeRule.onNodeWithText("docs").performClick()
+        waitForText("readme.txt")
+        composeRule.onNodeWithText("readme.txt").performClick()
+        waitForText("file:feat/mobile + test:docs/readme.txt")
+        val beforeInfo = repositoryRequests.size
+        composeRule.onNodeWithContentDescription("仓库信息").performClick()
+        waitForText("仓库信息示例")
+        composeRule.onNodeWithText("许可证：MIT").assertIsDisplayed()
+        saveRepositoryScreenshot("repository-information.png")
+        assertEquals("信息面板复用已加载元数据", beforeInfo, repositoryRequests.size)
+        androidx.test.espresso.Espresso.pressBack()
+        waitForText("file:feat/mobile + test:docs/readme.txt")
+        composeRule.onNodeWithText("提交").performClick()
+        waitForText("提交 1")
+        composeRule.onNodeWithText("代码").performClick()
+        waitForText("file:feat/mobile + test:docs/readme.txt")
+        composeRule.onNodeWithTag("code-location").assertIsDisplayed()
+        assertEquals(1, repositoryRequests.count { it == "code:feat/mobile + test:docs/readme.txt" })
+        composeRule.onNodeWithContentDescription("刷新当前标签").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            repositoryRequests.count { it == "code:feat/mobile + test:docs/readme.txt" } == 2
+        }
+        waitForText("file:feat/mobile + test:docs/readme.txt")
+        composeRule.onNodeWithContentDescription("仓库信息").performClick()
+        waitForText("默认分支：main")
+        composeRule.onNodeWithContentDescription("刷新仓库信息").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { repositoryRequests.count { it == "overview" } == 2 }
+        composeRule.onNodeWithContentDescription("关闭仓库信息").performClick()
+        waitForText("file:feat/mobile + test:docs/readme.txt")
+        composeRule.onNodeWithContentDescription("仓库信息").performClick()
+        waitForText("默认分支：main")
+        composeRule.onNodeWithText("默认分支：main").performClick()
+        waitForText("from-main.txt")
+        composeRule.onNodeWithTag("repository-tab:CODE").assertIsSelected()
+        composeRule.onNodeWithText("file:feat/mobile + test:docs/readme.txt").assertDoesNotExist()
+    }
+
+    @Test
+    fun repositoryInformationPermissionFailureClearsCodeAndRetryStartsAtRoot() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("from-main.txt")
+        composeRule.onNodeWithText("docs").performClick()
+        waitForText("readme.txt")
+        composeRule.onNodeWithText("readme.txt").performClick()
+        waitForText("file:main:docs/readme.txt")
+        repositoryOverviewForbidden = true
+        composeRule.onNodeWithContentDescription("仓库信息").performClick()
+        waitForText("仓库信息示例")
+        composeRule.onNodeWithContentDescription("刷新仓库信息").performClick()
+        waitForText("无法读取，请检查登录授权与仓库访问权限")
+        composeRule.onNodeWithText("file:main:docs/readme.txt").assertDoesNotExist()
+        repositoryOverviewForbidden = false
+        composeRule.onNodeWithText("重试").performClick()
+        waitForText("from-main.txt")
+        composeRule.onNodeWithText("file:main:docs/readme.txt").assertDoesNotExist()
+        assertEquals(2, repositoryRequests.count { it == "code:main" })
+    }
+
+    @Test
+    fun secretDiscoveredInRepositoryMetadataBlocksDefaultCodeTab() {
+        openRepositoryList()
+        repositoryOverviewSecret = true
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("该仓库仅支持网页访问")
+        assertEquals(1, repositoryRequests.count { it == "overview" })
+        assertEquals(0, repositoryRequests.count { it.startsWith("code:") || it.startsWith("branches:") || it == "tags" || it.startsWith("commits:") })
+    }
+
+    @Test
     fun codeBranchSearchReadsLaterPagesAndSwitchingClearsTheOldDirectoryAndFile() {
         openRepositoryList()
         composeRule.onNodeWithText("fixture/app").performClick()
-        waitForText("默认分支：main")
-        composeRule.onNodeWithText("默认分支：main").performClick()
         waitForText("from-main.txt")
         composeRule.onNodeWithText("docs").performClick()
         waitForText("readme.txt")
@@ -540,15 +628,13 @@ class AccountEligibilityStartupTest {
         composeRule.onNodeWithContentDescription("返回").performClick()
         waitForText("from-mobile.txt")
         composeRule.onNodeWithContentDescription("返回").performClick()
-        waitForText("浏览代码")
+        waitForText("显示 3 / 3 个仓库")
     }
 
     @Test
     fun codeReadFailureHasRetryAndBackExitsOnlyTheFailedFile() {
         openRepositoryList()
         composeRule.onNodeWithText("fixture/app").performClick()
-        waitForText("浏览代码")
-        composeRule.onNodeWithText("浏览代码").performClick()
         waitForText("from-main.txt")
         repositoryCodeFails = true
         composeRule.onNodeWithText("from-main.txt").performClick()

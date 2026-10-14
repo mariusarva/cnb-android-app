@@ -18,7 +18,7 @@ import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 
 enum class RepositoryTab(val label: String) {
-    OVERVIEW("概览"), COMMITS("提交"), ISSUES("Issue"), PULLS("PR"),
+    CODE("代码"), COMMITS("提交"), ISSUES("Issue"), PULLS("PR"),
 }
 
 /** 先核实仓库访问边界，再按当前标签读取；各分页独立保留内容与错误。 */
@@ -39,7 +39,7 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
     private var generation = 0L
     private var overviewJob: Job? = null
     private var cooldownJob: Job? = null
-    private var selectedTab = RepositoryTab.OVERVIEW
+    private var selectedTab = RepositoryTab.CODE
     private var issueFilter = "open"
     private var pullFilter = "open"
     private var issuesDirty = false
@@ -116,7 +116,7 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
     private fun loadSelectedPage() {
         if (_repo.value == null || _secretRepository.value) return
         when (selectedTab) {
-            RepositoryTab.OVERVIEW -> Unit
+            RepositoryTab.CODE -> Unit
             RepositoryTab.COMMITS -> commitLoader.loadInitial()
             RepositoryTab.ISSUES -> {
                 if (issuesDirty) {
@@ -137,19 +137,22 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refresh() {
-        if (_repo.value == null || selectedTab == RepositoryTab.OVERVIEW) loadOverview(true)
+        if (_repo.value == null) loadOverview(true)
         else if (!_secretRepository.value) when (selectedTab) {
-            RepositoryTab.OVERVIEW -> Unit
+            RepositoryTab.CODE -> Unit
             RepositoryTab.COMMITS -> commitLoader.refresh()
             RepositoryTab.ISSUES -> issueLoader(issueFilter).refresh()
             RepositoryTab.PULLS -> pullLoader(pullFilter).refresh()
         }
     }
 
+    /** 仓库信息面板独立刷新元数据，不改变当前标签与筛选条件。 */
+    fun refreshInfo() = loadOverview(true)
+
     fun loadMore() {
         if (_repo.value == null || _secretRepository.value) return
         when (selectedTab) {
-            RepositoryTab.OVERVIEW -> Unit
+            RepositoryTab.CODE -> Unit
             RepositoryTab.COMMITS -> commitLoader.loadMore()
             RepositoryTab.ISSUES -> issueLoader(issueFilter).loadMore()
             RepositoryTab.PULLS -> pullLoader(pullFilter).loadMore()
@@ -158,9 +161,9 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
 
     fun retry() {
         if (_secretRepository.value) return
-        if (_repo.value == null || selectedTab == RepositoryTab.OVERVIEW) loadOverview(true)
+        if (_repo.value == null) loadOverview(true)
         else when (selectedTab) {
-            RepositoryTab.OVERVIEW -> Unit
+            RepositoryTab.CODE -> Unit
             RepositoryTab.COMMITS -> commitLoader.retry()
             RepositoryTab.ISSUES -> issueLoader(issueFilter).retry()
             RepositoryTab.PULLS -> pullLoader(pullFilter).retry()

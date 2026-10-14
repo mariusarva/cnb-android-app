@@ -3,6 +3,7 @@ package top.maimaioo.cnbapp.android.ui.screens
 import android.content.Intent
 import android.net.Uri
 import java.net.URLEncoder
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -11,6 +12,8 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -47,11 +50,14 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.*
 @Composable
 fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navController: NavController) {
     val context = LocalContext.current
-    val viewModel: RepoDetailViewModel = viewModel(factory = RepoDetailViewModelFactory(context.applicationContext as CNBApplication))
-    var selectedTab by rememberSaveable(repoPath) { mutableStateOf(RepositoryTab.OVERVIEW) }
+    val app = context.applicationContext as CNBApplication
+    val viewModel: RepoDetailViewModel = viewModel(factory = RepoDetailViewModelFactory(app))
+    val codeViewModel: CodeBrowserViewModel = viewModel(factory = CodeBrowserViewModelFactory(app))
+    var selectedTab by rememberSaveable(repoPath) { mutableStateOf(RepositoryTab.CODE) }
     var issueFilter by rememberSaveable(repoPath) { mutableStateOf("open") }
     var pullFilter by rememberSaveable(repoPath) { mutableStateOf("open") }
     var showCommitBranches by rememberSaveable(repoPath) { mutableStateOf(false) }
+    var showInfo by rememberSaveable(repoPath) { mutableStateOf(false) }
     LaunchedEffect(repoPath, isSecretRepository) { viewModel.load(repoPath, isSecretRepository) }
     LaunchedEffect(selectedTab, issueFilter, pullFilter) {
         viewModel.selectTab(selectedTab, issueFilter, pullFilter)
@@ -67,13 +73,21 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
     val overviewError by viewModel.error.collectAsState()
     val overviewCanRetry by viewModel.canRetry.collectAsState()
     val secret by viewModel.secretRepository.collectAsState()
+    val codeState by codeViewModel.state.collectAsState()
+    LaunchedEffect(repoPath, repo != null, isSecretRepository, secret, selectedTab) {
+        if (repo == null || isSecretRepository || secret) {
+            codeViewModel.clear()
+            showInfo = false
+            showCommitBranches = false
+        } else if (selectedTab == RepositoryTab.CODE) codeViewModel.open(repoPath, null, null)
+    }
     val commits by viewModel.commits.collectAsState()
     val commitRef by viewModel.commitRef.collectAsState()
     val branches by viewModel.branches.collectAsState()
     val issues by viewModel.issues(issueFilter).collectAsState()
     val pulls by viewModel.pulls(pullFilter).collectAsState()
     val activePage = when (selectedTab) {
-        RepositoryTab.OVERVIEW -> null
+        RepositoryTab.CODE -> null
         RepositoryTab.COMMITS -> commits
         RepositoryTab.ISSUES -> issues
         RepositoryTab.PULLS -> pulls
@@ -81,17 +95,32 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
     val scrollStates = rememberSaveableStateHolder()
     val timeZone = rememberDeviceTimeZone()
     val openCode: (String?) -> Unit = { ref -> navController.navigate(Routes.codeBrowser(repoPath, ref)) }
+    val exit: () -> Unit = { navController.popBackStack() }
+    val onBack: () -> Unit = {
+        if (showInfo) showInfo = false
+        else if (repo == null || selectedTab != RepositoryTab.CODE || isSecretRepository || secret || !codeViewModel.navigateBack()) exit()
+    }
+    BackHandler(onBack = onBack)
 
     Scaffold(topBar = {
         TopAppBar(title = { Text(repoPath, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            navigationIcon = { IconButton(onClick = { navController.popBackStack() }) {
+            navigationIcon = { IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
             } },
             actions = {
-                if (!isSecretRepository && !secret) IconButton(onClick = viewModel::refresh,
-                    enabled = if (repo == null || activePage == null) !overviewLoading && overviewCanRetry
-                    else !activePage.loading && activePage.canRetry) {
-                    Icon(Icons.Default.Refresh, contentDescription = "刷新当前标签")
+                if (!isSecretRepository && !secret) {
+                    IconButton(onClick = {
+                        if (repo != null && selectedTab == RepositoryTab.CODE) codeViewModel.refresh() else viewModel.refresh()
+                    }, enabled = when {
+                        repo == null -> !overviewLoading && overviewCanRetry
+                        selectedTab == RepositoryTab.CODE -> !codeState.loading && codeState.canRetry
+                        else -> activePage?.let { !it.loading && it.canRetry } == true
+                    }) {
+                        Icon(Icons.Default.Refresh, contentDescription = "刷新当前标签")
+                    }
+                    IconButton(onClick = { showInfo = true }, enabled = repo != null) {
+                        Icon(Icons.Default.Info, contentDescription = "仓库信息")
+                    }
                 }
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primary,
@@ -131,9 +160,7 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
                 }
                 scrollStates.SaveableStateProvider(scrollKey) {
                     when (selectedTab) {
-                        RepositoryTab.OVERVIEW -> RepositoryOverview(repo!!, overviewLoading, overviewError, overviewCanRetry,
-                            viewModel::retry, { openCode(repo?.default_branch) },
-                            { path -> navController.navigate(Routes.repoDetail(path)) })
+                        RepositoryTab.CODE -> CodeBrowserContent(repoPath, codeViewModel, exit)
                         RepositoryTab.COMMITS -> RepositoryPagedList(commits, "暂无提交", Commit::id, viewModel::loadMore, viewModel::retry) { commit ->
                             Card(modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -171,6 +198,31 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
                     }
                 }
             }
+        }
+    }
+    if (showInfo && repo != null && !isSecretRepository && !secret) {
+        ModalBottomSheet(onDismissRequest = { showInfo = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("仓库信息", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                IconButton(onClick = viewModel::refreshInfo, enabled = !overviewLoading && overviewCanRetry) {
+                    Icon(Icons.Default.Refresh, contentDescription = "刷新仓库信息")
+                }
+                IconButton(onClick = { showInfo = false }) {
+                    Icon(Icons.Default.Close, contentDescription = "关闭仓库信息")
+                }
+            }
+            RepositoryInformation(repo!!, overviewLoading, overviewError, overviewCanRetry,
+                viewModel::refreshInfo, {
+                    repo?.default_branch?.let { branch ->
+                        if (codeState.ref == branch) codeViewModel.loadDir(null) else codeViewModel.selectRef(branch)
+                    }
+                    selectedTab = RepositoryTab.CODE
+                    showInfo = false
+                }, { path ->
+                    showInfo = false
+                    navController.navigate(Routes.repoDetail(path))
+                }, Modifier.fillMaxWidth().weight(1f, fill = false))
         }
     }
     if (showCommitBranches && selectedTab == RepositoryTab.COMMITS && repo != null && !isSecretRepository && !secret) {
@@ -213,10 +265,10 @@ private fun <T> RepositoryPagedList(state: RepositoryPageState<T>, emptyText: St
 }
 
 @Composable
-private fun RepositoryOverview(repo: Repo, loading: Boolean, error: String?, canRetry: Boolean,
-    onRetry: () -> Unit, onCode: () -> Unit, onUpstream: (String) -> Unit) {
+private fun RepositoryInformation(repo: Repo, loading: Boolean, error: String?, canRetry: Boolean,
+    onRetry: () -> Unit, onCode: () -> Unit, onUpstream: (String) -> Unit, modifier: Modifier = Modifier) {
     val timeZone = rememberDeviceTimeZone()
-    LazyColumn(modifier = Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(16.dp),
+    LazyColumn(modifier = modifier, state = rememberLazyListState(), contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (loading) item("loading") { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
         error?.let { item("error") { RepositoryFeedback(it, !loading && canRetry, onRetry) } }
@@ -238,7 +290,6 @@ private fun RepositoryOverview(repo: Repo, loading: Boolean, error: String?, can
                 }
             }
         }
-        item("code") { Button(onClick = onCode, modifier = Modifier.fillMaxWidth()) { Text("浏览代码") } }
         repo.forkedFromRepo?.path?.takeIf(String::isNotBlank)?.let { path ->
             item("upstream") { OutlinedButton(onClick = { onUpstream(path) }, modifier = Modifier.fillMaxWidth()) { Text("上游仓库：$path") } }
         }

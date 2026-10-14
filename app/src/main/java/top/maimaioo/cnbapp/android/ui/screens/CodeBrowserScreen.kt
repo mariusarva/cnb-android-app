@@ -46,10 +46,6 @@ fun CodeBrowserScreen(repoPath: String, ref: String, path: String, navController
         viewModel.open(repoPath, ref.ifBlank { null }, path.takeIf(String::isNotBlank))
     }
     val state by viewModel.state.collectAsState()
-    val branches by viewModel.branches.collectAsState()
-    val tags by viewModel.tags.collectAsState()
-    var showRefs by rememberSaveable(repoPath) { mutableStateOf(false) }
-    val scrollStates = rememberSaveableStateHolder()
     val onBack: () -> Unit = { if (!viewModel.navigateBack()) navController.popBackStack() }
     BackHandler(onBack = onBack)
 
@@ -61,39 +57,53 @@ fun CodeBrowserScreen(repoPath: String, ref: String, path: String, navController
             } },
         )
     }) { padding ->
-        if (state.secret) {
-            SecretRepositoryNotice(repoPath, Modifier.fillMaxSize().padding(padding),
-                onOpenInBrowser = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(secretRepositoryWebUrl(repoPath)))) },
-                onBack = { navController.popBackStack() })
-        } else Column(Modifier.fillMaxSize().padding(padding)) {
-            RepositoryRefSelector(state.ref, state.ready && state.canRetry, { showRefs = true },
-                testTagPrefix = "code-ref", description = "切换分支或标签")
-            if (state.directory.isNotBlank()) Text(state.directory, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            HorizontalDivider()
-            Box(Modifier.fillMaxSize()) {
-                when {
-                    state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
-                    state.error != null -> Box(Modifier.align(Alignment.Center).padding(24.dp)) {
-                        RepositoryFeedback(state.error.orEmpty(), state.canRetry, viewModel::retry)
-                    }
-                    state.content != null -> scrollStates.SaveableStateProvider("file:$repoPath:${state.ref}:${state.file}") {
-                        LazyColumn(modifier = Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(16.dp)) {
-                            items(state.content.orEmpty().lines()) { line ->
-                                Text(line, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
-                            }
+        CodeBrowserContent(repoPath, viewModel, { navController.popBackStack() }, Modifier.padding(padding))
+    }
+}
+
+/** 仓库代码标签与提交版本页共用内容，导航和顶栏由各自入口负责。 */
+@Composable
+internal fun CodeBrowserContent(repoPath: String, viewModel: CodeBrowserViewModel, onExit: () -> Unit,
+    modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val state by viewModel.state.collectAsState()
+    val branches by viewModel.branches.collectAsState()
+    val tags by viewModel.tags.collectAsState()
+    var showRefs by rememberSaveable(repoPath) { mutableStateOf(false) }
+    val scrollStates = rememberSaveableStateHolder()
+    if (state.secret) {
+        SecretRepositoryNotice(repoPath, modifier.fillMaxSize(),
+            onOpenInBrowser = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(secretRepositoryWebUrl(repoPath)))) },
+            onBack = onExit)
+    } else Column(modifier.fillMaxSize()) {
+        RepositoryRefSelector(state.ref, state.ready && state.canRetry, { showRefs = true },
+            testTagPrefix = "code-ref", description = "切换分支或标签")
+        val location = state.file ?: state.directory
+        if (location.isNotBlank()) Text(location, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("code-location"),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        HorizontalDivider()
+        Box(Modifier.fillMaxSize()) {
+            when {
+                state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                state.error != null -> Box(Modifier.align(Alignment.Center).padding(24.dp)) {
+                    RepositoryFeedback(state.error.orEmpty(), state.canRetry, viewModel::retry)
+                }
+                state.content != null -> scrollStates.SaveableStateProvider("file:$repoPath:${state.ref}:${state.file}") {
+                    LazyColumn(modifier = Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(16.dp)) {
+                        items(state.content.orEmpty().lines()) { line ->
+                            Text(line, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                         }
                     }
-                    state.ready && state.items.isEmpty() -> Text("此目录为空", modifier = Modifier.align(Alignment.Center),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    else -> scrollStates.SaveableStateProvider("directory:$repoPath:${state.ref}:${state.directory}") {
-                        LazyColumn(modifier = Modifier.fillMaxSize().testTag("code-directory"), state = rememberLazyListState(),
-                            contentPadding = PaddingValues(vertical = 8.dp)) {
-                            items(state.items.distinctBy(ContentItem::path).sortedBy { if (it.isDirectory) 0 else 1 }, key = ContentItem::path) { item ->
-                                DirectoryItem(item) {
-                                    if (item.isDirectory) viewModel.loadDir(item.path) else viewModel.loadFile(item.path)
-                                }
+                }
+                state.ready && state.items.isEmpty() -> Text("此目录为空", modifier = Modifier.align(Alignment.Center),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> scrollStates.SaveableStateProvider("directory:$repoPath:${state.ref}:${state.directory}") {
+                    LazyColumn(modifier = Modifier.fillMaxSize().testTag("code-directory"), state = rememberLazyListState(),
+                        contentPadding = PaddingValues(vertical = 8.dp)) {
+                        items(state.items.distinctBy(ContentItem::path).sortedBy { if (it.isDirectory) 0 else 1 }, key = ContentItem::path) { item ->
+                            DirectoryItem(item) {
+                                if (item.isDirectory) viewModel.loadDir(item.path) else viewModel.loadFile(item.path)
                             }
                         }
                     }

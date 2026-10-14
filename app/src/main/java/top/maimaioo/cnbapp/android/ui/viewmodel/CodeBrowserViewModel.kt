@@ -54,16 +54,25 @@ class CodeBrowserViewModel(private val repository: CNBApiRepository) : ViewModel
     /** 路由只用于首次打开，重组和返回后保留用户已经选择的分支与目录。 */
     fun open(repoPath: String, ref: String?, path: String?) {
         if (currentRepoPath == repoPath) return
-        cancelRequest()
-        cooldownJob?.cancel()
-        branchLoader.clear()
-        tagLoader.clear()
-        directoryCache.clear()
+        clear()
         currentRepoPath = repoPath
         initialRef = ref
         initialPath = path
         mutableState.value = CodeBrowserState(ref = ref, directory = path.orEmpty())
         loadRepository()
+    }
+
+    /** 元数据失去访问权限或识别为 Secret 时，取消代码读取并清空旧内容。 */
+    fun clear() {
+        cancelRequest()
+        cooldownJob?.cancel()
+        branchLoader.clear()
+        tagLoader.clear()
+        directoryCache.clear()
+        currentRepoPath = null
+        initialRef = null
+        initialPath = null
+        mutableState.value = CodeBrowserState()
     }
 
     private fun loadRepository() {
@@ -140,6 +149,13 @@ class CodeBrowserViewModel(private val repository: CNBApiRepository) : ViewModel
 
     fun retry() {
         if (state.value.loading || !state.value.canRetry || state.value.secret) return
+        if (!state.value.ready) loadRepository() else readContent()
+    }
+
+    /** 刷新当前分支下的文件或目录，并让返回时重新读取已变动的目录。 */
+    fun refresh() {
+        if (state.value.loading || !state.value.canRetry || state.value.secret) return
+        directoryCache.clear()
         if (!state.value.ready) loadRepository() else readContent()
     }
 
