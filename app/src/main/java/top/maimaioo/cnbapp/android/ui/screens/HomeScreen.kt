@@ -9,11 +9,14 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Adjust
 import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
@@ -28,6 +31,7 @@ import top.maimaioo.cnbapp.android.data.local.HomeLayout
 import top.maimaioo.cnbapp.android.data.model.Build
 import top.maimaioo.cnbapp.android.data.model.Repo
 import top.maimaioo.cnbapp.android.repository.HomeProjectState
+import top.maimaioo.cnbapp.android.repository.homeIssueLabel
 import top.maimaioo.cnbapp.android.repository.homePullLabel
 import top.maimaioo.cnbapp.android.repository.isActiveBuildStatus
 import top.maimaioo.cnbapp.android.ui.components.RepositoryPinButton
@@ -66,6 +70,7 @@ fun HomeScreen(navController: NavController, authViewModel: AuthViewModel, workb
         onUnpin = { workbench.setPinned(it, false) },
         onOpenRepo = { navController.navigate(Routes.repoDetail(it.path, it.isSecretRepository)) },
         onBuild = { repo, build -> navController.navigate(Routes.buildDetail(repo.path, build.sn)) },
+        onIssues = { navController.navigate(Routes.repoDetail(it.path, it.isSecretRepository, openIssues = true)) },
         onPulls = { navController.navigate(Routes.repoDetail(it.path, it.isSecretRepository, openPulls = true)) },
         onRetry = workbench::retry,
         onOrganizations = { navController.navigate(Routes.MY_GROUPS) },
@@ -77,7 +82,7 @@ internal fun HomeContent(
     pinned: List<Repo>, projects: Map<String, HomeProjectState>, layout: HomeLayout,
     accountMessage: String? = null,
     onOrder: (List<String>) -> Unit, onUnpin: (Repo) -> Unit, onOpenRepo: (Repo) -> Unit,
-    onBuild: (Repo, Build) -> Unit, onPulls: (Repo) -> Unit, onRetry: (Repo) -> Unit,
+    onBuild: (Repo, Build) -> Unit, onIssues: (Repo) -> Unit, onPulls: (Repo) -> Unit, onRetry: (Repo) -> Unit,
     onOrganizations: () -> Unit,
 ) {
     SortableProjectList(repos = pinned, title = "常用项目", onOrder = onOrder, bottomAlignedFooter = true,
@@ -125,10 +130,11 @@ internal fun HomeContent(
                 else -> {
                     if (layout == HomeLayout.CARDS) HorizontalDivider(Modifier.padding(top = 6.dp, bottom = 4.dp))
                     val build = state.build.value
+                    val buildResult = homeBuildResult(build?.status)
                     HomeSummaryRow(
                         when {
                             build == null || isActiveBuildStatus(build.status) -> Icons.Default.History
-                            build.status.lowercase(java.util.Locale.ROOT) in setOf("success", "passed", "ok") -> Icons.Default.CheckCircleOutline
+                            buildResult == HomeBuildResult.SUCCESS -> Icons.Default.CheckCircleOutline
                             else -> Icons.Default.ErrorOutline
                         },
                         when {
@@ -139,7 +145,20 @@ internal fun HomeContent(
                         },
                         enabled = state.build.error != null || build?.sn?.isNotBlank() == true,
                         trailing = build?.displayTime?.let { formatHomeBuildTime(it) },
+                        contentColor = when {
+                            state.build.loading || state.build.error != null -> MaterialTheme.colorScheme.onSurface
+                            buildResult == HomeBuildResult.SUCCESS -> if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFF81C784) else Color(0xFF2E7D32)
+                            buildResult == HomeBuildResult.FAILURE -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
                     ) { if (state.build.error != null) onRetry(pinnedRepo) else if (build != null) onBuild(repo, build) }
+                    HomeSummaryRow(Icons.Default.Adjust,
+                        when {
+                            state.issues.loading -> "正在加载 Issue…"
+                            state.issues.error != null -> state.issues.error
+                            else -> homeIssueLabel(state.issues.value.orEmpty())
+                        }, enabled = !state.issues.loading,
+                    ) { if (state.issues.error != null) onRetry(pinnedRepo) else onIssues(repo) }
                     HomeSummaryRow(Icons.AutoMirrored.Filled.CallMerge,
                         when {
                             state.pulls.loading -> "正在加载 PR…"
@@ -164,21 +183,33 @@ internal fun HomeContent(
 }
 
 @Composable
-private fun HomeSummaryRow(icon: ImageVector, label: String, enabled: Boolean = false, trailing: String? = null, onClick: () -> Unit) {
+private fun HomeSummaryRow(
+    icon: ImageVector, label: String, enabled: Boolean = false, trailing: String? = null,
+    contentColor: Color? = null, onClick: () -> Unit,
+) {
     Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = enabled, onClick = onClick).padding(vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+        Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp), tint = contentColor ?: MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+            color = contentColor ?: MaterialTheme.colorScheme.onSurface)
         if (trailing != null) Text(trailing, style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(max = 110.dp))
     }
 }
 
-internal fun homeBuildLabel(status: String): String = when (status.lowercase(java.util.Locale.ROOT)) {
-    "success", "passed", "ok" -> "构建通过"
-    "failed", "failure", "error", "timeout", "timed_out" -> "构建失败"
-    "cancelled", "canceled", "cancel", "stopped", "terminated" -> "构建已取消"
-    "skipped" -> "构建已跳过"
+private enum class HomeBuildResult { SUCCESS, FAILURE, OTHER }
+
+private fun homeBuildResult(status: String?): HomeBuildResult = when (status?.lowercase(java.util.Locale.ROOT)) {
+    "success", "passed", "ok" -> HomeBuildResult.SUCCESS
+    "failed", "failure", "error", "timeout", "timed_out" -> HomeBuildResult.FAILURE
+    else -> HomeBuildResult.OTHER
+}
+
+internal fun homeBuildLabel(status: String): String = when {
+    homeBuildResult(status) == HomeBuildResult.SUCCESS -> "构建通过"
+    homeBuildResult(status) == HomeBuildResult.FAILURE -> "构建失败"
+    status.lowercase(java.util.Locale.ROOT) in setOf("cancelled", "canceled", "cancel", "stopped", "terminated") -> "构建已取消"
+    status.equals("skipped", ignoreCase = true) -> "构建已跳过"
     else -> if (isActiveBuildStatus(status)) "构建进行中" else "构建状态：${status.ifBlank { "未知" }}"
 }
 

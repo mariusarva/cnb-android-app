@@ -290,6 +290,14 @@ class AccountEligibilityStartupTest {
                         title = if (state == "open") "开启 Issue 回归" else "关闭 Issue 回归",
                         repo = RepoInfo(path = "fixture/upstream")))
                 } else emptyList<Issue>()
+                "getIssues" -> {
+                    checkNotNull(arguments)
+                    repositoryRequests += "issues:${arguments[0]}"
+                    if (workbenchFixtureEnabled && arguments[0] == "fixture/app" &&
+                        arguments[1] == "open" && arguments[4] == 1) {
+                        listOf(Issue(number = "7", title = "首页开放 Issue", state = "open", repo = RepoInfo(path = "fixture/app")))
+                    } else emptyList<Issue>()
+                }
                 "getPull" -> {
                     check(crossRepoPullEnabled)
                     checkNotNull(arguments)
@@ -607,10 +615,40 @@ class AccountEligibilityStartupTest {
         composeRule.onNodeWithTag("pinned-project:fixture/private").assertDoesNotExist()
         composeRule.onNodeWithText("撤销").performClick()
         composeRule.onNodeWithTag("pinned-project:fixture/private").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("pinned-project-list").performScrollToNode(hasText("1 个开放 Issue"))
+        composeRule.onNodeWithText("1 个开放 Issue").performClick()
+        composeRule.onNodeWithTag("repository-tab:ISSUES").assertIsSelected()
+        waitForText("首页开放 Issue")
+        composeRule.onNodeWithContentDescription("返回").performClick()
         composeRule.onNodeWithTag("pinned-project-list").performScrollToNode(hasText("1 个开放 PR"))
         composeRule.onNodeWithText("1 个开放 PR").performClick()
         composeRule.onNodeWithTag("repository-tab:PULLS").assertIsSelected()
         waitForText("首页开放 PR")
+    }
+
+    @Test
+    fun pinNoticeDisappearsAutomaticallyAndUnpinStillSupportsUndo() {
+        workbenchFixtureEnabled = true
+        openRepositoryList()
+        composeRule.onNodeWithContentDescription("钉住 Repo App").performClick()
+        waitForText("已钉住到首页")
+        composeRule.waitUntil(10_000L) {
+            composeRule.onAllNodesWithText("已钉住到首页").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithText("首页").performClick()
+        waitForText("1 个开放 Issue")
+        composeRule.onNodeWithContentDescription("解除钉住 Repo App").performClick()
+        waitForText("已解除钉住")
+        composeRule.onNodeWithTag("pinned-project:fixture/app").assertDoesNotExist()
+        composeRule.onNodeWithText("撤销").performClick()
+        composeRule.onNodeWithTag("pinned-project:fixture/app").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("解除钉住 Repo App").performClick()
+        waitForText("已解除钉住")
+        composeRule.waitUntil(10_000L) {
+            composeRule.onAllNodesWithText("已解除钉住").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithText("暂无钉住的仓库").assertIsDisplayed()
+        composeRule.onNodeWithText("撤销").assertDoesNotExist()
     }
 
     @Test
@@ -622,7 +660,7 @@ class AccountEligibilityStartupTest {
         authorize("a")
         launchActivity()
         waitForText("密钥仓库 · 请在网页查看")
-        assertFalse(repositoryRequests.any { it == "overview" || it.startsWith("home-build:") })
+        assertFalse(repositoryRequests.any { it == "overview" || it.startsWith("home-build:") || it.startsWith("issues:") })
         composeRule.onNodeWithText("我的组织").performClick()
         waitForText("Fixture Organization")
         composeRule.onNodeWithText("协作开发组织描述").assertIsDisplayed()

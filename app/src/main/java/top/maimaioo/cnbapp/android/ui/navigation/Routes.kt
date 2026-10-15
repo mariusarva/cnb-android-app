@@ -24,8 +24,12 @@ object Routes {
     const val HOME_PROJECTS = "settings/home-projects"
     const val MY_GROUPS = "my-groups"
 
-    fun repoDetail(repoPath: String, isSecretRepository: Boolean = false, openPulls: Boolean = false): String =
-        "repo/${encode(repoPath)}?secret=$isSecretRepository" + if (openPulls) "&tab=pulls" else ""
+    fun repoDetail(repoPath: String, isSecretRepository: Boolean = false, openPulls: Boolean = false, openIssues: Boolean = false): String =
+        "repo/${encode(repoPath)}?secret=$isSecretRepository" + when {
+            openIssues -> "&tab=issues"
+            openPulls -> "&tab=pulls"
+            else -> ""
+        }
 
     fun groupRepos(groupPath: String): String = "group/${encode(groupPath)}"
 

@@ -21,6 +21,7 @@ import org.junit.runner.RunWith
 import top.maimaioo.cnbapp.android.data.local.HomeLayout
 import top.maimaioo.cnbapp.android.data.model.Repo
 import top.maimaioo.cnbapp.android.repository.HomeProjectState
+import top.maimaioo.cnbapp.android.repository.HomeSummary
 import top.maimaioo.cnbapp.android.ui.theme.CNBTheme
 
 @RunWith(AndroidJUnit4::class)
@@ -39,7 +40,7 @@ class HomeScreenLayoutTest {
                     HomeContent(pinned.value, pinned.value.associate { it.path to HomeProjectState(it, loading = false) }, layout.value,
                         onOrder = { paths -> pinned.value = paths.map { path -> pinned.value.first { it.path == path } } },
                         onUnpin = { repo -> pinned.value = pinned.value.filterNot { it.path == repo.path } },
-                        onOpenRepo = { opened++ }, onBuild = { _, _ -> }, onPulls = {}, onRetry = {}, onOrganizations = {})
+                        onOpenRepo = { opened++ }, onBuild = { _, _ -> }, onIssues = {}, onPulls = {}, onRetry = {}, onOrganizations = {})
                 }
             }
         }
@@ -63,7 +64,7 @@ class HomeScreenLayoutTest {
         composeRule.setContent {
             CNBTheme {
                 HomeContent(emptyList(), emptyMap(), HomeLayout.CARDS, onOrder = {}, onUnpin = {}, onOpenRepo = {},
-                    onBuild = { _, _ -> }, onPulls = {}, onRetry = {}, onOrganizations = { organizations++ })
+                    onBuild = { _, _ -> }, onIssues = {}, onPulls = {}, onRetry = {}, onOrganizations = { organizations++ })
             }
         }
         composeRule.onNodeWithText("暂无钉住的仓库").assertIsDisplayed()
@@ -73,6 +74,30 @@ class HomeScreenLayoutTest {
         composeRule.runOnIdle { assertEquals(1, organizations) }
     }
 
+    @Test fun noBuildKeepsNeutralRowAndIssueFailureDoesNotBlockPullNavigation() {
+        val state = mutableStateOf(HomeProjectState(first, loading = false))
+        val layout = mutableStateOf(HomeLayout.CARDS)
+        var issues = 0
+        var pulls = 0
+        var retries = 0
+        composeRule.setContent {
+            CNBTheme {
+                HomeContent(listOf(first), mapOf(first.path to state.value), layout.value,
+                    onOrder = {}, onUnpin = {}, onOpenRepo = {}, onBuild = { _, _ -> error("空构建不可点击") },
+                    onIssues = { issues++ }, onPulls = { pulls++ }, onRetry = { retries++ }, onOrganizations = {})
+            }
+        }
+        HomeLayout.entries.forEach { selected ->
+            composeRule.runOnIdle { layout.value = selected; state.value = HomeProjectState(first, loading = false) }
+            composeRule.onNodeWithText("暂无构建").assertIsDisplayed().assertIsNotEnabled()
+            composeRule.onNodeWithText("暂无开放 Issue").performClick()
+            composeRule.runOnIdle { state.value = state.value.copy(issues = HomeSummary(error = "Issue 暂不可用，点击重试")) }
+            composeRule.onNodeWithText("Issue 暂不可用，点击重试").performClick()
+            composeRule.onNodeWithText("暂无开放 PR").performClick()
+        }
+        composeRule.runOnIdle { assertEquals(2, issues); assertEquals(2, pulls); assertEquals(2, retries) }
+    }
+
     @Test fun largeFontAndLongRepositoryNameKeepPinAndOrganizationReachable() {
         val repo = first.copy(name = "很长的仓库名称-android-client-and-service", path = "organization/long-team/android-client-and-service")
         composeRule.setContent {
@@ -80,7 +105,7 @@ class HomeScreenLayoutTest {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
                     Box(Modifier.size(320.dp, 420.dp)) {
                         HomeContent(listOf(repo), mapOf(repo.path to HomeProjectState(repo, loading = false)), HomeLayout.COMPACT,
-                            onOrder = {}, onUnpin = {}, onOpenRepo = {}, onBuild = { _, _ -> }, onPulls = {}, onRetry = {}, onOrganizations = {})
+                            onOrder = {}, onUnpin = {}, onOpenRepo = {}, onBuild = { _, _ -> }, onIssues = {}, onPulls = {}, onRetry = {}, onOrganizations = {})
                     }
                 }
             }
@@ -98,7 +123,7 @@ class HomeScreenLayoutTest {
             CNBTheme {
                 Box(Modifier.size(320.dp, 600.dp).testTag("home-viewport")) {
                     HomeContent(pinned.value, pinned.value.associate { it.path to HomeProjectState(it, loading = false) }, layout.value,
-                        onOrder = {}, onUnpin = {}, onOpenRepo = {}, onBuild = { _, _ -> }, onPulls = {}, onRetry = {}, onOrganizations = {})
+                        onOrder = {}, onUnpin = {}, onOpenRepo = {}, onBuild = { _, _ -> }, onIssues = {}, onPulls = {}, onRetry = {}, onOrganizations = {})
                 }
             }
         }
@@ -124,7 +149,7 @@ class HomeScreenLayoutTest {
             CNBTheme {
                 Box(Modifier.size(320.dp, 420.dp)) {
                     HomeContent(repos, repos.associate { it.path to HomeProjectState(it, loading = false) }, layout.value,
-                        onOrder = {}, onUnpin = {}, onOpenRepo = {}, onBuild = { _, _ -> }, onPulls = {}, onRetry = {}, onOrganizations = {})
+                        onOrder = {}, onUnpin = {}, onOpenRepo = {}, onBuild = { _, _ -> }, onIssues = {}, onPulls = {}, onRetry = {}, onOrganizations = {})
                 }
             }
         }

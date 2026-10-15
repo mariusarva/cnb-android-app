@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.ui.Modifier
@@ -136,7 +137,10 @@ private fun CNBAccountGraph(
     LaunchedEffect(workbench) {
         workbench.notices.collectLatest { notice ->
             snackbar.currentSnackbarData?.dismiss()
-            if (snackbar.showSnackbar(if (notice.pinned) "已钉住到首页" else "已解除钉住", actionLabel = "撤销") == SnackbarResult.ActionPerformed) {
+            if (snackbar.showSnackbar(
+                if (notice.pinned) "已钉住到首页" else "已解除钉住",
+                actionLabel = "撤销", duration = SnackbarDuration.Short,
+            ) == SnackbarResult.ActionPerformed) {
                 workbench.undoPin(notice)
             }
         }
@@ -252,7 +256,10 @@ private fun CNBAccountGraph(
             val repoPath = entry.arguments?.getString("repoPath").orEmpty()
             val isSecretRepository = entry.arguments?.getBoolean("secret") ?: false
             val openPulls = entry.arguments?.getString("tab") == "pulls"
-            AccountBusinessContent(targetRoute, gate) { RepoDetailScreen(repoPath, isSecretRepository, navController, openPulls) }
+            val openIssues = entry.arguments?.getString("tab") == "issues"
+            AccountBusinessContent(targetRoute, gate) {
+                RepoDetailScreen(repoPath, isSecretRepository, navController, openPulls = openPulls, openIssues = openIssues)
+            }
         }
         composable(
             Routes.GROUP_REPOS,

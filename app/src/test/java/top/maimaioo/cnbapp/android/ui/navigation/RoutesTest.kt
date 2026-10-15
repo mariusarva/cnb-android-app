@@ -10,6 +10,7 @@ class RoutesTest {
         assertEquals("repo/org%2Frepo?secret=false", Routes.repoDetail("org/repo"))
         assertEquals("repo/org%2Frepo?secret=true", Routes.repoDetail("org/repo", isSecretRepository = true))
         assertEquals("repo/org%2Frepo?secret=false&tab=pulls", Routes.repoDetail("org/repo", openPulls = true))
+        assertEquals("repo/org%2Frepo?secret=false&tab=issues", Routes.repoDetail("org/repo", openIssues = true))
     }
 
     @Test
