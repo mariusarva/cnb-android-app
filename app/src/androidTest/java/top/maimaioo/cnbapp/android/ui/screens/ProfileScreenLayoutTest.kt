@@ -35,7 +35,7 @@ class ProfileScreenLayoutTest {
                 Box(Modifier.size(width = 320.dp, height = 420.dp)) {
                     ProfileContent(
                         user = profile, loading = false, isLoggedIn = true, error = null,
-                        onRetry = {}, onLogout = {}, onOpenUpdates = {}, onOpenDiagnostics = {},
+                        onRetry = {}, onLogout = {},
                     )
                 }
             }
@@ -52,8 +52,6 @@ class ProfileScreenLayoutTest {
 
     @Test
     fun largeFontAndLongBioStillAllowAllSettingsAndLogout() {
-        var updates = 0
-        var diagnostics = 0
         var logouts = 0
         var settings = 0
         composeRule.setContent {
@@ -64,7 +62,6 @@ class ProfileScreenLayoutTest {
                             user = profile.copy(bio = List(8) { "较长的个人简介用于验证换行后仍能访问页面底部。" }.joinToString("\n")),
                             loading = false, isLoggedIn = true, error = null,
                             onRetry = {}, onLogout = { logouts++ },
-                            onOpenUpdates = { updates++ }, onOpenDiagnostics = { diagnostics++ },
                             onOpenSettings = { settings++ },
                         )
                     }
@@ -72,12 +69,10 @@ class ProfileScreenLayoutTest {
             }
         }
         composeRule.onNodeWithText("设置").performScrollTo().assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("应用更新").performScrollTo().assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("诊断日志").performScrollTo().assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("应用更新").assertDoesNotExist()
+        composeRule.onNodeWithText("诊断日志").assertDoesNotExist()
         composeRule.onNodeWithText("退出登录").performScrollTo().assertIsDisplayed().performClick()
         composeRule.runOnIdle {
-            assertEquals(1, updates)
-            assertEquals(1, diagnostics)
             assertEquals(1, logouts)
             assertEquals(1, settings)
         }
@@ -94,7 +89,6 @@ class ProfileScreenLayoutTest {
                     ProfileContent(
                         user = null, loading = false, isLoggedIn = true, error = "资料暂不可用",
                         onRetry = { retries++ }, onLogout = { logouts++ },
-                        onOpenUpdates = {}, onOpenDiagnostics = null,
                     )
                 }
             }

@@ -6,12 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Logout
-import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.ui.platform.LocalContext
-import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
-import top.maimaioo.cnbapp.android.diagnostics.openDiagnostics
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -34,7 +29,6 @@ import top.maimaioo.cnbapp.android.ui.components.cnbUserAvatarUrl
  */
 @Composable
 fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
-    val context = LocalContext.current
     val user by authViewModel.currentUser.collectAsState()
     val loading by authViewModel.loading.collectAsState()
     val isLoggedIn by authViewModel.isLoggedIn.collectAsState()
@@ -47,8 +41,6 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
         error = error,
         onRetry = authViewModel::loadCurrentUser,
         onLogout = authViewModel::logout,
-        onOpenUpdates = { navController.navigate(Routes.UPDATE) },
-        onOpenDiagnostics = if (AppDiagnostics.enabled) ({ openDiagnostics(context) }) else null,
         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
     )
 }
@@ -62,8 +54,6 @@ internal fun ProfileContent(
     error: String?,
     onRetry: () -> Unit,
     onLogout: () -> Unit,
-    onOpenUpdates: () -> Unit,
-    onOpenDiagnostics: (() -> Unit)?,
     modifier: Modifier = Modifier,
     onOpenSettings: () -> Unit = {},
 ) {
@@ -178,24 +168,6 @@ internal fun ProfileContent(
             headlineContent = { Text("设置") },
             leadingContent = { Icon(Icons.Filled.Settings, contentDescription = null) },
         )
-
-        ListItem(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable(onClick = onOpenUpdates),
-            headlineContent = { Text("应用更新") },
-            supportingContent = { Text("检查 Release，或验证账号资格获取 Alpha") },
-            leadingContent = { Icon(Icons.Filled.SystemUpdate, contentDescription = null) },
-        )
-
-        if (onOpenDiagnostics != null) {
-            ListItem(
-                modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenDiagnostics),
-                headlineContent = { Text("诊断日志") },
-                supportingContent = { Text("查看、筛选并导出日志") },
-                leadingContent = { Icon(Icons.Filled.BugReport, contentDescription = null) },
-            )
-        }
 
         // 关于
         Card(modifier = Modifier.fillMaxWidth()) {

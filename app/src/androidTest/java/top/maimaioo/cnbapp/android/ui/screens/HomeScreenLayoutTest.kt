@@ -7,12 +7,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -85,5 +87,56 @@ class HomeScreenLayoutTest {
         }
         composeRule.onNodeWithContentDescription("解除钉住 ${repo.name}").performScrollTo().assertIsDisplayed()
         composeRule.onNodeWithText("我的组织").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun organizationEntryAlignsToBottomForEmptyAndShortHomesInBothLayouts() {
+        val pinned = mutableStateOf(emptyList<Repo>())
+        val layout = mutableStateOf(HomeLayout.CARDS)
+        var bottomPadding = 0f
+        composeRule.setContent {
+            bottomPadding = with(LocalDensity.current) { 16.dp.toPx() }
+            CNBTheme {
+                Box(Modifier.size(320.dp, 600.dp).testTag("home-viewport")) {
+                    HomeContent(pinned.value, pinned.value.associate { it.path to HomeProjectState(it, loading = false) }, layout.value,
+                        onOrder = {}, onUnpin = {}, onOpenRepo = {}, onBuild = { _, _ -> }, onPulls = {}, onRetry = {}, onOrganizations = {})
+                }
+            }
+        }
+        fun assertFooterAtBottom() {
+            val viewport = composeRule.onNodeWithTag("home-viewport").fetchSemanticsNode().boundsInRoot
+            val footer = composeRule.onNodeWithTag("home-organizations").fetchSemanticsNode().boundsInRoot
+            assertEquals(viewport.bottom - bottomPadding, footer.bottom, 1f)
+            val scroll = composeRule.onNodeWithTag("pinned-project-list").fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange]
+            assertEquals(0f, scroll.maxValue(), 0f)
+        }
+        assertFooterAtBottom()
+        HomeLayout.entries.forEach { selected ->
+            composeRule.runOnIdle { pinned.value = listOf(first); layout.value = selected }
+            assertFooterAtBottom()
+        }
+    }
+
+    @Test fun organizationEntryScrollsAfterProjectsWhenHomeOverflows() {
+        val repos = List(6) { first.copy(name = "Android $it", path = "team/android-$it") }
+        val layout = mutableStateOf(HomeLayout.CARDS)
+        composeRule.setContent {
+            CNBTheme {
+                Box(Modifier.size(320.dp, 420.dp)) {
+                    HomeContent(repos, repos.associate { it.path to HomeProjectState(it, loading = false) }, layout.value,
+                        onOrder = {}, onUnpin = {}, onOpenRepo = {}, onBuild = { _, _ -> }, onPulls = {}, onRetry = {}, onOrganizations = {})
+                }
+            }
+        }
+        HomeLayout.entries.forEach { selected ->
+            composeRule.runOnIdle { layout.value = selected }
+            composeRule.onNodeWithTag("pinned-project-list").performScrollToIndex(0)
+            composeRule.onNodeWithText("我的组织").assertIsNotDisplayed()
+            composeRule.onNodeWithTag("pinned-project-list").performScrollToNode(hasText("我的组织"))
+            composeRule.onNodeWithText("我的组织").assertIsDisplayed()
+            val scroll = composeRule.onNodeWithTag("pinned-project-list").fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange]
+            assertTrue(scroll.value() > 0f)
+        }
     }
 }

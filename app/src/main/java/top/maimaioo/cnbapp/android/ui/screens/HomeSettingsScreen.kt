@@ -13,6 +13,8 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -23,6 +25,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.data.local.HomeLayout
 import top.maimaioo.cnbapp.android.data.model.Group
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.ui.components.CnbAvatar
 import top.maimaioo.cnbapp.android.ui.components.RepoCard
 import top.maimaioo.cnbapp.android.ui.components.RepositoryFeedback
@@ -62,6 +65,20 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
                     Text("${pinned.size} 个", style = MaterialTheme.typography.bodySmall)
                     Icon(Icons.Default.ChevronRight, contentDescription = null)
                 } }, modifier = Modifier.clickable { navController.navigate(Routes.HOME_PROJECTS) })
+            Text("应用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp))
+            ListItem(headlineContent = { Text("应用更新") },
+                supportingContent = { Text("检查 Release 或 Alpha 更新") },
+                leadingContent = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
+                trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+                modifier = Modifier.clickable { navController.navigate(Routes.UPDATE) })
+            if (AppDiagnostics.enabled) {
+                ListItem(headlineContent = { Text("诊断日志") },
+                    supportingContent = { Text("查看、筛选并导出日志") },
+                    leadingContent = { Icon(Icons.Default.BugReport, contentDescription = null) },
+                    trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+                    modifier = Modifier.clickable { navController.navigate(Routes.DIAGNOSTICS) })
+            }
         }
     }
 }
@@ -169,8 +186,9 @@ fun MyGroupsScreen(navController: NavController, catalog: WorkbenchCatalogViewMo
 
 @Composable
 fun GroupCard(group: Group, onClick: () -> Unit = {}) {
+    val description = group.description?.takeIf(String::isNotBlank)
     ListItem(headlineContent = { Text(group.name.ifBlank { group.path }) },
-        supportingContent = { Text(group.path.ifBlank { group.name }) },
+        supportingContent = description?.let { { Text(it) } },
         leadingContent = { CnbAvatar(avatarUrl = group.avatar, identityPath = group.path.ifBlank { group.name },
             displayName = group.name, modifier = Modifier.size(40.dp), logoSize = "s") },
         trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },

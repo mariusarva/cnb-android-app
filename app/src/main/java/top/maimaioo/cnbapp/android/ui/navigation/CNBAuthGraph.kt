@@ -59,6 +59,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.collectLatest
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticsContent
 
 /**
  * 认证根导航：根据登录态进入登录页或主界面。
@@ -212,6 +213,12 @@ private fun CNBAccountGraph(
         }
         composable(Routes.SETTINGS) {
             AccountBusinessContent(targetRoute, gate) { HomeSettingsScreen(navController, workbench) }
+        }
+        composable(Routes.DIAGNOSTICS) {
+            AccountBusinessContent(targetRoute, gate) {
+                if (AppDiagnostics.enabled) DiagnosticsContent(onBack = { navController.popBackStack() })
+                else LaunchedEffect(Unit) { navController.popBackStack() }
+            }
         }
         composable(Routes.HOME_LAYOUT) {
             AccountBusinessContent(targetRoute, gate) { HomeLayoutScreen(navController, workbench) }

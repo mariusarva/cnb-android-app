@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -79,14 +80,14 @@ internal fun HomeContent(
     onBuild: (Repo, Build) -> Unit, onPulls: (Repo) -> Unit, onRetry: (Repo) -> Unit,
     onOrganizations: () -> Unit,
 ) {
-    SortableProjectList(repos = pinned, title = "常用项目", onOrder = onOrder,
+    SortableProjectList(repos = pinned, title = "常用项目", onOrder = onOrder, bottomAlignedFooter = true,
         after = {
             if (pinned.isEmpty()) item("home-empty") {
                 Text(accountMessage ?: "暂无钉住的仓库", style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
             }
             item("organizations") {
-                Column(Modifier.padding(top = 12.dp)) {
+                Column(Modifier.testTag("home-organizations").padding(top = 12.dp)) {
                     HorizontalDivider()
                     Row(Modifier.fillMaxWidth().clickable(onClick = onOrganizations).padding(vertical = 20.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

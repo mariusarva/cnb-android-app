@@ -169,7 +169,8 @@ class AccountEligibilityStartupTest {
                     User(id = 5678L, username = "fixture-user-b", nickname = "Fixture User B")
                 } else User(id = 1234L, username = "fixture-user", nickname = "Fixture User")
                 "getMyGroups" -> if (workbenchFixtureEnabled && arguments?.get(0) == 1) {
-                    listOf(Group(id = 1, path = "fixture", name = "Fixture Organization"))
+                    listOf(Group(id = 1, path = "fixture", name = "Fixture Organization",
+                        remark = "不展示的组织别名", description = "协作开发组织描述"))
                 } else emptyList<Group>()
                 "getGroupRepos" -> if (workbenchFixtureEnabled && arguments?.get(1) == 1) {
                     repositoryRequests += "group:${arguments[0]}"
@@ -572,6 +573,7 @@ class AccountEligibilityStartupTest {
         composeRule.onNodeWithContentDescription("钉住 Private").performScrollTo().performClick()
         composeRule.onNodeWithText("首页").performClick()
         waitForText("1 个开放 PR")
+        composeRule.onNodeWithText("fixture-user").assertIsDisplayed()
         composeRule.onNodeWithTag("pinned-project:fixture/app").assertIsDisplayed()
         saveRepositoryScreenshot("workbench-cards.png")
         composeRule.onNodeWithText("排序").performClick()
@@ -623,6 +625,8 @@ class AccountEligibilityStartupTest {
         assertFalse(repositoryRequests.any { it == "overview" || it.startsWith("home-build:") })
         composeRule.onNodeWithText("我的组织").performClick()
         waitForText("Fixture Organization")
+        composeRule.onNodeWithText("协作开发组织描述").assertIsDisplayed()
+        composeRule.onNodeWithText("不展示的组织别名").assertDoesNotExist()
         composeRule.onNodeWithText("Fixture Organization").performClick()
         waitForText("fixture/app")
         assertTrue(repositoryRequests.contains("group:fixture"))
@@ -662,13 +666,61 @@ class AccountEligibilityStartupTest {
         composeRule.onNodeWithText("首页").performClick()
         composeRule.onNodeWithText("我的").performClick()
         composeRule.onNodeWithText("退出登录").assertIsDisplayed()
+        composeRule.onNodeWithText("设置").performScrollTo().performClick()
         composeRule.onNodeWithText("应用更新").performScrollTo().performClick()
         waitForText("当前版本", substring = true)
         composeRule.onNodeWithContentDescription("返回").performClick()
         composeRule.onNodeWithText("应用更新").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回").performClick()
         composeRule.onNode(hasScrollAction()).performTouchInput { swipeDown() }
         composeRule.onNodeWithText("Fixture User").assertIsDisplayed()
         saveRepositoryScreenshot("profile-scroll-top.png")
+    }
+
+    @Test
+    fun backReturnsEachMainTabToHomeBeforeLeavingAndKeepsDetailNavigation() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("from-main.txt")
+        androidx.test.espresso.Espresso.pressBack()
+        waitForText("搜索名称、路径或描述")
+        androidx.test.espresso.Espresso.pressBack()
+        waitForText("常用项目")
+        listOf("协作", "构建", "我的", "仓库").forEach { tab ->
+            composeRule.onNodeWithText(tab).performClick()
+            androidx.test.espresso.Espresso.pressBack()
+            composeRule.onNodeWithText("常用项目").assertIsDisplayed()
+            assertEquals(Lifecycle.State.RESUMED, scenario!!.state)
+        }
+        androidx.test.espresso.Espresso.pressBackUnconditionally()
+        composeRule.waitUntil(5_000L) { scenario!!.state != Lifecycle.State.RESUMED }
+    }
+
+    @Test
+    fun settingsUpdatesAndDiagnosticsReturnToTheirParentWithBothBackControls() {
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("常用项目")
+        composeRule.onNodeWithText("我的").performClick()
+        composeRule.onNodeWithText("设置").performScrollTo().performClick()
+        composeRule.onNodeWithText("应用更新").performScrollTo().performClick()
+        waitForText("当前版本", substring = true)
+        androidx.test.espresso.Espresso.pressBack()
+        waitForText("首页布局")
+        repeat(2) { attempt ->
+            composeRule.onNodeWithText("诊断日志").performScrollTo().performClick()
+            waitForText("Debug / Alpha 本地记录")
+            composeRule.onNodeWithText("导出完整日志").assertIsDisplayed()
+            if (attempt == 0) composeRule.onNodeWithContentDescription("返回").performClick()
+            else androidx.test.espresso.Espresso.pressBack()
+            waitForText("首页布局")
+            composeRule.onNodeWithText("应用更新").assertIsDisplayed()
+        }
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("设置").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        composeRule.onNodeWithText("常用项目").assertIsDisplayed()
     }
 
     @Test

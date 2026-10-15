@@ -19,6 +19,7 @@ object Routes {
     const val CODE_BROWSER = "code/{repoPath}?ref={ref}&path={path}"
     const val UPDATE = "update"
     const val SETTINGS = "settings"
+    const val DIAGNOSTICS = "settings/diagnostics"
     const val HOME_LAYOUT = "settings/home-layout"
     const val HOME_PROJECTS = "settings/home-projects"
     const val MY_GROUPS = "my-groups"

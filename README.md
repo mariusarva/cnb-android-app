@@ -210,7 +210,7 @@ Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLI
 
 Debug / Alpha 诊断日志：
 
-- 登录页、Alpha 资格页与“我的 → 诊断日志”均可进入；不需要先通过资格门禁。Release 发行包关闭记录和入口，Alpha 继续由现有 `CNB_ALPHA_API_DIAGNOSTICS=true` 构建参数启用。
+- 登录页、Alpha 资格页与“我的 → 设置 → 诊断日志”均可进入；不需要先通过资格门禁。Release 发行包关闭记录和入口，Alpha 继续由现有 `CNB_ALPHA_API_DIAGNOSTICS=true` 构建参数启用。
 - 记录启动/版本/公开提交号、Activity 与页面切换、网络连通状态、OAuth/账号资格恢复、更新检查/下载/校验、API、PR 扫描/缓存/429 冷却、头像/NPC 预加载和业务异常。Java 未捕获异常保留类型、原因链和调用栈；Android 11 及以上补充系统的历史退出分类（包含 ANR、低内存等 reason），不读取系统 bugreport。
 - 私有本地日志覆盖升级、进程重启后保留；最多 5 × 2 MiB，导出最近 7 天。控制台只显示最近 1000 条，“导出完整日志”读取全部保留的轮转文件，“导出筛选日志”对全部历史事件应用当前条件。保存位置由用户选择，不自动上传。
 - 不记录请求/响应正文、query 值、Authorization、token、邀请码、授权码、评论或文件正文、SSID/IP；异常只保存类型和栈，不保存原始 message。每条有 `category/level/result/session/seq/thread`，网络增加 `call_id/endpoint/resource_ref/request_id`、耗时和归一化 `Retry-After`。`resource_ref` 是路径指纹，`endpoint` 优先采用 API 方法名。
@@ -260,7 +260,7 @@ Debug 构建包含独立的演示截图页面，页面标有“Debug 功能预�
 
 ### 2. 应用更新服务
 
-更新页位于“我的 → 应用更新”，可选 Release 和 Alpha。Alpha 启动顺序为“CNB 登录 → Auth-Service 账号会话 → 安装登记确认账号资格 → 主界面”。服务端确认无资格时才显示邀请码认领；网络、会话恢复或服务暂不支持时显示恢复入口。Release 登记和检查保持匿名。客户端下载前继续校验 HTTPS 下载主机、MIME 类型、文件大小、SHA-256、包名、versionCode 和签名证书，之后交给 Android 系统安装器确认。
+更新页位于“我的 → 设置 → 应用更新”，可选 Release 和 Alpha。Alpha 启动顺序为“CNB 登录 → Auth-Service 账号会话 → 安装登记确认账号资格 → 主界面”。服务端确认无资格时才显示邀请码认领；网络、会话恢复或服务暂不支持时显示恢复入口。Release 登记和检查保持匿名。客户端下载前继续校验 HTTPS 下载主机、MIME 类型、文件大小、SHA-256、包名、versionCode 和签名证书，之后交给 Android 系统安装器确认。
 
 账号资格实现依据共同协议 `cnb-android-app-account-eligibility-contract.md` v1，需具备该协议的后端才能真实联调。OAuth poll 在嵌套 CNB `token` 的同层交付 `account_session`，refresh 在顶层交付；客户端先保存 CNB 凭据与轮换的 refresh token，再处理账号会话结果。两类凭据使用独立加密存储，所有刷新共用协调器。缺少会话字段不能视为账号无资格。
 

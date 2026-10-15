@@ -1,5 +1,6 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -15,6 +16,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
@@ -22,6 +24,7 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
 import top.maimaioo.cnbapp.android.ui.components.CnbAvatar
 import top.maimaioo.cnbapp.android.ui.components.cnbUserAvatarUrl
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.unit.dp
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 
@@ -57,6 +60,8 @@ fun MainScreen(
     var selectedTab by rememberSaveable { mutableStateOf(tabs[0].route) }
     val tabStates = rememberSaveableStateHolder()
     val user by authViewModel.currentUser.collectAsState()
+    // 详情仍由导航栈逐级返回；主标签先回首页，首页交给系统退出。
+    BackHandler(enabled = selectedTab != "home") { selectedTab = "home" }
     LaunchedEffect(selectedTab) { AppDiagnostics.record("navigation", "main_tab=$selectedTab") }
     Scaffold(
         topBar = {
@@ -64,13 +69,18 @@ fun MainScreen(
                 title = {
                     Text(
                         text = tabs.firstOrNull { it.route == selectedTab }?.label ?: "CNB",
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
+                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 },
                 actions = {
                     if (selectedTab == "home") {
                         IconButton(onClick = { workbench.refresh() }) {
                             Icon(Icons.Outlined.Refresh, contentDescription = "刷新常用项目")
+                        }
+                        user?.username?.takeIf(String::isNotBlank)?.let { username ->
+                            Text(username, modifier = Modifier.widthIn(max = 120.dp).padding(start = 4.dp),
+                                style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         IconButton(onClick = { selectedTab = "profile" }) {
                             CnbAvatar(avatarUrl = cnbUserAvatarUrl(user?.username) ?: user?.avatar,

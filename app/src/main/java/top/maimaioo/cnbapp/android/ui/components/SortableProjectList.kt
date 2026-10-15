@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
@@ -36,6 +37,7 @@ internal fun SortableProjectList(
     title: String,
     onOrder: (List<String>) -> Unit,
     modifier: Modifier = Modifier,
+    bottomAlignedFooter: Boolean = false,
     before: LazyListScope.() -> Unit = {},
     after: LazyListScope.() -> Unit = {},
     project: @Composable (Repo, (@Composable () -> Unit)?) -> Unit,
@@ -88,7 +90,8 @@ internal fun SortableProjectList(
     }
 
     LazyColumn(modifier = modifier.fillMaxSize().testTag("pinned-project-list"), state = listState,
-        contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = if (bottomAlignedFooter) BottomAlignedFooterArrangement else Arrangement.spacedBy(12.dp)) {
         before()
         item("pinned-heading") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -136,5 +139,18 @@ internal fun SortableProjectList(
             }
         }
         after()
+    }
+}
+
+/** 内容不足一屏时将最后一项靠底；超出视口后仍按普通列表顺序滚动。 */
+private object BottomAlignedFooterArrangement : Arrangement.Vertical {
+    override val spacing = 12.dp
+
+    override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
+        var position = 0
+        sizes.forEachIndexed { index, size ->
+            outPositions[index] = if (index == sizes.lastIndex) maxOf(position, totalSize - size) else position
+            position += size + spacing.roundToPx()
+        }
     }
 }
