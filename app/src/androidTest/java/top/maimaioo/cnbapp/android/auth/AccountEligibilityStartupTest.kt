@@ -21,6 +21,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.printToLog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -525,6 +528,30 @@ class AccountEligibilityStartupTest {
             check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
         screenshot.recycle()
+    }
+
+    @Test
+    fun profileScrollsWithinMainNavigationAndRetainsPositionAcrossTabsAndUpdates() {
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("协作")
+        composeRule.onNodeWithText("我的").performClick()
+        waitForText("Fixture User")
+        composeRule.onNode(hasScrollAction()).performTouchInput { swipeUp() }
+        composeRule.onNodeWithText("退出登录").assertIsDisplayed()
+        saveRepositoryScreenshot("profile-scroll-bottom.png")
+
+        composeRule.onNodeWithText("首页").performClick()
+        composeRule.onNodeWithText("我的").performClick()
+        composeRule.onNodeWithText("退出登录").assertIsDisplayed()
+        composeRule.onNodeWithText("应用更新").performScrollTo().performClick()
+        waitForText("当前版本", substring = true)
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("应用更新").assertIsDisplayed()
+        composeRule.onNode(hasScrollAction()).performTouchInput { swipeDown() }
+        composeRule.onNodeWithText("Fixture User").assertIsDisplayed()
+        saveRepositoryScreenshot("profile-scroll-top.png")
     }
 
     @Test
