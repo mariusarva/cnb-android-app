@@ -86,7 +86,11 @@ query=session=某个进程标识
 
 ## 崩溃栈还原
 
-CI 将混淆后的 Alpha/Release APK 与同名 `-mapping.txt` 一起作为发行附件保存。必须使用与故障 APK **同版本、同提交**的映射，旧映射不能还原新 APK。
+CI 将混淆后的 Alpha/Release APK 保存到 Release，同名 `-mapping.txt` 单独保存到该提交的构建附件，下载入口为对应构建记录的“附件”或提交的附件页（`/-/commit/<完整提交号>?tab=attachments`）。附件按提交归档，同一提交再次构建时仍用不同版本号的文件名区分。
+
+mapping 归档步骤放在创建 Release 之前，归档失败会阻止后续发布。Alpha 和正式版都显式指定 `commit: $CNB_COMMIT`，避免 Tag 构建默认上传到 Release；设置 `ttl: 0` 永久保留，不随临时工作目录清理而丢失。配置遵循[官方附件插件说明](https://cnb.cool/cnb/plugins/cnbcool/attachments)。历史 Release 已上传的映射保留原位置，新构建不再向 Release 上传 mapping。
+
+必须使用与故障 APK **同版本、同提交**的映射，旧映射不能还原新 APK。
 
 从 `category=crash` 事件提取 `exception/caused_by/suppressed` 与 `at ...` 栈行，使用 Android SDK 的 R8 retrace 工具：
 

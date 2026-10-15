@@ -234,7 +234,7 @@ adb shell 'am start -n top.maimaioo.cnbapp.android/.debug.DebugConsoleActivity -
 
 logcat 缓冲可能被系统覆盖；需要跨重启的完整历史时，在 App 中导出完整日志并选择 Download，再用 `adb pull /sdcard/Download/<实际文件名>.log .` 取回。Alpha 的诊断 Activity 不对其他应用导出，ADB 不能直接启动它；可从登录、资格或“我的”进入。
 
-CI 给 Alpha/Release APK 附带同名 `-mapping.txt` 混淆映射，保留源码行号，排查调用栈时必须使用与该版本和提交匹配的文件；使用 Android SDK 的 `retrace <mapping.txt> <stacktrace.txt>` 还原。公开提交号来自 `CNB_COMMIT`/`CNB_COMMIT_SHA`，本地可用 `-PCNB_BUILD_COMMIT=<公开 SHA>` 注入，缺省标为 `local`，不改变版本分配或更新协议。
+CI 将 Alpha/Release APK 上传到 Release，同名 `-mapping.txt` 混淆映射单独上传到对应提交的构建附件，显式设置 `commit: $CNB_COMMIT` 和 `ttl: 0` 永久保留。可从对应构建记录的“附件”或提交的附件页下载；文件名保留版本号、渠道和提交号，排查调用栈时必须使用与 APK 匹配的映射，使用 Android SDK 的 `retrace <mapping.txt> <stacktrace.txt>` 还原。源码行号继续保留。公开提交号来自 `CNB_COMMIT`/`CNB_COMMIT_SHA`，本地可用 `-PCNB_BUILD_COMMIT=<公开 SHA>` 注入，缺省标为 `local`，不改变版本分配或更新协议。
 
 头像成功的 `cache_source` 为 `memory_cache/disk/network`，记录首次读取来源，避免磁盘预热到内存后误判为仅命中内存；日志不保存图片内容。详见 [完整诊断记录与排查](docs/app-diagnostics.md)。
 
