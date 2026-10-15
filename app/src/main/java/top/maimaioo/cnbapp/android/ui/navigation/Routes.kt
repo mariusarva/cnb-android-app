@@ -11,16 +11,20 @@ import java.net.URLEncoder
 object Routes {
     const val LOGIN = "login"
     const val MAIN = "main"
-    const val REPO_DETAIL = "repo/{repoPath}?secret={secret}"
+    const val REPO_DETAIL = "repo/{repoPath}?secret={secret}&tab={tab}"
     const val GROUP_REPOS = "group/{groupPath}"
     const val BUILD_DETAIL = "build/{repoPath}/{sn}"
     const val ISSUE_DETAIL = "issue/{repoPath}/{number}"
     const val PR_DETAIL = "pr/{repoPath}/{number}"
     const val CODE_BROWSER = "code/{repoPath}?ref={ref}&path={path}"
     const val UPDATE = "update"
+    const val SETTINGS = "settings"
+    const val HOME_LAYOUT = "settings/home-layout"
+    const val HOME_PROJECTS = "settings/home-projects"
+    const val MY_GROUPS = "my-groups"
 
-    fun repoDetail(repoPath: String, isSecretRepository: Boolean = false): String =
-        "repo/${encode(repoPath)}?secret=$isSecretRepository"
+    fun repoDetail(repoPath: String, isSecretRepository: Boolean = false, openPulls: Boolean = false): String =
+        "repo/${encode(repoPath)}?secret=$isSecretRepository" + if (openPulls) "&tab=pulls" else ""
 
     fun groupRepos(groupPath: String): String = "group/${encode(groupPath)}"
 

@@ -40,6 +40,12 @@ import kotlinx.coroutines.flow.collect
  */
 class CNBApplication : Application(), ImageLoaderFactory {
 
+    val homePreferences by lazy {
+        top.maimaioo.cnbapp.android.data.local.HomePreferences(
+            top.maimaioo.cnbapp.android.data.local.EncryptedHomePreferencesStorage(this),
+        )
+    }
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** 公开 NPC 图片按本地缓存复用；进程重启后也能读取 no-cache 响应已保存的图片。 */
     val npcAvatarImageLoader by lazy { imageLoader.newBuilder().respectCacheHeaders(false).build() }

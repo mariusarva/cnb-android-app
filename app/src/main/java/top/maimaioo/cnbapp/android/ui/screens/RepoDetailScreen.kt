@@ -48,12 +48,12 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.*
 /** 仓库详情按标签读取，独立分页、重试和保留滚动位置。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navController: NavController) {
+fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navController: NavController, openPulls: Boolean = false) {
     val context = LocalContext.current
     val app = context.applicationContext as CNBApplication
     val viewModel: RepoDetailViewModel = viewModel(factory = RepoDetailViewModelFactory(app))
     val codeViewModel: CodeBrowserViewModel = viewModel(factory = CodeBrowserViewModelFactory(app))
-    var selectedTab by rememberSaveable(repoPath) { mutableStateOf(RepositoryTab.CODE) }
+    var selectedTab by rememberSaveable(repoPath) { mutableStateOf(if (openPulls) RepositoryTab.PULLS else RepositoryTab.CODE) }
     var issueFilter by rememberSaveable(repoPath) { mutableStateOf("open") }
     var pullFilter by rememberSaveable(repoPath) { mutableStateOf("open") }
     var showCommitBranches by rememberSaveable(repoPath) { mutableStateOf(false) }

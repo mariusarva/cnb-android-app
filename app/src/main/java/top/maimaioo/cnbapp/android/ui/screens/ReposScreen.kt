@@ -26,15 +26,19 @@ import top.maimaioo.cnbapp.android.ui.format.filterRepositories
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
 
 /** 当前账号可见仓库：本地搜索和筛选，显式刷新目录。 */
 @Composable
-fun ReposScreen(navController: NavController, authViewModel: AuthViewModel) {
+fun ReposScreen(navController: NavController, authViewModel: AuthViewModel, workbench: WorkbenchViewModel) {
     val viewModel: MainViewModel = viewModel()
     val allRepos by viewModel.allRepos.collectAsState()
     val loading by viewModel.reposLoading.collectAsState()
     val error by viewModel.reposError.collectAsState()
     val canRetry by viewModel.reposCanRetry.collectAsState()
+    val pinned by workbench.pinned.collectAsState()
+    val accountReady by workbench.accountReady.collectAsState()
+    val pinnedPaths = remember(pinned) { pinned.mapTo(hashSetOf()) { it.path } }
     var query by rememberSaveable { mutableStateOf("") }
     var visibility by rememberSaveable { mutableStateOf(RepositoryVisibility.ALL) }
     var sort by rememberSaveable { mutableStateOf(RepositorySort.RECENT) }
@@ -90,7 +94,10 @@ fun ReposScreen(navController: NavController, authViewModel: AuthViewModel) {
                 }
             }
             items(repos, key = { "repo:${it.path}" }) { repo ->
-                RepoCard(repo) { navController.navigate(Routes.repoDetail(repo.path, repo.isSecretRepository)) }
+                RepoCard(repo, isPinned = repo.path in pinnedPaths, pinEnabled = accountReady,
+                    onPinChange = { workbench.setPinned(repo, it) }) {
+                    navController.navigate(Routes.repoDetail(repo.path, repo.isSecretRepository))
+                }
             }
         }
     }

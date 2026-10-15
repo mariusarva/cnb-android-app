@@ -18,6 +18,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
+import top.maimaioo.cnbapp.android.ui.components.CnbAvatar
+import top.maimaioo.cnbapp.android.ui.components.cnbUserAvatarUrl
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.unit.dp
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 
 /** 底部导航 Tab 定义 */
@@ -45,11 +50,13 @@ fun MainScreen(
     navController: NavController,
     authViewModel: AuthViewModel,
     pullRequestViewModel: PullRequestListViewModel,
+    workbench: WorkbenchViewModel,
 ) {
     val tabs = mainTabs()
     // 离开主界面进入详情时保留所在 Tab，返回后恢复原列表而不是重新选中首页。
     var selectedTab by rememberSaveable { mutableStateOf(tabs[0].route) }
     val tabStates = rememberSaveableStateHolder()
+    val user by authViewModel.currentUser.collectAsState()
     LaunchedEffect(selectedTab) { AppDiagnostics.record("navigation", "main_tab=$selectedTab") }
     Scaffold(
         topBar = {
@@ -60,10 +67,20 @@ fun MainScreen(
                         fontWeight = androidx.compose.ui.text.font.FontWeight.Bold
                     )
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary
-                )
+                actions = {
+                    if (selectedTab == "home") {
+                        IconButton(onClick = { workbench.refresh() }) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = "刷新常用项目")
+                        }
+                        IconButton(onClick = { selectedTab = "profile" }) {
+                            CnbAvatar(avatarUrl = cnbUserAvatarUrl(user?.username) ?: user?.avatar,
+                                identityPath = user?.username, displayName = user?.nickname ?: user?.username.orEmpty(),
+                                modifier = Modifier.size(32.dp), useLogoFallback = false)
+                        }
+                    }
+                },
+                colors = if (selectedTab == "home") TopAppBarDefaults.topAppBarColors() else TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.primary, titleContentColor = MaterialTheme.colorScheme.onPrimary)
             )
         },
         bottomBar = {
@@ -87,8 +104,8 @@ fun MainScreen(
         Box(modifier = Modifier.padding(innerPadding)) {
             tabStates.SaveableStateProvider(selectedTab) {
                 when (selectedTab) {
-                    "home" -> HomeScreen(navController, authViewModel)
-                    "repos" -> ReposScreen(navController, authViewModel)
+                    "home" -> HomeScreen(navController, authViewModel, workbench)
+                    "repos" -> ReposScreen(navController, authViewModel, workbench)
                     "issues" -> CollaborationScreen(navController, authViewModel, pullRequestViewModel)
                     "builds" -> BuildsScreen(navController, authViewModel)
                     "profile" -> ProfileScreen(navController, authViewModel)

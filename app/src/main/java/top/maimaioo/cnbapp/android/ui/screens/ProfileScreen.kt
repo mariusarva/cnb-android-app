@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.platform.LocalContext
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.openDiagnostics
@@ -48,6 +49,7 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
         onLogout = authViewModel::logout,
         onOpenUpdates = { navController.navigate(Routes.UPDATE) },
         onOpenDiagnostics = if (AppDiagnostics.enabled) ({ openDiagnostics(context) }) else null,
+        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
     )
 }
 
@@ -63,6 +65,7 @@ internal fun ProfileContent(
     onOpenUpdates: () -> Unit,
     onOpenDiagnostics: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    onOpenSettings: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -169,6 +172,12 @@ internal fun ProfileContent(
         }
 
         Spacer(modifier = Modifier.height(32.dp))
+
+        ListItem(
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSettings),
+            headlineContent = { Text("设置") },
+            leadingContent = { Icon(Icons.Filled.Settings, contentDescription = null) },
+        )
 
         ListItem(
             modifier = Modifier

@@ -15,12 +15,16 @@ import top.maimaioo.cnbapp.android.ui.format.visibilityLabel
 
 /** 首页、全部仓库与组织仓库共用卡片，统一完整路径及可见性展示。 */
 @Composable
-fun RepoCard(repo: Repo, onClick: () -> Unit = {}) {
+fun RepoCard(repo: Repo, isPinned: Boolean? = null, pinEnabled: Boolean = true,
+    onPinChange: (Boolean) -> Unit = {}, onClick: () -> Unit = {}) {
     val timeZone = rememberDeviceTimeZone()
     Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(repo.path, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary,
-                maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(repo.path, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (isPinned != null) RepositoryPinButton(repo, isPinned, pinEnabled, onPinChange)
+            }
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 repo.visibilityLabel()?.let { Text(it, style = MaterialTheme.typography.labelMedium) }
                 if (repo.archived) Text("已归档", style = MaterialTheme.typography.labelMedium)

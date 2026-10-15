@@ -1,0 +1,178 @@
+package top.maimaioo.cnbapp.android.ui.screens
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.ViewAgenda
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
+import top.maimaioo.cnbapp.android.data.local.HomeLayout
+import top.maimaioo.cnbapp.android.data.model.Group
+import top.maimaioo.cnbapp.android.ui.components.CnbAvatar
+import top.maimaioo.cnbapp.android.ui.components.RepoCard
+import top.maimaioo.cnbapp.android.ui.components.RepositoryFeedback
+import top.maimaioo.cnbapp.android.ui.components.RepositoryPinButton
+import top.maimaioo.cnbapp.android.ui.components.SortableProjectList
+import top.maimaioo.cnbapp.android.ui.navigation.Routes
+import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchCatalogViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun HomeSettingsPage(title: String, navController: NavController,
+    actions: @Composable RowScope.() -> Unit = {}, content: @Composable (Modifier) -> Unit) {
+    Scaffold(topBar = { TopAppBar(title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        navigationIcon = { IconButton(onClick = { navController.popBackStack() }) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+        } }, actions = actions) }) { padding -> content(Modifier.fillMaxSize().padding(padding)) }
+}
+
+@Composable
+fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewModel) {
+    val settings by workbench.settings.collectAsState()
+    val pinned by workbench.pinned.collectAsState()
+    HomeSettingsPage("设置", navController) { modifier ->
+        Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+            Text("首页", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+            ListItem(headlineContent = { Text("首页布局") },
+                leadingContent = { Icon(Icons.Default.ViewAgenda, contentDescription = null) },
+                trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(settings.layout.label, style = MaterialTheme.typography.bodySmall)
+                    Icon(Icons.Default.ChevronRight, contentDescription = null)
+                } }, modifier = Modifier.clickable { navController.navigate(Routes.HOME_LAYOUT) })
+            ListItem(headlineContent = { Text("首页常用项目") }, supportingContent = { Text("选择项目与调整顺序") },
+                leadingContent = { Icon(Icons.Default.PushPin, contentDescription = null) },
+                trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${pinned.size} 个", style = MaterialTheme.typography.bodySmall)
+                    Icon(Icons.Default.ChevronRight, contentDescription = null)
+                } }, modifier = Modifier.clickable { navController.navigate(Routes.HOME_PROJECTS) })
+        }
+    }
+}
+
+@Composable
+fun HomeLayoutScreen(navController: NavController, workbench: WorkbenchViewModel) {
+    val settings by workbench.settings.collectAsState()
+    HomeSettingsPage("首页布局", navController) { modifier ->
+        Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+            HomeLayout.entries.forEach { layout ->
+                Row(Modifier.fillMaxWidth().clickable { workbench.setLayout(layout) }.padding(vertical = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    RadioButton(selected = settings.layout == layout, onClick = { workbench.setLayout(layout) })
+                    Column(Modifier.weight(1f)) {
+                        Text(layout.label, style = MaterialTheme.typography.titleSmall)
+                        Text(if (layout == HomeLayout.CARDS) "项目状态分行展示" else "一屏容纳更多项目",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    HomeLayoutPreview(layout)
+                }
+                HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeLayoutPreview(layout: HomeLayout) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
+        Column(Modifier.width(62.dp).padding(7.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            repeat(if (layout == HomeLayout.CARDS) 2 else 3) {
+                Surface(Modifier.fillMaxWidth().height(if (layout == HomeLayout.CARDS) 20.dp else 10.dp),
+                    shape = if (layout == HomeLayout.CARDS) MaterialTheme.shapes.extraSmall else androidx.compose.ui.graphics.RectangleShape,
+                    color = MaterialTheme.colorScheme.surface) {}
+            }
+        }
+    }
+}
+
+@Composable
+fun HomeProjectsScreen(navController: NavController, workbench: WorkbenchViewModel, catalog: WorkbenchCatalogViewModel) {
+    val pinned by workbench.pinned.collectAsState()
+    val available by catalog.repos.collectAsState()
+    val accountReady by workbench.accountReady.collectAsState()
+    var query by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(catalog) { catalog.loadRepos() }
+    val pinnedPaths = pinned.mapTo(hashSetOf()) { it.path }
+    val candidates = available.items.filter { it.path !in pinnedPaths &&
+        (query.isBlank() || it.name.contains(query, true) || it.path.contains(query, true)) }
+    HomeSettingsPage("首页常用项目", navController,
+        actions = { IconButton(onClick = { catalog.loadRepos(true) }, enabled = !available.loading) {
+            Icon(Icons.Default.Refresh, contentDescription = "刷新可选仓库")
+        } }) { modifier ->
+        SortableProjectList(repos = pinned, title = "已钉住 ${pinned.size} 个项目", onOrder = workbench::reorder, modifier = modifier,
+            after = {
+                if (pinned.isEmpty()) item("no-pins") { Text("暂无钉住的仓库", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                item("available-heading") { Text("可选仓库", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp)) }
+                item("search") {
+                    OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        placeholder = { Text("搜索仓库") }, leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) })
+                }
+                if (available.loading) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+                available.error?.let { message -> item("error") { RepositoryFeedback(message, !available.loading) { catalog.loadRepos(true) } } }
+                if (candidates.isEmpty() && available.loaded && !available.loading) item("no-candidates") {
+                    Text(if (query.isNotBlank()) "没有匹配的仓库" else "没有更多可选仓库", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                items(candidates, key = { "candidate:${it.path}" }) { repo ->
+                    RepoCard(repo, isPinned = false, pinEnabled = accountReady, onPinChange = { workbench.setPinned(repo, it) }) {
+                        navController.navigate(Routes.repoDetail(repo.path, repo.isSecretRepository))
+                    }
+                }
+            },
+        ) { repo, handle ->
+            ListItem(headlineContent = { Text(repo.name.ifBlank { repo.path.substringAfterLast('/') }) },
+                supportingContent = { Text(repo.path) }, trailingContent = {
+                    if (handle != null) handle() else RepositoryPinButton(repo, true, accountReady) { workbench.setPinned(repo, it) }
+                })
+        }
+    }
+}
+
+@Composable
+fun MyGroupsScreen(navController: NavController, catalog: WorkbenchCatalogViewModel) {
+    val state by catalog.groups.collectAsState()
+    LaunchedEffect(catalog) { catalog.loadGroups() }
+    HomeSettingsPage("我的组织", navController,
+        actions = { IconButton(onClick = { catalog.loadGroups(true) }, enabled = !state.loading) {
+            Icon(Icons.Default.Refresh, contentDescription = "刷新我的组织")
+        } }) { modifier ->
+        LazyColumn(modifier, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (state.loading) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+            state.error?.let { message -> item("error") { RepositoryFeedback(message, !state.loading) { catalog.loadGroups(true) } } }
+            if (state.loaded && state.items.isEmpty() && !state.loading) item("empty") {
+                Text("当前账号尚未加入组织", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(state.items, key = { it.path.ifBlank { it.name } }) { group ->
+                GroupCard(group) {
+                    val path = group.path.ifBlank { group.name }
+                    if (path.isNotBlank()) navController.navigate(Routes.groupRepos(path))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GroupCard(group: Group, onClick: () -> Unit = {}) {
+    ListItem(headlineContent = { Text(group.name.ifBlank { group.path }) },
+        supportingContent = { Text(group.path.ifBlank { group.name }) },
+        leadingContent = { CnbAvatar(avatarUrl = group.avatar, identityPath = group.path.ifBlank { group.name },
+            displayName = group.name, modifier = Modifier.size(40.dp), logoSize = "s") },
+        trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick))
+}

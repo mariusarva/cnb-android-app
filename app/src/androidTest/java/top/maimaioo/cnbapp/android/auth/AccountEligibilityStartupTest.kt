@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.printToLog
@@ -74,6 +75,12 @@ import top.maimaioo.cnbapp.android.data.model.RepoInfo
 import top.maimaioo.cnbapp.android.data.model.UpdateCheckResponse
 import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.data.model.Issue
+import top.maimaioo.cnbapp.android.data.model.Group
+import top.maimaioo.cnbapp.android.data.model.Build
+import top.maimaioo.cnbapp.android.data.model.BuildLogsResponse
+import top.maimaioo.cnbapp.android.data.model.BuildStatusResponse
+import top.maimaioo.cnbapp.android.data.local.HomeLayout
+import top.maimaioo.cnbapp.android.data.local.HomePreferences
 import top.maimaioo.cnbapp.android.network.CNBApiService
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.network.UpdateApiService
@@ -105,6 +112,7 @@ class AccountEligibilityStartupTest {
     @Volatile private var pullStatisticsFail = false
     private var repositoryCodeFails = false
     private var repositoryPagesEnabled = false
+    private var workbenchFixtureEnabled = false
     private var repositoryOverviewSecret = false
     private var repositoryOverviewForbidden = false
     private var repositoryDefaultBranch = "main"
@@ -134,6 +142,11 @@ class AccountEligibilityStartupTest {
         pullStatisticsFail = false
         repositoryCodeFails = false
         repositoryPagesEnabled = false
+        workbenchFixtureEnabled = false
+        app.homePreferences.state.value.accounts.forEach { (account, repos) ->
+            repos.forEach { app.homePreferences.setPinned(account, it, false) }
+        }
+        app.homePreferences.setLayout(HomeLayout.CARDS)
         repositoryOverviewSecret = false
         repositoryOverviewForbidden = false
         repositoryDefaultBranch = "main"
@@ -152,7 +165,24 @@ class AccountEligibilityStartupTest {
             arrayOf(CNBApiService::class.java),
         ) { _, method, arguments ->
             when (method.name) {
-                "getCurrentUser", "getUser" -> User(id = 1234L, username = "fixture-user", nickname = "Fixture User")
+                "getCurrentUser", "getUser" -> if (workbenchFixtureEnabled && app.tokenStore.accessToken?.endsWith("-b") == true) {
+                    User(id = 5678L, username = "fixture-user-b", nickname = "Fixture User B")
+                } else User(id = 1234L, username = "fixture-user", nickname = "Fixture User")
+                "getMyGroups" -> if (workbenchFixtureEnabled && arguments?.get(0) == 1) {
+                    listOf(Group(id = 1, path = "fixture", name = "Fixture Organization"))
+                } else emptyList<Group>()
+                "getGroupRepos" -> if (workbenchFixtureEnabled && arguments?.get(1) == 1) {
+                    repositoryRequests += "group:${arguments[0]}"
+                    listOf(Repo(id = 1, path = "fixture/app", name = "Repo App", visibilityLevel = "Public"))
+                } else emptyList<Repo>()
+                "getBuildLogs" -> {
+                    if (workbenchFixtureEnabled) {
+                        repositoryRequests += "home-build:${arguments?.get(0)}"
+                        BuildLogsResponse(data = listOf(Build(sn = "home-build", title = "首页构建", status = "success",
+                            repo_path = arguments?.get(0) as String, created_at = "2026-10-15T00:00:00Z")), total = 1)
+                    } else BuildLogsResponse()
+                }
+                "getBuildStatus" -> BuildStatusResponse(status = "success")
                 "getMyRepos", "getUserRepos" -> {
                     val pageIndex = if (method.name == "getMyRepos") 0 else 1
                     if (repositoryPagesEnabled && arguments?.get(pageIndex) == 1) {
@@ -172,7 +202,8 @@ class AccountEligibilityStartupTest {
                     check(repositoryPagesEnabled)
                     repositoryRequests += "overview"
                     if (repositoryOverviewForbidden) throw retrofit2.HttpException(Response.error<Any>(403, "denied".toResponseBody()))
-                    Repo(id = 1, path = arguments?.get(0) as String, name = "Repo App",
+                    Repo(id = 1, path = arguments?.get(0) as String,
+                        name = if (workbenchFixtureEnabled && arguments?.get(0) == "fixture/private") "Private" else "Repo App",
                         visibilityLevel = if (repositoryOverviewSecret) "Secret" else "Public",
                         description = "仓库信息示例", star_count = 12, fork_count = 3, license = "MIT")
                 }
@@ -247,6 +278,9 @@ class AccountEligibilityStartupTest {
                         query.state == "all" && query.page == 2 && paginatedOpenPulls ->
                             listOf(crossRepoPull().copy(number = "200", title = "开启尾页 PR"))
                         else -> emptyList()
+                    } else if (workbenchFixtureEnabled && query.repoPath == "fixture/app" && query.state == "open" &&
+                        query.authors == null && query.assignees == null && query.page == 1) {
+                        listOf(PullRequest(number = "18", title = "首页开放 PR", state = "open", repo = RepoInfo(path = "fixture/app")))
                     } else emptyList<PullRequest>()
                 }
                 "getMyIssues" -> if (crossRepoPullEnabled) {
@@ -528,6 +562,89 @@ class AccountEligibilityStartupTest {
             check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it))
         }
         screenshot.recycle()
+    }
+
+    @Test
+    fun workbenchPinsSortsAndPersistsLayoutThroughSettingsAndActivityRecreation() {
+        workbenchFixtureEnabled = true
+        openRepositoryList()
+        composeRule.onNodeWithContentDescription("钉住 Repo App").performClick()
+        composeRule.onNodeWithContentDescription("钉住 Private").performScrollTo().performClick()
+        composeRule.onNodeWithText("首页").performClick()
+        waitForText("1 个开放 PR")
+        composeRule.onNodeWithTag("pinned-project:fixture/app").assertIsDisplayed()
+        saveRepositoryScreenshot("workbench-cards.png")
+        composeRule.onNodeWithText("排序").performClick()
+        val actions = composeRule.onNodeWithTag("project-drag:fixture/private").performScrollTo()
+            .fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        composeRule.runOnIdle { actions.first { it.label == "上移" }.action() }
+        composeRule.onNodeWithText("完成").performClick()
+        val account = HomePreferences.accountKey(User(id = 1234L))!!
+        composeRule.waitUntil(5_000L) { app.homePreferences.state.value.accounts[account]?.firstOrNull()?.path == "fixture/private" }
+
+        composeRule.onNodeWithText("我的").performClick()
+        composeRule.onNodeWithText("设置").performScrollTo().performClick()
+        composeRule.onNodeWithText("首页布局").performClick()
+        composeRule.onNodeWithText("紧凑列表").performClick()
+        composeRule.waitUntil(5_000L) { app.homePreferences.state.value.layout == HomeLayout.COMPACT }
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("首页常用项目").performClick()
+        waitForText("已钉住 2 个项目")
+        composeRule.onNodeWithContentDescription("解除钉住 Private").assertIsDisplayed()
+        saveRepositoryScreenshot("workbench-project-settings.png")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("首页").performClick()
+        waitForText("1 个开放 PR")
+        saveRepositoryScreenshot("workbench-compact.png")
+        scenario!!.recreate()
+        waitForText("常用项目")
+        assertEquals(HomeLayout.COMPACT, app.homePreferences.state.value.layout)
+        assertEquals(listOf("fixture/private", "fixture/app"), app.homePreferences.state.value.accounts[account]!!.map { it.path })
+        composeRule.onNodeWithContentDescription("解除钉住 Private").performScrollTo().performClick()
+        composeRule.onNodeWithTag("pinned-project:fixture/private").assertDoesNotExist()
+        composeRule.onNodeWithText("撤销").performClick()
+        composeRule.onNodeWithTag("pinned-project:fixture/private").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("pinned-project-list").performScrollToNode(hasText("1 个开放 PR"))
+        composeRule.onNodeWithText("1 个开放 PR").performClick()
+        composeRule.onNodeWithTag("repository-tab:PULLS").assertIsSelected()
+        waitForText("首页开放 PR")
+    }
+
+    @Test
+    fun workbenchOrganizationsAndSecretPinsRespectAccountAndRequestBoundaries() {
+        workbenchFixtureEnabled = true
+        repositoryPagesEnabled = true
+        app.homePreferences.setPinned("id:1234", Repo(path = "fixture/key", name = "Key", visibilityLevel = "Secret"), true)
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("密钥仓库 · 请在网页查看")
+        assertFalse(repositoryRequests.any { it == "overview" || it.startsWith("home-build:") })
+        composeRule.onNodeWithText("我的组织").performClick()
+        waitForText("Fixture Organization")
+        composeRule.onNodeWithText("Fixture Organization").performClick()
+        waitForText("fixture/app")
+        assertTrue(repositoryRequests.contains("group:fixture"))
+        composeRule.onNodeWithContentDescription("钉住 Repo App").performClick()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("1 个开放 PR")
+        composeRule.onNodeWithText("构建通过").performClick()
+        waitForText("首页构建")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        scenario!!.close()
+        scenario = null
+        app.oauthManager.clearLocalSession()
+        // fixture 手动切换会话，也执行产品退出流程已有的仓库缓存清理。
+        app.apiRepository.clearSessionCache()
+        fixture.grantedSessions += "account-session-b"
+        authorize("b")
+        launchActivity()
+        waitForText("暂无钉住的仓库")
+        composeRule.onNodeWithTag("pinned-project:fixture/key").assertDoesNotExist()
+        assertTrue(app.homePreferences.state.value.accounts["id:1234"]!!.isNotEmpty())
+        assertTrue(app.homePreferences.state.value.accounts["id:5678"].isNullOrEmpty())
     }
 
     @Test

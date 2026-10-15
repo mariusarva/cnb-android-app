@@ -85,7 +85,10 @@ class CNBApiRepository(
         api.getUser(username)
     }
 
-    suspend fun getMyGroups(): List<Group> = withContext(Dispatchers.IO) { api.getMyGroups() }
+    suspend fun getMyGroups(): List<Group> = withContext(Dispatchers.IO) {
+        loadAllPages { page, pageSize -> api.getMyGroups(page, pageSize) }
+            .distinctBy { it.path.ifBlank { it.name } }
+    }
 
     suspend fun getMyRepos(forceRefresh: Boolean = false): List<Repo> = withContext(Dispatchers.IO) {
         reposRequest.get(forceRefresh) {
@@ -580,7 +583,8 @@ class CNBApiRepository(
                 }
             }
 
-            val builds = mergeBuildLists(cached?.builds.orEmpty(), fetched, limit = limit)
+            // 首页只取一条时不能截断构建页已加载的共享缓存。
+            val builds = mergeBuildLists(cached?.builds.orEmpty(), fetched, limit = maxOf(limit, cached?.builds?.size ?: 0))
             recentBuildsCache.put(
                 repoPath,
                 CachedRepoBuilds(builds = builds, updatedAtMillis = System.currentTimeMillis()),
@@ -597,7 +601,7 @@ class CNBApiRepository(
                     )
                 }
             }
-            builds
+            builds.take(limit)
         }
     }
 
