@@ -46,8 +46,8 @@ export CNB_ALPHA_VERSION_BASE=1.2.3
 unset CNB_RELEASE_NOTES CNB_TAG_MESSAGE CNB_TAG_RELEASE_DESC CNB_COMMIT_MESSAGE_TITLE
 
 allocation() {
-  jq -n --arg channel "$1" --arg version "$2" \
-    '{allocation_id:"fixture-allocation-000001",release_line:"1.2.3",
+  jq -n --arg channel "$1" --arg version "$2" --arg release_line "${3:-1.2.3}" \
+    '{allocation_id:"fixture-allocation-000001",release_line:$release_line,
       channel:$channel,version_name:$version,version_code:123}' > allocation.json
 }
 
@@ -60,7 +60,8 @@ prepare() {
 
 check_release() {
   printf '%s\n' "$1" > expected-notes.txt
-  printf '## 更新内容\n\n%s\n' "$1" > expected-body.md
+  printf '# CNB Android App v%s\n\n本软件为第三方开发的非官方客户端，与 CNB 官方无关。\n\n## 更新内容\n\n%s\n' \
+    "${2:-1.2.3}" "$1" > expected-body.md
   diff -u expected-notes.txt .cnb/release-notes.txt
   diff -u expected-body.md .cnb/release-description.md
 }
@@ -81,6 +82,14 @@ check_release "$CNB_TAG_MESSAGE"
 test ! -e unexpected-command
 test ! -e unexpected-backtick
 echo 'PASS: Tag 多行 Markdown 原样写入 Release 和更新说明，文本不被执行'
+
+allocation release 2.4.6 2.4.6
+export CNB_BRANCH=v2.4.6
+prepare release
+check_release "$CNB_TAG_MESSAGE" 2.4.6
+allocation release 1.2.3
+export CNB_BRANCH=v1.2.3
+echo 'PASS: Release 正文含非官方声明，版本号随正式 Tag 更新，App 更新说明只含更新内容'
 
 export CNB_RELEASE_NOTES='手动覆盖更新说明'
 prepare release

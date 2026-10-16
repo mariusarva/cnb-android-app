@@ -158,8 +158,9 @@ if [ "$channel" = "alpha" ]; then
     printf '%s\n' "$release_entry" > .cnb/release-description.md
   fi
 else
-  # 保留多行 Markdown，避免把正文首行拼接到版本列表项中。
-  printf '## 更新内容\n\n%s\n' "$notes" > .cnb/release-description.md
+  # 正文展示实际版本与非官方声明，Tag 消息继续保留多行 Markdown。
+  printf '# CNB Android App v%s\n\n本软件为第三方开发的非官方客户端，与 CNB 官方无关。\n\n## 更新内容\n\n%s\n' \
+    "$version_name" "$notes" > .cnb/release-description.md
 fi
 
 echo "Prepared $channel metadata: $version_name (versionCode $version_code)"
