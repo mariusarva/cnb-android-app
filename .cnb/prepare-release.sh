@@ -24,7 +24,8 @@ case "$channel" in
       exit 1
     }
     release_tag="$tag"
-    default_notes="${CNB_TAG_RELEASE_DESC:-${CNB_COMMIT_MESSAGE_TITLE:-}}"
+    # 新建 Release 时尚无描述，优先采用附注 Tag 的完整更新内容。
+    default_notes="${CNB_TAG_MESSAGE:-${CNB_TAG_RELEASE_DESC:-${CNB_COMMIT_MESSAGE_TITLE:-}}}"
     prerelease=false
     latest=true
     ;;
@@ -157,7 +158,8 @@ if [ "$channel" = "alpha" ]; then
     printf '%s\n' "$release_entry" > .cnb/release-description.md
   fi
 else
-  printf '%s\n' "$release_entry" > .cnb/release-description.md
+  # 保留多行 Markdown，避免把正文首行拼接到版本列表项中。
+  printf '## 更新内容\n\n%s\n' "$notes" > .cnb/release-description.md
 fi
 
 echo "Prepared $channel metadata: $version_name (versionCode $version_code)"

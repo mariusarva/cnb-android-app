@@ -311,6 +311,10 @@ Content-Type: application/json
 
 Auth-Service 返回的 `allocation_id`、`version_name` 和 `version_code` 会用于构建，并在发布元数据时连同 release line、commit SHA、APK 下载信息、更新说明和证书指纹一并提交。Auth-Service 的 `release_id` 是内部逻辑 ID；CNB Release ID 只用于查询附件。Alpha 构建复用同一个 `v0.1.14-alpha` CNB Release，附件永久保留，Release 描述按 `版本号 + 更新内容` 逐条累积；正式版每个 `vX.Y.Z` tag 建立独立 Release。CNB Release 列表由 `CNB_TOKEN` 按 tag 查询，不需要手工维护 Release ID。
 
+正式 Release 的更新内容默认读取 CNB 内置变量 [`CNB_TAG_MESSAGE`](https://docs.cnb.cool/zh/build/build-in-env.html#cnb_tag_message)，即附注 Tag 的消息，保留换行、列表和其他 Markdown，显示在 Release 正文的“更新内容”下，并通过同一份 `.cnb/release-notes.txt` 发布给 Auth-Service，供 App 更新页展示。优先级为显式 `CNB_RELEASE_NOTES` 覆盖 → `CNB_TAG_MESSAGE` → 已有的 `CNB_TAG_RELEASE_DESC` → `CNB_COMMIT_MESSAGE_TITLE`；全部为空时终止发布。创建正式 Tag 时应将完整更新说明写入消息，例如 `git tag -a vX.Y.Z -F /path/to/release-notes.md`。Alpha 继续默认使用提交标题并累积说明。
+
+发布说明脚本的离线回归可执行 `sh .cnb/tests/prepare-release-test.sh`，只使用临时目录及模拟接口，不分配真实版本、不发布 Release；PR、主分支验证及 Alpha/Release 流水线均会执行。
+
 ### 3. 构建运行
 
 使用 **Android Studio**（Hedgehog 及以上）打开项目，等待 Gradle 同步后直接运行：
