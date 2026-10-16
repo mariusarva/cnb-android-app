@@ -313,7 +313,7 @@ Auth-Service 返回的 `allocation_id`、`version_name` 和 `version_code` 会�
 
 正式 Release 的更新内容默认读取 CNB 内置变量 [`CNB_TAG_MESSAGE`](https://docs.cnb.cool/zh/build/build-in-env.html#cnb_tag_message)，即附注 Tag 的消息，保留换行、列表和其他 Markdown，显示在 Release 正文的“更新内容”下，并通过同一份 `.cnb/release-notes.txt` 发布给 Auth-Service，供 App 更新页展示。优先级为显式 `CNB_RELEASE_NOTES` 覆盖 → `CNB_TAG_MESSAGE` → 已有的 `CNB_TAG_RELEASE_DESC` → `CNB_COMMIT_MESSAGE_TITLE`；全部为空时终止发布。创建正式 Tag 时应将完整更新说明写入消息，例如 `git tag -a vX.Y.Z -F /path/to/release-notes.md`。Alpha 继续默认使用提交标题并累积说明。
 
-发布说明脚本的离线回归可执行 `sh .cnb/tests/prepare-release-test.sh`，只使用临时目录及模拟接口，不分配真实版本、不发布 Release；PR、主分支验证及 Alpha/Release 流水线均会执行。
+发布说明脚本的离线回归可执行 `sh .cnb/tests/prepare-release-test.sh`，只使用临时目录及模拟接口，不分配真实版本、不发布 Release；PR、主分支验证及正式 Release 流水线会执行，Alpha 发布流程不变。
 
 ### 3. 构建运行
 

@@ -110,8 +110,6 @@ $:
         - "gradle/**"
         - gradlew
         - .cnb/resolve-build-env.sh
-        - .cnb/prepare-release.sh
-        - ".cnb/tests/**"
       runner:
         cpus: 8
       docker:
@@ -149,7 +147,6 @@ $:
           image: $ANDROID_BUILD_IMAGE
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
-            sh ./.cnb/tests/prepare-release-test.sh || exit $?
             CNB_ENV_STAGE=alpha-unit-tests
             . ./.cnb/resolve-build-env.sh
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
