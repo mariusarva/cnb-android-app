@@ -24,7 +24,8 @@ case "$channel" in
       exit 1
     }
     release_tag="$tag"
-    default_notes="${CNB_TAG_RELEASE_DESC:-${CNB_COMMIT_MESSAGE_TITLE:-}}"
+    # 新建 Release 时尚无描述，优先采用附注 Tag 的完整更新内容。
+    default_notes="${CNB_TAG_MESSAGE:-${CNB_TAG_RELEASE_DESC:-${CNB_COMMIT_MESSAGE_TITLE:-}}}"
     prerelease=false
     latest=true
     ;;
@@ -157,7 +158,9 @@ if [ "$channel" = "alpha" ]; then
     printf '%s\n' "$release_entry" > .cnb/release-description.md
   fi
 else
-  printf '%s\n' "$release_entry" > .cnb/release-description.md
+  # 正文展示实际版本与非官方声明，Tag 消息继续保留多行 Markdown。
+  printf '# CNB Android App v%s\n\n本软件为第三方开发的非官方客户端，与 CNB 官方无关。\n\n## 更新内容\n\n%s\n' \
+    "$version_name" "$notes" > .cnb/release-description.md
 fi
 
 echo "Prepared $channel metadata: $version_name (versionCode $version_code)"

@@ -2,6 +2,7 @@ package top.maimaioo.cnbapp.android.auth
 
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -15,9 +16,15 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.printToLog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
@@ -56,6 +63,7 @@ import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.MainActivity
 import java.io.IOException
+import java.io.File
 import top.maimaioo.cnbapp.android.data.model.Commit
 import top.maimaioo.cnbapp.android.data.model.ChannelEligibility
 import top.maimaioo.cnbapp.android.data.model.InstallationRegistrationRequest
@@ -67,6 +75,12 @@ import top.maimaioo.cnbapp.android.data.model.RepoInfo
 import top.maimaioo.cnbapp.android.data.model.UpdateCheckResponse
 import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.data.model.Issue
+import top.maimaioo.cnbapp.android.data.model.Group
+import top.maimaioo.cnbapp.android.data.model.Build
+import top.maimaioo.cnbapp.android.data.model.BuildLogsResponse
+import top.maimaioo.cnbapp.android.data.model.BuildStatusResponse
+import top.maimaioo.cnbapp.android.data.local.HomeLayout
+import top.maimaioo.cnbapp.android.data.local.HomePreferences
 import top.maimaioo.cnbapp.android.network.CNBApiService
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.network.UpdateApiService
@@ -96,6 +110,15 @@ class AccountEligibilityStartupTest {
     private var pullFiles = emptyList<ChangedFile>()
     private var paginatedPullCommits = false
     @Volatile private var pullStatisticsFail = false
+    private var repositoryCodeFails = false
+    private var repositoryPagesEnabled = false
+    private var workbenchFixtureEnabled = false
+    private var repositoryOverviewSecret = false
+    private var repositoryOverviewForbidden = false
+    private var repositoryDefaultBranch = "main"
+    private var repositoryHeadFails = false
+    @Volatile private var repositorySecondPageFails = false
+    private val repositoryRequests = CopyOnWriteArrayList<String>()
     private var extraPullRepositories = 0
     private var paginatedOpenPulls = false
     private val pullFileRequests = AtomicInteger()
@@ -117,6 +140,19 @@ class AccountEligibilityStartupTest {
         pullFiles = emptyList()
         paginatedPullCommits = false
         pullStatisticsFail = false
+        repositoryCodeFails = false
+        repositoryPagesEnabled = false
+        workbenchFixtureEnabled = false
+        app.homePreferences.state.value.accounts.forEach { (account, repos) ->
+            repos.forEach { app.homePreferences.setPinned(account, it, false) }
+        }
+        app.homePreferences.setLayout(HomeLayout.CARDS)
+        repositoryOverviewSecret = false
+        repositoryOverviewForbidden = false
+        repositoryDefaultBranch = "main"
+        repositoryHeadFails = false
+        repositorySecondPageFails = false
+        repositoryRequests.clear()
         extraPullRepositories = 0
         paginatedOpenPulls = false
         pullFileRequests.set(0)
@@ -129,14 +165,99 @@ class AccountEligibilityStartupTest {
             arrayOf(CNBApiService::class.java),
         ) { _, method, arguments ->
             when (method.name) {
-                "getCurrentUser", "getUser" -> User(id = 1234L, username = "fixture-user", nickname = "Fixture User")
+                "getCurrentUser", "getUser" -> if (workbenchFixtureEnabled && app.tokenStore.accessToken?.endsWith("-b") == true) {
+                    User(id = 5678L, username = "fixture-user-b", nickname = "Fixture User B")
+                } else User(id = 1234L, username = "fixture-user", nickname = "Fixture User")
+                "getMyGroups" -> if (workbenchFixtureEnabled && arguments?.get(0) == 1) {
+                    listOf(Group(id = 1, path = "fixture", name = "Fixture Organization",
+                        remark = "不展示的组织别名", description = "协作开发组织描述"))
+                } else emptyList<Group>()
+                "getGroupRepos" -> if (workbenchFixtureEnabled && arguments?.get(1) == 1) {
+                    repositoryRequests += "group:${arguments[0]}"
+                    listOf(Repo(id = 1, path = "fixture/app", name = "Repo App", visibilityLevel = "Public"))
+                } else emptyList<Repo>()
+                "getBuildLogs" -> {
+                    if (workbenchFixtureEnabled) {
+                        repositoryRequests += "home-build:${arguments?.get(0)}"
+                        BuildLogsResponse(data = listOf(Build(sn = "home-build", title = "首页构建", status = "success",
+                            repo_path = arguments?.get(0) as String, created_at = "2026-10-15T00:00:00Z")), total = 1)
+                    } else BuildLogsResponse()
+                }
+                "getBuildStatus" -> BuildStatusResponse(status = "success")
                 "getMyRepos", "getUserRepos" -> {
                     val pageIndex = if (method.name == "getMyRepos") 0 else 1
-                    if (crossRepoPullEnabled && arguments?.get(pageIndex) == 1) {
+                    if (repositoryPagesEnabled && arguments?.get(pageIndex) == 1) {
+                        repositoryRequests += method.name
+                        listOf(
+                            Repo(id = 1, path = "fixture/app", name = "Repo App", visibilityLevel = "Public"),
+                            Repo(id = 2, path = "fixture/private", name = "Private", visibilityLevel = "Private"),
+                            Repo(id = 3, path = "fixture/key", name = "Key", visibilityLevel = "Secret"),
+                        )
+                    } else if (crossRepoPullEnabled && arguments?.get(pageIndex) == 1) {
                         listOf(Repo(id = 1L, path = "fixture/fork", visibilityLevel = "Public",
                             forkedFromRepo = RepoInfo(path = "fixture/upstream"))) +
                             (1..extraPullRepositories).map { Repo(id = 10L + it, path = "fixture/extra-$it") }
                     } else emptyList<Repo>()
+                }
+                "getRepo" -> {
+                    check(repositoryPagesEnabled)
+                    repositoryRequests += "overview"
+                    if (repositoryOverviewForbidden) throw retrofit2.HttpException(Response.error<Any>(403, "denied".toResponseBody()))
+                    Repo(id = 1, path = arguments?.get(0) as String,
+                        name = if (workbenchFixtureEnabled && arguments?.get(0) == "fixture/private") "Private" else "Repo App",
+                        visibilityLevel = if (repositoryOverviewSecret) "Secret" else "Public",
+                        description = "仓库信息示例", star_count = 12, fork_count = 3, license = "MIT")
+                }
+                "getHead" -> {
+                    check(repositoryPagesEnabled)
+                    repositoryRequests += "head"
+                    if (repositoryHeadFails) throw IOException("fixture offline")
+                    top.maimaioo.cnbapp.android.data.model.Branch(name = repositoryDefaultBranch, protected = true)
+                }
+                "getBranches" -> {
+                    check(repositoryPagesEnabled)
+                    val page = arguments?.get(1) as Int
+                    repositoryRequests += "branches:$page"
+                    if (page == 1) listOf(top.maimaioo.cnbapp.android.data.model.Branch(name = "main", protected = true)) +
+                        (1..19).map { top.maimaioo.cnbapp.android.data.model.Branch(name = "branch-$it") }
+                    else listOf(top.maimaioo.cnbapp.android.data.model.Branch(name = "feat/mobile + test"))
+                }
+                "getTags" -> {
+                    check(repositoryPagesEnabled)
+                    repositoryRequests += "tags"
+                    listOf(top.maimaioo.cnbapp.android.data.model.Tag(name = "v-fixture"))
+                }
+                "getCommits" -> {
+                    check(repositoryPagesEnabled)
+                    val page = arguments?.get(2) as Int
+                    val ref = arguments?.get(1) as String?
+                    repositoryRequests += "commits:$ref:$page"
+                    if (page == 2 && repositorySecondPageFails) throw IOException("fixture offline")
+                    val prefix = if (ref == "main") "" else "mobile-"
+                    (if (page == 1) 1..20 else 21..21).map {
+                        Commit(id = "${prefix}sha-$it", title = if (prefix.isEmpty()) "提交 $it" else "mobile 提交 $it")
+                    }
+                }
+                "getContents" -> {
+                    check(repositoryPagesEnabled)
+                    val ref = arguments?.get(1) as String?
+                    repositoryRequests += "code:$ref"
+                    if (repositoryCodeFails) throw IOException("fixture offline")
+                    val marker = if (ref == "v-fixture") "from-tag.txt" else if (ref == "main") "from-main.txt" else "from-mobile.txt"
+                    top.maimaioo.cnbapp.android.data.model.ContentResponse(type = "tree", entries = listOf(
+                        top.maimaioo.cnbapp.android.data.model.ContentItem(name = "docs", path = "docs", type = "tree"),
+                        top.maimaioo.cnbapp.android.data.model.ContentItem(name = marker, path = marker, type = "blob"),
+                    ))
+                }
+                "getContentsAtPath" -> {
+                    check(repositoryPagesEnabled)
+                    val path = arguments?.get(1) as String
+                    val ref = arguments?.get(2) as String?
+                    repositoryRequests += "code:$ref:$path"
+                    if (repositoryCodeFails) throw IOException("fixture offline")
+                    if (path == "docs") top.maimaioo.cnbapp.android.data.model.ContentResponse(type = "tree", entries = listOf(
+                        top.maimaioo.cnbapp.android.data.model.ContentItem(name = "readme.txt", path = "docs/readme.txt", type = "blob"),
+                    )) else top.maimaioo.cnbapp.android.data.model.ContentResponse(type = "blob", content = "file:$ref:$path")
                 }
                 "getPulls" -> {
                     checkNotNull(arguments)
@@ -158,6 +279,9 @@ class AccountEligibilityStartupTest {
                         query.state == "all" && query.page == 2 && paginatedOpenPulls ->
                             listOf(crossRepoPull().copy(number = "200", title = "开启尾页 PR"))
                         else -> emptyList()
+                    } else if (workbenchFixtureEnabled && query.repoPath == "fixture/app" && query.state == "open" &&
+                        query.authors == null && query.assignees == null && query.page == 1) {
+                        listOf(PullRequest(number = "18", title = "首页开放 PR", state = "open", repo = RepoInfo(path = "fixture/app")))
                     } else emptyList<PullRequest>()
                 }
                 "getMyIssues" -> if (crossRepoPullEnabled) {
@@ -166,6 +290,14 @@ class AccountEligibilityStartupTest {
                         title = if (state == "open") "开启 Issue 回归" else "关闭 Issue 回归",
                         repo = RepoInfo(path = "fixture/upstream")))
                 } else emptyList<Issue>()
+                "getIssues" -> {
+                    checkNotNull(arguments)
+                    repositoryRequests += "issues:${arguments[0]}"
+                    if (workbenchFixtureEnabled && arguments[0] == "fixture/app" &&
+                        arguments[1] == "open" && arguments[4] == 1) {
+                        listOf(Issue(number = "7", title = "首页开放 Issue", state = "open", repo = RepoInfo(path = "fixture/app")))
+                    } else emptyList<Issue>()
+                }
                 "getPull" -> {
                     check(crossRepoPullEnabled)
                     checkNotNull(arguments)
@@ -313,6 +445,489 @@ class AccountEligibilityStartupTest {
         waitForText("协作")
         // 手动按钮还会检查 Alpha 更新，其登记是现有更新安全校验的一部分。
         composeRule.waitUntil(timeoutMillis = 5_000L) { fixture.authenticatedRegistrations.size == 3 }
+    }
+
+    private fun openRepositoryList() {
+        repositoryPagesEnabled = true
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("协作")
+        composeRule.onNodeWithText("仓库").performClick()
+        waitForText("fixture/app")
+    }
+
+    @Test
+    fun repositorySearchAndFiltersSurviveMainTabSwitchAndRefreshHitsNetwork() {
+        openRepositoryList()
+        composeRule.onNodeWithText("搜索名称、路径或描述").performTextInput("app")
+        waitForText("显示 1 / 3 个仓库")
+        composeRule.onNodeWithText("私有").performClick()
+        waitForText("没有匹配的仓库，请调整搜索或筛选条件")
+        composeRule.onNodeWithText("首页").performClick()
+        composeRule.onNodeWithText("仓库").performClick()
+        waitForText("显示 0 / 3 个仓库")
+        composeRule.onNodeWithContentDescription("清空搜索").performClick()
+        waitForText("fixture/private")
+        val before = repositoryRequests.count { it == "getMyRepos" }
+        composeRule.onNodeWithContentDescription("刷新仓库").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { repositoryRequests.count { it == "getMyRepos" } > before }
+    }
+
+    @Test
+    fun repositoryTabsLoadOnDemandAndRetryTheFailedCommitPageThenOpenTagCode() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("from-main.txt")
+        assertEquals(0, repositoryRequests.count { it.startsWith("branches:") || it == "tags" || it.startsWith("commits:") })
+        composeRule.onNodeWithText("提交").performClick()
+        waitForText("提交 1")
+        repositorySecondPageFails = true
+        composeRule.onNodeWithTag("repository-page-list").performScrollToNode(hasText("加载更多"))
+        composeRule.onNodeWithText("加载更多").performClick()
+        waitForText("加载失败，请检查网络后重试")
+        repositorySecondPageFails = false
+        composeRule.onNodeWithText("重试").performClick()
+        composeRule.onNodeWithTag("repository-page-list").performScrollToNode(hasText("提交 21"))
+        waitForText("提交 21")
+        assertEquals(listOf("commits:main:1", "commits:main:2", "commits:main:2"), repositoryRequests.filter { it.startsWith("commits:") })
+        composeRule.onNodeWithText("分支").assertDoesNotExist()
+        composeRule.onNodeWithText("代码").performClick()
+        waitForText("from-main.txt")
+        assertEquals(0, repositoryRequests.count { it.startsWith("branches:") || it == "tags" })
+        composeRule.onNodeWithTag("code-ref-selector").performClick()
+        waitForText("branch-1")
+        composeRule.onNodeWithText("标签").performClick()
+        waitForText("v-fixture")
+        composeRule.onNodeWithText("v-fixture").performClick()
+        waitForText("from-tag.txt")
+        assertTrue(repositoryRequests.contains("code:v-fixture"))
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("显示 3 / 3 个仓库")
+        assertEquals(1, repositoryRequests.count { it == "tags" })
+    }
+
+    @Test
+    fun commitBranchFilterPaginatesRefreshesAndSurvivesVersionNavigation() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("from-main.txt")
+        composeRule.onNodeWithText("提交").performClick()
+        waitForText("提交 1")
+        assertEquals(listOf("commits:main:1"), repositoryRequests.filter { it.startsWith("commits:") })
+        assertEquals(0, repositoryRequests.count { it.startsWith("branches:") })
+
+        val tabBounds = composeRule.onNodeWithTag("repository-tabs").fetchSemanticsNode().boundsInRoot
+        val firstTab = composeRule.onNodeWithTag("repository-tab:CODE").fetchSemanticsNode().boundsInRoot
+        val lastTab = composeRule.onNodeWithTag("repository-tab:PULLS").fetchSemanticsNode().boundsInRoot
+        assertEquals(tabBounds.left, firstTab.left, 1f)
+        assertEquals(tabBounds.right, lastTab.right, 1f)
+        assertEquals(firstTab.width, lastTab.width, 1f)
+        val summary = composeRule.onNodeWithTag("commit-summary:sha-1").fetchSemanticsNode().boundsInRoot
+        val action = composeRule.onNodeWithTag("commit-version:sha-1").fetchSemanticsNode().boundsInRoot
+        assertTrue("版本入口应在提交摘要右侧", action.left >= summary.right)
+
+        composeRule.onNodeWithTag("commit-ref-selector").performClick()
+        waitForText("搜索分支")
+        composeRule.onNodeWithText("标签").assertDoesNotExist()
+        composeRule.onNodeWithTag("commit-ref-search").performTextInput("mobile")
+        waitForText("feat/mobile + test")
+        composeRule.onNodeWithText("feat/mobile + test").performClick()
+        waitForText("mobile 提交 1")
+        composeRule.onNodeWithText("提交 1").assertDoesNotExist()
+        assertTrue(repositoryRequests.contains("branches:2"))
+        assertTrue(repositoryRequests.contains("commits:feat/mobile + test:1"))
+        saveRepositoryScreenshot("repository-commits.png")
+
+        composeRule.onNodeWithTag("repository-page-list").performScrollToNode(hasText("加载更多"))
+        composeRule.onNodeWithText("加载更多").performClick()
+        composeRule.onNodeWithTag("repository-page-list").performScrollToNode(hasText("mobile 提交 21"))
+        waitForText("mobile 提交 21")
+        assertTrue(repositoryRequests.contains("commits:feat/mobile + test:2"))
+        composeRule.onNodeWithTag("commit-version:mobile-sha-21").performClick()
+        waitForText("from-mobile.txt")
+        assertTrue(repositoryRequests.contains("code:mobile-sha-21"))
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("mobile 提交 21")
+        composeRule.onNodeWithText("feat/mobile + test").assertIsDisplayed()
+
+        composeRule.onNodeWithContentDescription("刷新当前标签").performClick()
+        composeRule.onNodeWithTag("repository-page-list").performScrollToNode(hasText("mobile 提交 1"))
+        waitForText("mobile 提交 1")
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            repositoryRequests.count { it == "commits:feat/mobile + test:1" } == 2
+        }
+        composeRule.onNodeWithTag("commit-ref-selector").performClick()
+        waitForText("搜索分支")
+        composeRule.onNodeWithText("main").performClick()
+        waitForText("提交 1")
+        composeRule.onNodeWithText("mobile 提交 1").assertDoesNotExist()
+    }
+
+    private fun saveRepositoryScreenshot(name: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val screenshot = instrumentation.uiAutomation.takeScreenshot()
+        File(instrumentation.targetContext.getExternalFilesDir(null), name).outputStream().use {
+            check(screenshot.compress(Bitmap.CompressFormat.PNG, 100, it))
+        }
+        screenshot.recycle()
+    }
+
+    @Test
+    fun workbenchPinsSortsAndPersistsLayoutThroughSettingsAndActivityRecreation() {
+        workbenchFixtureEnabled = true
+        openRepositoryList()
+        composeRule.onNodeWithContentDescription("钉住 Repo App").performClick()
+        composeRule.onNodeWithContentDescription("钉住 Private").performScrollTo().performClick()
+        composeRule.onNodeWithText("首页").performClick()
+        waitForText("1 个开放 PR")
+        composeRule.onNodeWithText("fixture-user").assertIsDisplayed()
+        composeRule.onNodeWithTag("pinned-project:fixture/app").assertIsDisplayed()
+        saveRepositoryScreenshot("workbench-cards.png")
+        composeRule.onNodeWithText("排序").performClick()
+        val actions = composeRule.onNodeWithTag("project-drag:fixture/private").performScrollTo()
+            .fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        composeRule.runOnIdle { actions.first { it.label == "上移" }.action() }
+        composeRule.onNodeWithText("完成").performClick()
+        val account = HomePreferences.accountKey(User(id = 1234L))!!
+        composeRule.waitUntil(5_000L) { app.homePreferences.state.value.accounts[account]?.firstOrNull()?.path == "fixture/private" }
+
+        composeRule.onNodeWithText("我的").performClick()
+        composeRule.onNodeWithText("设置").performScrollTo().performClick()
+        composeRule.onNodeWithText("首页布局").performClick()
+        composeRule.onNodeWithText("紧凑列表").performClick()
+        composeRule.waitUntil(5_000L) { app.homePreferences.state.value.layout == HomeLayout.COMPACT }
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("首页常用项目").performClick()
+        waitForText("已钉住 2 个项目")
+        composeRule.onNodeWithContentDescription("解除钉住 Private").assertIsDisplayed()
+        saveRepositoryScreenshot("workbench-project-settings.png")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("首页").performClick()
+        waitForText("1 个开放 PR")
+        saveRepositoryScreenshot("workbench-compact.png")
+        scenario!!.recreate()
+        waitForText("常用项目")
+        assertEquals(HomeLayout.COMPACT, app.homePreferences.state.value.layout)
+        assertEquals(listOf("fixture/private", "fixture/app"), app.homePreferences.state.value.accounts[account]!!.map { it.path })
+        composeRule.onNodeWithContentDescription("解除钉住 Private").performScrollTo().performClick()
+        composeRule.onNodeWithTag("pinned-project:fixture/private").assertDoesNotExist()
+        composeRule.onNodeWithText("撤销").performClick()
+        composeRule.onNodeWithTag("pinned-project:fixture/private").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("pinned-project-list").performScrollToNode(hasText("1 个开放 Issue"))
+        composeRule.onNodeWithText("1 个开放 Issue").performClick()
+        composeRule.onNodeWithTag("repository-tab:ISSUES").assertIsSelected()
+        waitForText("首页开放 Issue")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithTag("pinned-project-list").performScrollToNode(hasText("1 个开放 PR"))
+        composeRule.onNodeWithText("1 个开放 PR").performClick()
+        composeRule.onNodeWithTag("repository-tab:PULLS").assertIsSelected()
+        waitForText("首页开放 PR")
+    }
+
+    @Test
+    fun pinNoticeDisappearsAutomaticallyAndUnpinStillSupportsUndo() {
+        workbenchFixtureEnabled = true
+        openRepositoryList()
+        composeRule.onNodeWithContentDescription("钉住 Repo App").performClick()
+        waitForText("已钉住到首页")
+        composeRule.waitUntil(10_000L) {
+            composeRule.onAllNodesWithText("已钉住到首页").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithText("首页").performClick()
+        waitForText("1 个开放 Issue")
+        composeRule.onNodeWithContentDescription("解除钉住 Repo App").performClick()
+        waitForText("已解除钉住")
+        composeRule.onNodeWithTag("pinned-project:fixture/app").assertDoesNotExist()
+        composeRule.onNodeWithText("撤销").performClick()
+        composeRule.onNodeWithTag("pinned-project:fixture/app").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("解除钉住 Repo App").performClick()
+        waitForText("已解除钉住")
+        composeRule.waitUntil(10_000L) {
+            composeRule.onAllNodesWithText("已解除钉住").fetchSemanticsNodes().isEmpty()
+        }
+        composeRule.onNodeWithText("暂无钉住的仓库").assertIsDisplayed()
+        composeRule.onNodeWithText("撤销").assertDoesNotExist()
+    }
+
+    @Test
+    fun workbenchOrganizationsAndSecretPinsRespectAccountAndRequestBoundaries() {
+        workbenchFixtureEnabled = true
+        repositoryPagesEnabled = true
+        app.homePreferences.setPinned("id:1234", Repo(path = "fixture/key", name = "Key", visibilityLevel = "Secret"), true)
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("密钥仓库 · 请在网页查看")
+        assertFalse(repositoryRequests.any { it == "overview" || it.startsWith("home-build:") || it.startsWith("issues:") })
+        composeRule.onNodeWithText("我的组织").performClick()
+        waitForText("Fixture Organization")
+        composeRule.onNodeWithText("协作开发组织描述").assertIsDisplayed()
+        composeRule.onNodeWithText("不展示的组织别名").assertDoesNotExist()
+        composeRule.onNodeWithText("Fixture Organization").performClick()
+        waitForText("fixture/app")
+        assertTrue(repositoryRequests.contains("group:fixture"))
+        composeRule.onNodeWithContentDescription("钉住 Repo App").performClick()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("1 个开放 PR")
+        composeRule.onNodeWithText("构建通过").performClick()
+        waitForText("首页构建")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        scenario!!.close()
+        scenario = null
+        app.oauthManager.clearLocalSession()
+        // fixture 手动切换会话，也执行产品退出流程已有的仓库缓存清理。
+        app.apiRepository.clearSessionCache()
+        fixture.grantedSessions += "account-session-b"
+        authorize("b")
+        launchActivity()
+        waitForText("暂无钉住的仓库")
+        composeRule.onNodeWithTag("pinned-project:fixture/key").assertDoesNotExist()
+        assertTrue(app.homePreferences.state.value.accounts["id:1234"]!!.isNotEmpty())
+        assertTrue(app.homePreferences.state.value.accounts["id:5678"].isNullOrEmpty())
+    }
+
+    @Test
+    fun profileScrollsWithinMainNavigationAndRetainsPositionAcrossTabsAndUpdates() {
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("协作")
+        composeRule.onNodeWithText("我的").performClick()
+        waitForText("Fixture User")
+        composeRule.onNode(hasScrollAction()).performTouchInput { swipeUp() }
+        composeRule.onNodeWithText("退出登录").assertIsDisplayed()
+        saveRepositoryScreenshot("profile-scroll-bottom.png")
+
+        composeRule.onNodeWithText("首页").performClick()
+        composeRule.onNodeWithText("我的").performClick()
+        composeRule.onNodeWithText("退出登录").assertIsDisplayed()
+        composeRule.onNodeWithText("设置").performScrollTo().performClick()
+        composeRule.onNodeWithText("应用更新").performScrollTo().performClick()
+        waitForText("当前版本", substring = true)
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("应用更新").assertIsDisplayed()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNode(hasScrollAction()).performTouchInput { swipeDown() }
+        composeRule.onNodeWithText("Fixture User").assertIsDisplayed()
+        saveRepositoryScreenshot("profile-scroll-top.png")
+    }
+
+    @Test
+    fun backReturnsEachMainTabToHomeBeforeLeavingAndKeepsDetailNavigation() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("from-main.txt")
+        androidx.test.espresso.Espresso.pressBack()
+        waitForText("搜索名称、路径或描述")
+        androidx.test.espresso.Espresso.pressBack()
+        waitForText("常用项目")
+        listOf("协作", "构建", "我的", "仓库").forEach { tab ->
+            composeRule.onNodeWithText(tab).performClick()
+            androidx.test.espresso.Espresso.pressBack()
+            composeRule.onNodeWithText("常用项目").assertIsDisplayed()
+            assertEquals(Lifecycle.State.RESUMED, scenario!!.state)
+        }
+        androidx.test.espresso.Espresso.pressBackUnconditionally()
+        composeRule.waitUntil(5_000L) { scenario!!.state != Lifecycle.State.RESUMED }
+    }
+
+    @Test
+    fun settingsUpdatesAndDiagnosticsReturnToTheirParentWithBothBackControls() {
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("常用项目")
+        composeRule.onNodeWithText("我的").performClick()
+        composeRule.onNodeWithText("设置").performScrollTo().performClick()
+        composeRule.onNodeWithText("应用更新").performScrollTo().performClick()
+        waitForText("当前版本", substring = true)
+        androidx.test.espresso.Espresso.pressBack()
+        waitForText("首页布局")
+        repeat(2) { attempt ->
+            composeRule.onNodeWithText("诊断日志").performScrollTo().performClick()
+            waitForText("Debug / Alpha 本地记录")
+            composeRule.onNodeWithText("导出完整日志").assertIsDisplayed()
+            if (attempt == 0) composeRule.onNodeWithContentDescription("返回").performClick()
+            else androidx.test.espresso.Espresso.pressBack()
+            waitForText("首页布局")
+            composeRule.onNodeWithText("应用更新").assertIsDisplayed()
+        }
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        composeRule.onNodeWithText("设置").assertIsDisplayed()
+        androidx.test.espresso.Espresso.pressBack()
+        composeRule.onNodeWithText("常用项目").assertIsDisplayed()
+    }
+
+    @Test
+    fun actualDefaultBranchIsVisibleInCodeAndCommitsWithoutOpeningBranchListAndHeadCanRetry() {
+        openRepositoryList()
+        repositoryDefaultBranch = "release/稳定 + Android"
+        repositoryHeadFails = true
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("加载失败，请检查网络后重试")
+        composeRule.onNodeWithText("默认分支").assertDoesNotExist()
+        assertEquals(0, repositoryRequests.count { it.startsWith("code:") })
+        repositoryHeadFails = false
+        composeRule.onNodeWithText("重试").performClick()
+        waitForText("from-mobile.txt")
+        composeRule.onNodeWithText(repositoryDefaultBranch).assertIsDisplayed()
+        assertTrue(repositoryRequests.contains("code:$repositoryDefaultBranch"))
+        saveRepositoryScreenshot("repository-default-code.png")
+        composeRule.onNodeWithText("提交").performClick()
+        waitForText("mobile 提交 1")
+        composeRule.onNodeWithText(repositoryDefaultBranch).assertIsDisplayed()
+        assertTrue(repositoryRequests.contains("commits:$repositoryDefaultBranch:1"))
+        assertEquals(2, repositoryRequests.count { it == "head" })
+        assertEquals(0, repositoryRequests.count { it.startsWith("branches:") })
+        composeRule.onNodeWithText("默认分支").assertDoesNotExist()
+        saveRepositoryScreenshot("repository-default-commits.png")
+    }
+
+    @Test
+    fun repositoryInformationAndTabSwitchPreserveCodeBranchAndFileWhileRefreshReadsCurrentVersion() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("from-main.txt")
+        composeRule.onNodeWithTag("repository-tab:CODE").assertIsSelected()
+        composeRule.onNodeWithText("概览").assertDoesNotExist()
+        composeRule.onNodeWithText("浏览代码").assertDoesNotExist()
+        saveRepositoryScreenshot("repository-code.png")
+        composeRule.onNodeWithTag("code-ref-selector").performClick()
+        waitForText("搜索分支")
+        composeRule.onNodeWithTag("code-ref-search").performTextInput("mobile")
+        waitForText("feat/mobile + test")
+        composeRule.onNodeWithText("feat/mobile + test").performClick()
+        waitForText("from-mobile.txt")
+        composeRule.onNodeWithText("docs").performClick()
+        waitForText("readme.txt")
+        composeRule.onNodeWithText("readme.txt").performClick()
+        waitForText("file:feat/mobile + test:docs/readme.txt")
+        val beforeInfo = repositoryRequests.size
+        composeRule.onNodeWithContentDescription("仓库信息").performClick()
+        waitForText("仓库信息示例")
+        composeRule.onNodeWithText("许可证：MIT").assertIsDisplayed()
+        saveRepositoryScreenshot("repository-information.png")
+        assertEquals("信息面板复用已加载元数据", beforeInfo, repositoryRequests.size)
+        androidx.test.espresso.Espresso.pressBack()
+        waitForText("file:feat/mobile + test:docs/readme.txt")
+        composeRule.onNodeWithText("提交").performClick()
+        waitForText("提交 1")
+        composeRule.onNodeWithText("代码").performClick()
+        waitForText("file:feat/mobile + test:docs/readme.txt")
+        composeRule.onNodeWithTag("code-location").assertIsDisplayed()
+        assertEquals(1, repositoryRequests.count { it == "code:feat/mobile + test:docs/readme.txt" })
+        composeRule.onNodeWithContentDescription("刷新当前标签").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) {
+            repositoryRequests.count { it == "code:feat/mobile + test:docs/readme.txt" } == 2
+        }
+        waitForText("file:feat/mobile + test:docs/readme.txt")
+        composeRule.onNodeWithContentDescription("仓库信息").performClick()
+        waitForText("默认分支：main")
+        composeRule.onNodeWithContentDescription("刷新仓库信息").performClick()
+        composeRule.waitUntil(timeoutMillis = 5_000) { repositoryRequests.count { it == "overview" } == 2 }
+        composeRule.onNodeWithContentDescription("关闭仓库信息").performClick()
+        waitForText("file:feat/mobile + test:docs/readme.txt")
+        composeRule.onNodeWithContentDescription("仓库信息").performClick()
+        waitForText("默认分支：main")
+        composeRule.onNodeWithText("默认分支：main").performClick()
+        waitForText("from-main.txt")
+        composeRule.onNodeWithTag("repository-tab:CODE").assertIsSelected()
+        composeRule.onNodeWithText("file:feat/mobile + test:docs/readme.txt").assertDoesNotExist()
+    }
+
+    @Test
+    fun repositoryInformationPermissionFailureClearsCodeAndRetryStartsAtRoot() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("from-main.txt")
+        composeRule.onNodeWithText("docs").performClick()
+        waitForText("readme.txt")
+        composeRule.onNodeWithText("readme.txt").performClick()
+        waitForText("file:main:docs/readme.txt")
+        repositoryOverviewForbidden = true
+        composeRule.onNodeWithContentDescription("仓库信息").performClick()
+        waitForText("仓库信息示例")
+        composeRule.onNodeWithContentDescription("刷新仓库信息").performClick()
+        waitForText("无法读取，请检查登录授权与仓库访问权限")
+        composeRule.onNodeWithText("file:main:docs/readme.txt").assertDoesNotExist()
+        repositoryOverviewForbidden = false
+        composeRule.onNodeWithText("重试").performClick()
+        waitForText("from-main.txt")
+        composeRule.onNodeWithText("file:main:docs/readme.txt").assertDoesNotExist()
+        assertEquals(2, repositoryRequests.count { it == "code:main" })
+    }
+
+    @Test
+    fun secretDiscoveredInRepositoryMetadataBlocksDefaultCodeTab() {
+        openRepositoryList()
+        repositoryOverviewSecret = true
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("该仓库仅支持网页访问")
+        assertEquals(1, repositoryRequests.count { it == "overview" })
+        assertEquals(0, repositoryRequests.count { it.startsWith("code:") || it.startsWith("branches:") || it == "tags" || it.startsWith("commits:") })
+    }
+
+    @Test
+    fun codeBranchSearchReadsLaterPagesAndSwitchingClearsTheOldDirectoryAndFile() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("from-main.txt")
+        composeRule.onNodeWithText("docs").performClick()
+        waitForText("readme.txt")
+        composeRule.onNodeWithText("readme.txt").performClick()
+        waitForText("file:main:docs/readme.txt")
+        composeRule.onNodeWithTag("code-ref-selector").performClick()
+        waitForText("搜索分支")
+        composeRule.onNodeWithTag("code-ref-search").performTextInput("mobile")
+        waitForText("feat/mobile + test")
+        composeRule.onNodeWithText("feat/mobile + test").performClick()
+        waitForText("from-mobile.txt")
+        composeRule.onNodeWithText("file:main:docs/readme.txt").assertDoesNotExist()
+        assertTrue(repositoryRequests.contains("branches:2"))
+        assertTrue(repositoryRequests.contains("code:feat/mobile + test"))
+        composeRule.onNodeWithText("docs").performClick()
+        waitForText("readme.txt")
+        composeRule.onNodeWithText("readme.txt").performClick()
+        waitForText("file:feat/mobile + test:docs/readme.txt")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("readme.txt")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("from-mobile.txt")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("显示 3 / 3 个仓库")
+    }
+
+    @Test
+    fun codeReadFailureHasRetryAndBackExitsOnlyTheFailedFile() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("from-main.txt")
+        repositoryCodeFails = true
+        composeRule.onNodeWithText("from-main.txt").performClick()
+        waitForText("加载失败，请检查网络后重试")
+        repositoryCodeFails = false
+        composeRule.onNodeWithText("重试").performClick()
+        waitForText("file:main:from-main.txt")
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("from-main.txt")
+        assertEquals(2, repositoryRequests.count { it == "code:main:from-main.txt" })
+        repositoryCodeFails = true
+        composeRule.onNodeWithText("from-main.txt").performClick()
+        waitForText("加载失败，请检查网络后重试")
+        repositoryCodeFails = false
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("from-main.txt")
+    }
+
+    @Test
+    fun secretRepositoryShowsWebNoticeWithoutCallingAnyContentEndpoint() {
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/key").performClick()
+        waitForText("该仓库仅支持网页访问")
+        assertEquals(0, repositoryRequests.count { it == "overview" || it.startsWith("branches:") || it == "tags" || it.startsWith("commits:") })
     }
 
     @Test

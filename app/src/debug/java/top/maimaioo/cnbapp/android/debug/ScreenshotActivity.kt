@@ -74,7 +74,7 @@ import top.maimaioo.cnbapp.android.ui.screens.BuildCard
 import top.maimaioo.cnbapp.android.ui.components.CommentCard
 import top.maimaioo.cnbapp.android.ui.screens.GroupCard
 import top.maimaioo.cnbapp.android.ui.screens.IssueRow
-import top.maimaioo.cnbapp.android.ui.screens.RepoCard
+import top.maimaioo.cnbapp.android.ui.components.RepoCard
 import top.maimaioo.cnbapp.android.ui.theme.CNBTheme
 
 class ScreenshotActivity : ComponentActivity() {

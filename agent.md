@@ -125,3 +125,32 @@
 - 创建 Tag 前同步更新 `app/build.gradle.kts`：`versionName` 去掉 Tag 前缀 `v`，`versionCode` 必须比已发布版本单调递增；完成单元测试、Debug/Release 构建和 APK 校验后再创建 Tag。
 - Tag 描述使用 Markdown，列出本次发布的功能、安全、兼容性和已知限制；Release 构建使用受控密钥仓库注入的固定签名，不得把 keystore 或密码提交到仓库。
 - 推送 Tag 前确认工作区干净，目标提交已经推送到远端分支，再执行 `git push origin <tag>` 触发 CNB Release 流水线。
+
+### 正式 Release 的 Tag 更新内容
+
+- 正式 `vX.Y.Z` 必须使用附注 Tag，并写入完整的中文 Markdown 更新说明。流水线从 `CNB_TAG_MESSAGE` 读取消息，将其用于 Release 正文和 App 更新页；不能只写版本号、合并标题或“发布正式版”。
+- 生成说明前，核对最近一个**正式 Release Tag**（排除 Alpha 等预发布标签）到待发布提交的完整差异，覆盖期间已合入的功能与修复，不只概括最后一次提交或当前 PR。
+- 使用面向用户的简洁列表，说明新增能力、体验优化和修复结果；同一功能的多次打磨合并为一项，不直接粘贴 Git 提交记录。必要时补充兼容性变化、安全修复或已知限制，不将方案、未完成能力或 fixture 验证写成已交付功能。
+- **Tag 消息只写更新内容**，不要重复添加 `CNB Android App vX.Y.Z`、非官方声明或 `## 更新内容`。`.cnb/prepare-release.sh` 会根据实际版本自动生成以下正文结构：
+
+  ```markdown
+  # CNB Android App v<实际版本号>
+
+  本软件为第三方开发的非官方客户端，与 CNB 官方无关。
+
+  ## 更新内容
+
+  <Tag 消息中的完整 Markdown 更新说明>
+  ```
+
+- Tag 消息示例（条目必须按实际发布范围重新生成，不能照抄）：
+
+  ```markdown
+  - 新增常用项目首页，支持钉住、解除钉住、撤销和拖拽排序。
+  - 支持项目卡片与紧凑列表两种首页布局，可在设置中切换。
+  - 完善代码与提交浏览，支持分支筛选并直接显示实际分支名称。
+  - 修复“我的”页无法滚动及解除钉住提示持续显示的问题。
+  ```
+
+- 先将正文写入临时 UTF-8 文件，再用 `git tag -a vX.Y.Z -F /path/to/release-notes.md` 创建附注 Tag，保留真实换行和 Markdown 字符；不要通过可能展开反引号或 `$()` 的命令字符串拼接正文。推送前用 `git for-each-ref --format='%(contents)' refs/tags/vX.Y.Z` 核对消息，并按前述发布规则确认版本、目标提交及验证结果。
+- 常规正式发布使用 Tag 消息，不依赖提交标题或旧 Release 描述兜底。若显式设置 `CNB_RELEASE_NOTES`，它会优先覆盖 Tag 消息，须核对该覆盖内容；不改变 Alpha 的提交标题来源与历史说明累积方式。

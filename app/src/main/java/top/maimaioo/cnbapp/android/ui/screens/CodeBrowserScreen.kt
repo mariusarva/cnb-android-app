@@ -1,5 +1,7 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -12,104 +14,96 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.ContentItem
+import top.maimaioo.cnbapp.android.ui.components.RepositoryFeedback
+import top.maimaioo.cnbapp.android.ui.components.RepositoryRefSelector
+import top.maimaioo.cnbapp.android.ui.components.RepositoryRefSheet
 import top.maimaioo.cnbapp.android.ui.viewmodel.CodeBrowserViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.CodeBrowserViewModelFactory
 
-/**
- * 代码浏览页：浏览目录树与查看文件内容。
- */
+/** 代码浏览页把版本选择和文件树放在同一个入口，保留各版本的滚动位置。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CodeBrowserScreen(repoPath: String, ref: String, path: String, navController: NavController) {
-    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as CNBApplication
+    val context = LocalContext.current
+    val app = context.applicationContext as CNBApplication
     val viewModel: CodeBrowserViewModel = viewModel(factory = CodeBrowserViewModelFactory(app))
     LaunchedEffect(repoPath, ref, path) {
         viewModel.open(repoPath, ref.ifBlank { null }, path.takeIf(String::isNotBlank))
     }
-
-    val items by viewModel.items.collectAsState()
-    val fileContent by viewModel.fileContent.collectAsState()
-    val loading by viewModel.loading.collectAsState()
-    val error by viewModel.error.collectAsState()
-    val currentDir by viewModel.currentDir.collectAsState()
-    val currentFile by viewModel.currentFile.collectAsState()
-
-    val scrollStates = rememberSaveableStateHolder()
-    val onBack: () -> Unit = {
-        if (!viewModel.navigateBack()) navController.popBackStack()
-    }
+    val state by viewModel.state.collectAsState()
+    val onBack: () -> Unit = { if (!viewModel.navigateBack()) navController.popBackStack() }
     BackHandler(onBack = onBack)
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(currentFile ?: currentDir.ifBlank { "/" }, maxLines = 1) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
-                )
-            )
-        }
-    ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-        ) {
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text(state.file?.substringAfterLast('/') ?: "代码", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            navigationIcon = { IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+            } },
+        )
+    }) { padding ->
+        CodeBrowserContent(repoPath, viewModel, { navController.popBackStack() }, Modifier.padding(padding))
+    }
+}
+
+/** 仓库代码标签与提交版本页共用内容，导航和顶栏由各自入口负责。 */
+@Composable
+internal fun CodeBrowserContent(repoPath: String, viewModel: CodeBrowserViewModel, onExit: () -> Unit,
+    modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val state by viewModel.state.collectAsState()
+    val branches by viewModel.branches.collectAsState()
+    val tags by viewModel.tags.collectAsState()
+    var showRefs by rememberSaveable(repoPath) { mutableStateOf(false) }
+    val scrollStates = rememberSaveableStateHolder()
+    if (state.secret) {
+        SecretRepositoryNotice(repoPath, modifier.fillMaxSize(),
+            onOpenInBrowser = { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(secretRepositoryWebUrl(repoPath)))) },
+            onBack = onExit)
+    } else Column(modifier.fillMaxSize()) {
+        RepositoryRefSelector(state.ref, state.ready && state.canRetry, { showRefs = true },
+            testTagPrefix = "code-ref", description = "切换分支或标签", loading = state.loading)
+        val location = state.file ?: state.directory
+        if (location.isNotBlank()) Text(location, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).testTag("code-location"),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        HorizontalDivider()
+        Box(Modifier.fillMaxSize()) {
             when {
-                loading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                error != null -> Text(
-                    error.orEmpty(),
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(16.dp),
-                    color = MaterialTheme.colorScheme.error
-                )
-                fileContent != null -> scrollStates.SaveableStateProvider("file:$repoPath:$ref:$currentFile") {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        state = rememberLazyListState(),
-                        contentPadding = PaddingValues(16.dp),
-                    ) {
-                        items(fileContent.orEmpty().lines()) { line ->
-                            Text(
-                                text = line,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 13.sp,
-                            )
+                state.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center))
+                state.error != null -> Box(Modifier.align(Alignment.Center).padding(24.dp)) {
+                    RepositoryFeedback(state.error.orEmpty(), state.canRetry, viewModel::retry)
+                }
+                state.content != null -> scrollStates.SaveableStateProvider("file:$repoPath:${state.ref}:${state.file}") {
+                    LazyColumn(modifier = Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(16.dp)) {
+                        items(state.content.orEmpty().lines()) { line ->
+                            Text(line, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                         }
                     }
                 }
-                else -> scrollStates.SaveableStateProvider("directory:$repoPath:$ref:$currentDir") {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        state = rememberLazyListState(),
-                        contentPadding = PaddingValues(8.dp),
-                    ) {
-                        items(items, key = { it.path }) { item ->
+                state.ready && state.items.isEmpty() -> Text("此目录为空", modifier = Modifier.align(Alignment.Center),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                else -> scrollStates.SaveableStateProvider("directory:$repoPath:${state.ref}:${state.directory}") {
+                    LazyColumn(modifier = Modifier.fillMaxSize().testTag("code-directory"), state = rememberLazyListState(),
+                        contentPadding = PaddingValues(vertical = 8.dp)) {
+                        items(state.items.distinctBy(ContentItem::path).sortedBy { if (it.isDirectory) 0 else 1 }, key = ContentItem::path) { item ->
                             DirectoryItem(item) {
-                                if (item.type == "dir" || item.type == "tree") {
-                                    viewModel.loadDir(repoPath, ref.ifBlank { null }, item.path)
-                                } else {
-                                    viewModel.loadFile(repoPath, ref.ifBlank { null }, item.path)
-                                }
+                                if (item.isDirectory) viewModel.loadDir(item.path) else viewModel.loadFile(item.path)
                             }
                         }
                     }
@@ -117,27 +111,22 @@ fun CodeBrowserScreen(repoPath: String, ref: String, path: String, navController
             }
         }
     }
+    if (showRefs && state.ready && !state.secret) RepositoryRefSheet(
+        branches, tags, state.ref, state.defaultBranch, state.canRetry,
+        viewModel::openRefs, viewModel::loadMoreRefs, viewModel::retryRefs,
+        viewModel::selectRef, { showRefs = false }, testTagPrefix = "code-ref")
 }
+
+private val ContentItem.isDirectory: Boolean get() = type == "dir" || type == "tree"
 
 @Composable
 private fun DirectoryItem(item: ContentItem, onClick: () -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = if (item.type == "dir" || item.type == "tree") Icons.Filled.Folder else Icons.Filled.Description,
+    Row(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(imageVector = if (item.isDirectory) Icons.Default.Folder else Icons.Default.Description,
             contentDescription = null,
-            tint = if (item.type == "dir" || item.type == "tree") {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            }
-        )
-        Spacer(modifier = Modifier.width(12.dp))
+            tint = if (item.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.width(12.dp))
         Text(item.name, fontWeight = FontWeight.Medium)
     }
 }

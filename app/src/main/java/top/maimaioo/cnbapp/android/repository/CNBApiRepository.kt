@@ -5,10 +5,13 @@ import top.maimaioo.cnbapp.android.network.CNBApiService
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.network.CreateCommentRequest
 import top.maimaioo.cnbapp.android.network.CreateIssueRequest
+import top.maimaioo.cnbapp.android.network.CreatePullRequest
+import top.maimaioo.cnbapp.android.network.IssueCloseReason
 import top.maimaioo.cnbapp.android.network.SetIssueAssigneesRequest
 import top.maimaioo.cnbapp.android.network.SetIssueLabelsRequest
 import top.maimaioo.cnbapp.android.network.StartBuildRequest
 import top.maimaioo.cnbapp.android.network.UpdateIssueRequest
+import top.maimaioo.cnbapp.android.network.UpdatePullRequest
 import retrofit2.HttpException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +22,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.toSafeDiagnosticIdentifier
+import top.maimaioo.cnbapp.android.utils.CollaborationWriteAvailability
 import top.maimaioo.cnbapp.android.utils.ISSUE_PRIORITIES
 import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_ASSIGNEES
 import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_LABELS
@@ -56,6 +60,13 @@ class CNBApiRepository(
 
     private val currentUserRequest = CachedRequest<User>(ACCOUNT_CACHE_TTL_NANOS)
     private val reposRequest = CachedRequest<List<Repo>>(ACCOUNT_CACHE_TTL_NANOS)
+    private val repoDetails = KeyedCachedRequest<String, Repo>(100, PR_DETAIL_TTL_NANOS, diagnosticCategory = "repo-cache")
+    private val repoHeads = KeyedCachedRequest<String, Branch>(100, PR_CONTENT_TTL_NANOS,
+        cacheable = { it.name.isNotBlank() }, diagnosticCategory = "repo-cache")
+    private val branchPages = KeyedCachedRequest<RepositoryPageKey, List<Branch>>(100, PR_CONTENT_TTL_NANOS, diagnosticCategory = "repo-cache")
+    private val tagPages = KeyedCachedRequest<RepositoryPageKey, List<Tag>>(100, PR_CONTENT_TTL_NANOS, diagnosticCategory = "repo-cache")
+    private val commitPages = KeyedCachedRequest<RepositoryPageKey, List<Commit>>(100, PR_CONTENT_TTL_NANOS, diagnosticCategory = "repo-cache")
+    private val issuePages = KeyedCachedRequest<RepositoryPageKey, List<Issue>>(100, PR_DETAIL_TTL_NANOS, diagnosticCategory = "repo-cache")
     private val recentBuildsCache = BoundedExpiringCache<String, CachedRepoBuilds>(MAX_CACHED_BUILD_REPOSITORIES)
     private val buildSummariesCache = BoundedExpiringCache<BuildCacheKey, Build>(MAX_CACHED_BUILD_SUMMARIES)
     private val buildDetailsCache = BoundedExpiringCache<BuildCacheKey, Build>(MAX_CACHED_BUILD_DETAILS)
@@ -74,10 +85,13 @@ class CNBApiRepository(
         api.getUser(username)
     }
 
-    suspend fun getMyGroups(): List<Group> = withContext(Dispatchers.IO) { api.getMyGroups() }
+    suspend fun getMyGroups(): List<Group> = withContext(Dispatchers.IO) {
+        loadAllPages { page, pageSize -> api.getMyGroups(page, pageSize) }
+            .distinctBy { it.path.ifBlank { it.name } }
+    }
 
-    suspend fun getMyRepos(): List<Repo> = withContext(Dispatchers.IO) {
-        reposRequest.get {
+    suspend fun getMyRepos(forceRefresh: Boolean = false): List<Repo> = withContext(Dispatchers.IO) {
+        reposRequest.get(forceRefresh) {
             coroutineScope {
                 // 两套仓库列表并行读取，账户请求与个人资料页共用，避免启动时重复加载。
                 val visible = async {
@@ -155,17 +169,55 @@ class CNBApiRepository(
     suspend fun getSubGroups(slug: String): List<Group> =
         withContext(Dispatchers.IO) { api.getSubGroups(slug) }
 
-    suspend fun getRepo(repoPath: String): Repo =
-        withContext(Dispatchers.IO) { api.getRepo(repoPath) }
+    fun getCachedRepo(repoPath: String): Repo? = repoDetails.peek(repoPath)
 
-    suspend fun getBranches(repoPath: String): List<Branch> =
-        withContext(Dispatchers.IO) { api.getBranches(repoPath) }
+    suspend fun getRepo(repoPath: String, forceRefresh: Boolean = false): Repo = withContext(Dispatchers.IO) {
+        val generation = repoHeads.generation()
+        try {
+            repoDetails.get(repoPath, forceRefresh) { api.getRepo(repoPath) }.also { repo ->
+                if (repo.isSecretRepository) repoHeads.removeWhere(generation) { it == repoPath }
+            }
+        } catch (failure: HttpException) {
+            if (failure.code() in setOf(401, 403, 404)) repoHeads.removeWhere(generation) { it == repoPath }
+            throw failure
+        }
+    }
 
-    suspend fun getTags(repoPath: String): List<Tag> =
-        withContext(Dispatchers.IO) { api.getTags(repoPath) }
+    /** 仅在确认非 Secret 后读取 HEAD，代码与提交共用按仓库隔离的有界缓存。 */
+    suspend fun getDefaultBranch(repoPath: String, forceRefresh: Boolean = false): String? = withContext(Dispatchers.IO) {
+        val repo = getRepo(repoPath)
+        if (repo.isSecretRepository) return@withContext null
+        repo.default_branch?.takeIf(String::isNotBlank)
+            ?: repoHeads.get(repoPath, forceRefresh) { api.getHead(repoPath) }.name.takeIf(String::isNotBlank)
+    }
 
-    suspend fun getCommits(repoPath: String, ref: String? = null): List<Commit> =
-        withContext(Dispatchers.IO) { api.getCommits(repoPath, sha = ref) }
+    fun getCachedDefaultBranch(repoPath: String): String? {
+        val repo = repoDetails.peek(repoPath)
+        if (repo?.isSecretRepository == true) return null
+        return repo?.default_branch?.takeIf(String::isNotBlank)
+            ?: repoHeads.peek(repoPath)?.name?.takeIf(String::isNotBlank)
+    }
+
+    suspend fun getBranches(repoPath: String, page: Int = 1, pageSize: Int = 20, forceRefresh: Boolean = false): List<Branch> =
+        withContext(Dispatchers.IO) {
+            loadRepositoryPage(branchPages, RepositoryPageKey(repoPath, page, pageSize), forceRefresh) {
+                api.getBranches(repoPath, page, pageSize)
+            }
+        }
+
+    suspend fun getTags(repoPath: String, page: Int = 1, pageSize: Int = 20, forceRefresh: Boolean = false): List<Tag> =
+        withContext(Dispatchers.IO) {
+            loadRepositoryPage(tagPages, RepositoryPageKey(repoPath, page, pageSize), forceRefresh) {
+                api.getTags(repoPath, page, pageSize)
+            }
+        }
+
+    suspend fun getCommits(repoPath: String, ref: String? = null, page: Int = 1, pageSize: Int = 20, forceRefresh: Boolean = false): List<Commit> =
+        withContext(Dispatchers.IO) {
+            loadRepositoryPage(commitPages, RepositoryPageKey(repoPath, page, pageSize, ref), forceRefresh) {
+                api.getCommits(repoPath, sha = ref, page = page, pageSize = pageSize)
+            }
+        }
 
     suspend fun getContents(repoPath: String, ref: String? = null, path: String? = null): List<ContentItem> =
         withContext(Dispatchers.IO) {
@@ -176,7 +228,7 @@ class CNBApiRepository(
             }
             if (response.entries.isNotEmpty()) {
                 response.entries
-            } else if (response.name.isNotBlank()) {
+            } else if (response.type != "tree" && response.type != "empty" && response.name.isNotBlank()) {
                 listOf(
                     ContentItem(
                         name = response.name,
@@ -205,16 +257,36 @@ class CNBApiRepository(
             }
         }
 
-    suspend fun getIssues(repoPath: String, state: String? = null): List<Issue> =
-        withContext(Dispatchers.IO) { api.getIssues(repoPath, state = state) }
+    suspend fun getIssues(repoPath: String, state: String? = null, page: Int = 1, pageSize: Int = 20, forceRefresh: Boolean = false): List<Issue> =
+        withContext(Dispatchers.IO) {
+            loadRepositoryPage(issuePages, RepositoryPageKey(repoPath, page, pageSize, state), forceRefresh) {
+                api.getIssues(repoPath, state = state, page = page, pageSize = pageSize)
+            }
+        }
 
     suspend fun getIssue(repoPath: String, number: Int): Issue =
         withContext(Dispatchers.IO) { api.getIssue(repoPath, number) }
 
+    /** 预留创建操作，当前只读开关在发请求之前拦截；写入成功后失效该仓库分页。 */
     suspend fun createIssue(repoPath: String, title: String, description: String?): Issue =
         withContext(Dispatchers.IO) {
-            api.createIssue(repoPath, CreateIssueRequest(title = title, description = description))
+            CollaborationWriteAvailability.requireIssueWrite()
+            require(title.isNotBlank()) { "Issue 标题不能为空" }
+            val generation = issuePages.generation()
+            api.createIssue(repoPath, CreateIssueRequest(title = title, description = description)).also {
+                issuePages.removeWhere(generation) { it.repoPath == repoPath }
+            }
         }
+
+    /** 预留关闭操作，复用状态与原因校验；当前只读开关禁止真实写入。 */
+    suspend fun closeIssue(repoPath: String, number: Int, reason: IssueCloseReason): Issue = withContext(Dispatchers.IO) {
+        CollaborationWriteAvailability.requireIssueWrite()
+        require(number > 0) { "Issue 编号必须大于 0" }
+        val generation = issuePages.generation()
+        updateIssue(repoPath, number, UpdateIssueRequest(state = "closed", stateReason = reason.apiValue)).also {
+            issuePages.removeWhere(generation) { it.repoPath == repoPath }
+        }
+    }
 
     /** 仅提交需要修改的字段；日期是日历日期，不进行时区转换或推断清空语义。 */
     suspend fun updateIssue(repoPath: String, number: Int, request: UpdateIssueRequest): Issue =
@@ -397,6 +469,41 @@ class CNBApiRepository(
             }
         }
 
+    /** 预留创建操作，路径为目标仓库；当前只读开关禁止请求，不自动重放写入。 */
+    suspend fun createPull(repoPath: String, request: CreatePullRequest): PullRequest = withContext(Dispatchers.IO) {
+        CollaborationWriteAvailability.requirePullRequestWrite()
+        require(request.title.isNotBlank()) { "PR 标题不能为空" }
+        require(request.head.isNotBlank() && request.base.isNotBlank()) { "PR 源分支和目标分支不能为空" }
+        require(request.headRepo == null || request.headRepo.isNotBlank()) { "PR 源仓库不能为空" }
+        pullPages.restore()
+        val generation = pullPages.generation()
+        pullRequestGate.execute {
+            if (pullPages.generation() != generation) throw CancellationException("登录会话已切换")
+            api.createPull(repoPath, request)
+        }.also {
+            pullPages.removeWhere(generation) { it.repoPath == repoPath }
+        }
+    }
+
+    /** 预留关闭操作，仅修改状态；关闭不等于合并，复用 PR 队列并失效列表与详情缓存。 */
+    suspend fun closePull(repoPath: String, number: Int): PullRequest = withContext(Dispatchers.IO) {
+        CollaborationWriteAvailability.requirePullRequestWrite()
+        require(number > 0) { "PR 编号必须大于 0" }
+        pullPages.restore()
+        val pageGeneration = pullPages.generation()
+        val detailGeneration = pullDetails.generation()
+        val summaryGeneration = pullSummaries.generation()
+        val key = PullRequestKey(repoPath, number)
+        pullRequestGate.execute {
+            if (pullPages.generation() != pageGeneration) throw CancellationException("登录会话已切换")
+            api.updatePull(repoPath, number, UpdatePullRequest(state = "closed"))
+        }.also {
+            pullPages.removeWhere(pageGeneration) { it.repoPath == repoPath }
+            pullDetails.removeWhere(detailGeneration) { it == key }
+            pullSummaries.remove(key, summaryGeneration)
+        }
+    }
+
     suspend fun getPullFiles(repoPath: String, number: Int, forceRefresh: Boolean = false): List<ChangedFile> =
         withContext(Dispatchers.IO) {
             pullFiles.get(PullRequestKey(repoPath, number), forceRefresh) {
@@ -476,7 +583,8 @@ class CNBApiRepository(
                 }
             }
 
-            val builds = mergeBuildLists(cached?.builds.orEmpty(), fetched, limit = limit)
+            // 首页只取一条时不能截断构建页已加载的共享缓存。
+            val builds = mergeBuildLists(cached?.builds.orEmpty(), fetched, limit = maxOf(limit, cached?.builds?.size ?: 0))
             recentBuildsCache.put(
                 repoPath,
                 CachedRepoBuilds(builds = builds, updatedAtMillis = System.currentTimeMillis()),
@@ -493,7 +601,7 @@ class CNBApiRepository(
                     )
                 }
             }
-            builds
+            builds.take(limit)
         }
     }
 
@@ -632,6 +740,12 @@ class CNBApiRepository(
     fun clearSessionCache() {
         currentUserRequest.clear()
         reposRequest.clear()
+        repoDetails.clear()
+        repoHeads.clear()
+        branchPages.clear()
+        tagPages.clear()
+        commitPages.clear()
+        issuePages.clear()
         npcCatalog.clear()
         clearBuildCache()
         unavailablePullRepositories.clear()
@@ -666,6 +780,23 @@ class CNBApiRepository(
 
     suspend fun searchRepos(query: String): List<Repo> =
         withContext(Dispatchers.IO) { api.searchRepos(query) }
+
+    private suspend fun <T> loadRepositoryPage(
+        cache: KeyedCachedRequest<RepositoryPageKey, List<T>>,
+        key: RepositoryPageKey,
+        forceRefresh: Boolean,
+        fetch: suspend () -> List<T>,
+    ): List<T> {
+        val generation = cache.generation()
+        return cache.get(key, forceRefresh) {
+            val items = fetch()
+            // 第一页网络更新或列表缩短时清掉旧后续页，不能拼接旧的分页快照。
+            if (key.page == 1 || items.size < key.pageSize) {
+                cache.removeWhere(generation) { it.page > key.page && it.copy(page = key.page) == key }
+            }
+            items
+        }
+    }
 
     private companion object {
         const val PR_COMMIT_PAGE_SIZE = 100

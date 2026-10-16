@@ -2,14 +2,11 @@ package top.maimaioo.cnbapp.android.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Logout
-import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.ui.platform.LocalContext
-import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
-import top.maimaioo.cnbapp.android.diagnostics.openDiagnostics
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -21,6 +18,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.BuildConfig
+import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.components.CnbAvatar
@@ -31,15 +29,38 @@ import top.maimaioo.cnbapp.android.ui.components.cnbUserAvatarUrl
  */
 @Composable
 fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
-    val context = LocalContext.current
     val user by authViewModel.currentUser.collectAsState()
     val loading by authViewModel.loading.collectAsState()
     val isLoggedIn by authViewModel.isLoggedIn.collectAsState()
     val error by authViewModel.error.collectAsState()
 
+    ProfileContent(
+        user = user,
+        loading = loading,
+        isLoggedIn = isLoggedIn,
+        error = error,
+        onRetry = authViewModel::loadCurrentUser,
+        onLogout = authViewModel::logout,
+        onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+    )
+}
+
+/** 资料与设置共用一个滚动区域，小屏、大字体和较长简介下仍可访问页尾操作。 */
+@Composable
+internal fun ProfileContent(
+    user: User?,
+    loading: Boolean,
+    isLoggedIn: Boolean,
+    error: String?,
+    onRetry: () -> Unit,
+    onLogout: () -> Unit,
+    modifier: Modifier = Modifier,
+    onOpenSettings: () -> Unit = {},
+) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -88,7 +109,7 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodySmall,
                 )
-                TextButton(onClick = { authViewModel.loadCurrentUser() }) {
+                TextButton(onClick = onRetry) {
                     Text("重试加载资料")
                 }
             }
@@ -109,7 +130,7 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
-                TextButton(onClick = authViewModel::loadCurrentUser) {
+                TextButton(onClick = onRetry) {
                     Text("重试刷新资料")
                 }
             }
@@ -143,22 +164,10 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
         Spacer(modifier = Modifier.height(32.dp))
 
         ListItem(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { navController.navigate(Routes.UPDATE) },
-            headlineContent = { Text("应用更新") },
-            supportingContent = { Text("检查 Release，或验证账号资格获取 Alpha") },
-            leadingContent = { Icon(Icons.Filled.SystemUpdate, contentDescription = null) },
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSettings),
+            headlineContent = { Text("设置") },
+            leadingContent = { Icon(Icons.Filled.Settings, contentDescription = null) },
         )
-
-        if (AppDiagnostics.enabled) {
-            ListItem(
-                modifier = Modifier.fillMaxWidth().clickable { openDiagnostics(context) },
-                headlineContent = { Text("诊断日志") },
-                supportingContent = { Text("查看、筛选并导出日志") },
-                leadingContent = { Icon(Icons.Filled.BugReport, contentDescription = null) },
-            )
-        }
 
         // 关于
         Card(modifier = Modifier.fillMaxWidth()) {
@@ -172,15 +181,15 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
             }
         }
 
-        Spacer(modifier = Modifier.weight(1f))
+        Spacer(modifier = Modifier.height(24.dp))
 
         // 退出登录
         if (isLoggedIn) {
             Button(
-                onClick = { authViewModel.logout() },
+                onClick = onLogout,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
+                    .heightIn(min = 50.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer

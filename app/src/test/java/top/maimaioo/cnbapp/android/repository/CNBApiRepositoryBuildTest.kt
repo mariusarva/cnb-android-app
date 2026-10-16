@@ -24,6 +24,17 @@ import java.util.concurrent.atomic.AtomicInteger
 class CNBApiRepositoryBuildTest {
 
     @Test
+    fun homeLatestBuildDoesNotTruncateTheSharedBuildList() = runBlocking {
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            jsonResponse(chain, """{"total":2,"data":[{"sn":"build-2"},{"sn":"build-1"}]}""")
+        }.build()
+        val repo = repository(client)
+        repo.getRecentBuilds("org/repo", 100)
+        assertEquals(1, repo.getRecentBuilds("org/repo", 1).size)
+        assertEquals(2, repo.getCachedRecentBuilds(listOf("org/repo")).builds.size)
+    }
+
+    @Test
     fun recentBuildsRequestsOnlyTheFirstPageAtRequestedLimit() = runBlocking {
         var requestUrl: String? = null
         val client = OkHttpClient.Builder()

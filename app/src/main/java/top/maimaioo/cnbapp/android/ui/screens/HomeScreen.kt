@@ -2,173 +2,219 @@ package top.maimaioo.cnbapp.android.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
+import androidx.compose.material.icons.filled.CheckCircleOutline
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Adjust
+import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavController
-import top.maimaioo.cnbapp.android.data.model.Group
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import top.maimaioo.cnbapp.android.data.local.HomeLayout
+import top.maimaioo.cnbapp.android.data.model.Build
 import top.maimaioo.cnbapp.android.data.model.Repo
-import top.maimaioo.cnbapp.android.ui.components.CnbAvatar
-import top.maimaioo.cnbapp.android.ui.components.cnbUserAvatarUrl
-import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
-import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
+import top.maimaioo.cnbapp.android.repository.HomeProjectState
+import top.maimaioo.cnbapp.android.repository.homeIssueLabel
+import top.maimaioo.cnbapp.android.repository.homePullLabel
+import top.maimaioo.cnbapp.android.repository.isActiveBuildStatus
+import top.maimaioo.cnbapp.android.ui.components.RepositoryPinButton
+import top.maimaioo.cnbapp.android.ui.components.SortableProjectList
+import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
+import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
+import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
 
-/**
- * 首页：展示我的组织与最近仓库。
- */
+/** 首页围绕手动钉住的常用项目，两种布局共用数据、顺序与访问边界。 */
 @Composable
-fun HomeScreen(navController: NavController, authViewModel: AuthViewModel) {
-    val mainViewModel: MainViewModel = viewModel()
-    val myRepos by mainViewModel.myRepos.collectAsState()
-    val myGroups by mainViewModel.myGroups.collectAsState()
-    val loading by mainViewModel.loading.collectAsState()
-    val user by authViewModel.currentUser.collectAsState()
+fun HomeScreen(navController: NavController, authViewModel: AuthViewModel, workbench: WorkbenchViewModel) {
+    val pinned by workbench.pinned.collectAsState()
+    val projects by workbench.projects.collectAsState()
+    val settings by workbench.settings.collectAsState()
+    val accountReady by workbench.accountReady.collectAsState()
+    val profileLoading by authViewModel.loading.collectAsState()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, workbench) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            workbench.setActive(true)
+            try {
+                while (isActive) {
+                    delay(10_000L)
+                    workbench.refresh(false)
+                    workbench.refreshActiveBuilds()
+                }
+            } finally { workbench.setActive(false) }
+        }
+    }
+    HomeContent(
+        pinned = pinned, projects = projects, layout = settings.layout,
+        accountMessage = if (accountReady) null else if (profileLoading) "正在加载账号资料…" else "账号资料暂不可用，请在“我的”页重试加载",
+        onOrder = workbench::reorder,
+        onUnpin = { workbench.setPinned(it, false) },
+        onOpenRepo = { navController.navigate(Routes.repoDetail(it.path, it.isSecretRepository)) },
+        onBuild = { repo, build -> navController.navigate(Routes.buildDetail(repo.path, build.sn)) },
+        onIssues = { navController.navigate(Routes.repoDetail(it.path, it.isSecretRepository, openIssues = true)) },
+        onPulls = { navController.navigate(Routes.repoDetail(it.path, it.isSecretRepository, openPulls = true)) },
+        onRetry = workbench::retry,
+        onOrganizations = { navController.navigate(Routes.MY_GROUPS) },
+    )
+}
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // 欢迎卡片
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-            ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CnbAvatar(
-                        avatarUrl = cnbUserAvatarUrl(user?.username) ?: user?.avatar,
-                        identityPath = user?.username,
-                        displayName = user?.nickname ?: user?.username.orEmpty(),
-                        modifier = Modifier.size(52.dp),
-                        logoSize = "s",
-                        useLogoFallback = false,
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "你好，${user?.nickname ?: "开发者"}",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "@${user?.username ?: "-"}",
-                            fontSize = 13.sp
-                        )
+@Composable
+internal fun HomeContent(
+    pinned: List<Repo>, projects: Map<String, HomeProjectState>, layout: HomeLayout,
+    accountMessage: String? = null,
+    onOrder: (List<String>) -> Unit, onUnpin: (Repo) -> Unit, onOpenRepo: (Repo) -> Unit,
+    onBuild: (Repo, Build) -> Unit, onIssues: (Repo) -> Unit, onPulls: (Repo) -> Unit, onRetry: (Repo) -> Unit,
+    onOrganizations: () -> Unit,
+) {
+    SortableProjectList(repos = pinned, title = "常用项目", onOrder = onOrder, bottomAlignedFooter = true,
+        after = {
+            if (pinned.isEmpty()) item("home-empty") {
+                Text(accountMessage ?: "暂无钉住的仓库", style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
+            }
+            item("organizations") {
+                Column(Modifier.testTag("home-organizations").padding(top = 12.dp)) {
+                    HorizontalDivider()
+                    Row(Modifier.fillMaxWidth().clickable(onClick = onOrganizations).padding(vertical = 20.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Icon(Icons.Default.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("我的组织", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        Text("更多", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                        Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, contentDescription = null, modifier = Modifier.size(14.dp))
                     }
                 }
             }
-        }
-
-        // 我的组织
-        item {
-            Text("我的组织", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-        }
-        items(myGroups, key = { it.id }) { group ->
-            GroupCard(group) {
-                val groupPath = group.path.ifBlank { group.name }
-                if (groupPath.isNotBlank()) {
-                    navController.navigate(Routes.groupRepos(groupPath))
-                }
-            }
-        }
-
-        // 最近仓库
-        item {
-            Text("我的仓库", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-        }
-        items(myRepos) { repo ->
-            RepoCard(repo) {
-                navController.navigate(Routes.repoDetail(repo.path, repo.isSecretRepository))
-            }
-        }
-    }
-}
-
-@Composable
-fun GroupCard(group: Group, onClick: () -> Unit = {}) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CnbAvatar(
-                avatarUrl = group.avatar,
-                identityPath = group.path.ifBlank { group.name },
-                displayName = group.name,
-                modifier = Modifier.size(40.dp),
-                logoSize = "s",
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(group.name, fontWeight = FontWeight.Medium)
-                Text(
-                    text = "${group.memberCount} 位成员 · 点击查看可见仓库",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-    }
-}
-
-@Composable
-fun RepoCard(repo: Repo, onClick: () -> Unit = {}) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-    ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        },
+    ) { pinnedRepo, handle ->
+        val state = projects[pinnedRepo.path]
+        val repo = state?.repo ?: pinnedRepo
+        val content: @Composable ColumnScope.() -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = repo.path,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                if (repo.visibility == "private") {
-                    Icon(
-                        Icons.Filled.Lock,
-                        contentDescription = "私有",
-                        modifier = Modifier.size(16.dp)
-                    )
+                Row(Modifier.weight(1f).clickable { onOpenRepo(repo) }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(24.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Column(Modifier.weight(1f)) {
+                        Text(repo.name.ifBlank { repo.path.substringAfterLast('/') }, style = MaterialTheme.typography.titleSmall,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(repo.path.substringBeforeLast('/', ""), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (handle != null) handle() else RepositoryPinButton(repo, true) { onUnpin(pinnedRepo) }
+            }
+            when {
+                repo.isSecretRepository -> Text("密钥仓库 · 请在网页查看", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
+                state?.error != null -> HomeSummaryRow(Icons.Default.History, state.error, true) { onRetry(pinnedRepo) }
+                state == null || state.loading -> HomeSummaryRow(Icons.Default.History, "正在加载项目状态…") {}
+                else -> {
+                    if (layout == HomeLayout.CARDS) HorizontalDivider(Modifier.padding(top = 6.dp, bottom = 4.dp))
+                    val build = state.build.value
+                    val buildResult = homeBuildResult(build?.status)
+                    HomeSummaryRow(
+                        when {
+                            build == null || isActiveBuildStatus(build.status) -> Icons.Default.History
+                            buildResult == HomeBuildResult.SUCCESS -> Icons.Default.CheckCircleOutline
+                            else -> Icons.Default.ErrorOutline
+                        },
+                        when {
+                            state.build.loading -> "正在加载构建…"
+                            state.build.error != null -> state.build.error
+                            build == null -> "暂无构建"
+                            else -> homeBuildLabel(build.status)
+                        },
+                        enabled = state.build.error != null || build?.sn?.isNotBlank() == true,
+                        trailing = build?.displayTime?.let { formatHomeBuildTime(it) },
+                        contentColor = when {
+                            state.build.loading || state.build.error != null -> MaterialTheme.colorScheme.onSurface
+                            buildResult == HomeBuildResult.SUCCESS -> if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFF81C784) else Color(0xFF2E7D32)
+                            buildResult == HomeBuildResult.FAILURE -> MaterialTheme.colorScheme.error
+                            else -> MaterialTheme.colorScheme.onSurface
+                        },
+                    ) { if (state.build.error != null) onRetry(pinnedRepo) else if (build != null) onBuild(repo, build) }
+                    HomeSummaryRow(Icons.Default.Adjust,
+                        when {
+                            state.issues.loading -> "正在加载 Issue…"
+                            state.issues.error != null -> state.issues.error
+                            else -> homeIssueLabel(state.issues.value.orEmpty())
+                        }, enabled = !state.issues.loading,
+                    ) { if (state.issues.error != null) onRetry(pinnedRepo) else onIssues(repo) }
+                    HomeSummaryRow(Icons.AutoMirrored.Filled.CallMerge,
+                        when {
+                            state.pulls.loading -> "正在加载 PR…"
+                            state.pulls.error != null -> state.pulls.error
+                            else -> homePullLabel(state.pulls.value.orEmpty())
+                        }, enabled = !state.pulls.loading,
+                    ) { if (state.pulls.error != null) onRetry(pinnedRepo) else onPulls(repo) }
                 }
             }
-            if (!repo.description.isNullOrBlank()) {
-                Text(
-                    text = repo.description,
-                    fontSize = 13.sp,
-                    maxLines = 2,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+        }
+        if (layout == HomeLayout.CARDS) {
+            OutlinedCard(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), content = content)
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Text("★ ${repo.star_count}", fontSize = 12.sp)
-                Text("⑂ ${repo.fork_count}", fontSize = 12.sp)
-                Text(repo.language ?: "", fontSize = 12.sp)
+        } else {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
+                content()
+                HorizontalDivider(Modifier.padding(top = 8.dp))
             }
         }
     }
+}
+
+@Composable
+private fun HomeSummaryRow(
+    icon: ImageVector, label: String, enabled: Boolean = false, trailing: String? = null,
+    contentColor: Color? = null, onClick: () -> Unit,
+) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = enabled, onClick = onClick).padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp), tint = contentColor ?: MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,
+            color = contentColor ?: MaterialTheme.colorScheme.onSurface)
+        if (trailing != null) Text(trailing, style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(max = 110.dp))
+    }
+}
+
+private enum class HomeBuildResult { SUCCESS, FAILURE, OTHER }
+
+private fun homeBuildResult(status: String?): HomeBuildResult = when (status?.lowercase(java.util.Locale.ROOT)) {
+    "success", "passed", "ok" -> HomeBuildResult.SUCCESS
+    "failed", "failure", "error", "timeout", "timed_out" -> HomeBuildResult.FAILURE
+    else -> HomeBuildResult.OTHER
+}
+
+internal fun homeBuildLabel(status: String): String = when {
+    homeBuildResult(status) == HomeBuildResult.SUCCESS -> "构建通过"
+    homeBuildResult(status) == HomeBuildResult.FAILURE -> "构建失败"
+    status.lowercase(java.util.Locale.ROOT) in setOf("cancelled", "canceled", "cancel", "stopped", "terminated") -> "构建已取消"
+    status.equals("skipped", ignoreCase = true) -> "构建已跳过"
+    else -> if (isActiveBuildStatus(status)) "构建进行中" else "构建状态：${status.ifBlank { "未知" }}"
+}
+
+@Composable
+private fun formatHomeBuildTime(value: String): String? {
+    val formatted = formatBuildTimestamp(value, rememberDeviceTimeZone()) ?: return null
+    return if (formatted.matches(Regex("\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}"))) formatted.substring(5, 16) else formatted
 }

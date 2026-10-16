@@ -17,6 +17,7 @@ internal class KeyedCachedRequest<K : Any, V>(
     private val cacheable: (V) -> Boolean = { true },
     private val store: RequestCacheStore<K, V>? = null,
     private val nowMillis: () -> Long = System::currentTimeMillis,
+    private val diagnosticCategory: String = "pr-cache",
 ) {
     private data class Snapshot<V>(val value: V, val fetchedAtNanos: Long)
     private data class RequestKey<K>(val generation: Long, val key: K)
@@ -74,7 +75,7 @@ internal class KeyedCachedRequest<K : Any, V>(
             throw cancelled
         } catch (failure: Exception) {
             // 本地缓存故障不改变网络成功结果，也不输出私有仓库内容或账号信息。
-            AppDiagnostics.record("pr-cache", "本地缓存暂不可用，将使用网络数据", DiagnosticLevel.WARN, error = failure)
+            AppDiagnostics.record(diagnosticCategory, "本地缓存暂不可用，将使用网络数据", DiagnosticLevel.WARN, error = failure)
         }
     }
 
@@ -84,12 +85,12 @@ internal class KeyedCachedRequest<K : Any, V>(
         val result = requests.execute(RequestKey(generation, key)) {
             val cached = cache.get(key)
             if (!forceRefresh && cached != null && nowNanos() - cached.fetchedAtNanos < freshNanos) {
-                AppDiagnostics.record("pr-cache", "cache_source=local hit=true persistent=${store != null}", result = DiagnosticResult.SUCCESS)
+                AppDiagnostics.record(diagnosticCategory, "cache_source=local hit=true persistent=${store != null}", result = DiagnosticResult.SUCCESS)
                 cached.value
             } else {
                 try {
                     val value = fetch()
-                    AppDiagnostics.record("pr-cache", "cache_source=network force=$forceRefresh persistent=${store != null}", result = DiagnosticResult.SUCCESS)
+                    AppDiagnostics.record(diagnosticCategory, "cache_source=network force=$forceRefresh persistent=${store != null}", result = DiagnosticResult.SUCCESS)
                     currentCoroutineContext().ensureActive()
                     synchronized(storageLock) {
                         if (cache.generation() != generation) throw CancellationException("登录会话已切换")

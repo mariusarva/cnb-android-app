@@ -11,16 +11,25 @@ import java.net.URLEncoder
 object Routes {
     const val LOGIN = "login"
     const val MAIN = "main"
-    const val REPO_DETAIL = "repo/{repoPath}?secret={secret}"
+    const val REPO_DETAIL = "repo/{repoPath}?secret={secret}&tab={tab}"
     const val GROUP_REPOS = "group/{groupPath}"
     const val BUILD_DETAIL = "build/{repoPath}/{sn}"
     const val ISSUE_DETAIL = "issue/{repoPath}/{number}"
     const val PR_DETAIL = "pr/{repoPath}/{number}"
-    const val CODE_BROWSER = "code/{repoPath}"
+    const val CODE_BROWSER = "code/{repoPath}?ref={ref}&path={path}"
     const val UPDATE = "update"
+    const val SETTINGS = "settings"
+    const val DIAGNOSTICS = "settings/diagnostics"
+    const val HOME_LAYOUT = "settings/home-layout"
+    const val HOME_PROJECTS = "settings/home-projects"
+    const val MY_GROUPS = "my-groups"
 
-    fun repoDetail(repoPath: String, isSecretRepository: Boolean = false): String =
-        "repo/${encode(repoPath)}?secret=$isSecretRepository"
+    fun repoDetail(repoPath: String, isSecretRepository: Boolean = false, openPulls: Boolean = false, openIssues: Boolean = false): String =
+        "repo/${encode(repoPath)}?secret=$isSecretRepository" + when {
+            openIssues -> "&tab=issues"
+            openPulls -> "&tab=pulls"
+            else -> ""
+        }
 
     fun groupRepos(groupPath: String): String = "group/${encode(groupPath)}"
 
@@ -33,7 +42,13 @@ object Routes {
     fun pullRequestDetail(repoPath: String, number: Int): String =
         "pr/${encode(repoPath)}/$number"
 
-    fun codeBrowser(repoPath: String): String = "code/${encode(repoPath)}"
+    fun codeBrowser(repoPath: String, ref: String? = null, path: String? = null): String {
+        val parameters = listOfNotNull(
+            ref?.takeIf(String::isNotBlank)?.let { "ref=${encode(it)}" },
+            path?.takeIf(String::isNotBlank)?.let { "path=${encode(it)}" },
+        )
+        return "code/${encode(repoPath)}" + if (parameters.isEmpty()) "" else parameters.joinToString("&", prefix = "?")
+    }
 
     private fun encode(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")

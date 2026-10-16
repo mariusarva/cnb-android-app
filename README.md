@@ -6,7 +6,7 @@
 
 - 🔐 **CNB 授权登录**：支持 AuthService Broker 与 CNB public client 两种显式 OAuth 2.0 Device Authorization Grant 模式
 - 🏠 **首页**：欢迎卡片、我的组织、最近仓库
-- 📦 **仓库**：仓库列表、仓库详情、代码浏览（目录树 + 文件内容）、分支、Tag
+- 📦 **仓库**：列表搜索、可见性筛选、排序与刷新；详情标签按需分页，支持按分支、Tag 或提交浏览代码（[加载与验证说明](docs/repository-pages.md)）
 - 🗂 **Issue**：分配给我和我创建的 Issue（开启/已关闭）、仓库归属、详情与评论，状态、处理人、标签、优先级及起止日期展示（管理编辑待开放）
 - 🔀 **Pull Request**：PR 列表、PR 详情、提交记录、文件变更
 - 🏗 **流水线构建**：最近构建记录、构建状态
@@ -210,7 +210,7 @@ Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLI
 
 Debug / Alpha 诊断日志：
 
-- 登录页、Alpha 资格页与“我的 → 诊断日志”均可进入；不需要先通过资格门禁。Release 发行包关闭记录和入口，Alpha 继续由现有 `CNB_ALPHA_API_DIAGNOSTICS=true` 构建参数启用。
+- 登录页、Alpha 资格页与“我的 → 设置 → 诊断日志”均可进入；不需要先通过资格门禁。Release 发行包关闭记录和入口，Alpha 继续由现有 `CNB_ALPHA_API_DIAGNOSTICS=true` 构建参数启用。
 - 记录启动/版本/公开提交号、Activity 与页面切换、网络连通状态、OAuth/账号资格恢复、更新检查/下载/校验、API、PR 扫描/缓存/429 冷却、头像/NPC 预加载和业务异常。Java 未捕获异常保留类型、原因链和调用栈；Android 11 及以上补充系统的历史退出分类（包含 ANR、低内存等 reason），不读取系统 bugreport。
 - 私有本地日志覆盖升级、进程重启后保留；最多 5 × 2 MiB，导出最近 7 天。控制台只显示最近 1000 条，“导出完整日志”读取全部保留的轮转文件，“导出筛选日志”对全部历史事件应用当前条件。保存位置由用户选择，不自动上传。
 - 不记录请求/响应正文、query 值、Authorization、token、邀请码、授权码、评论或文件正文、SSID/IP；异常只保存类型和栈，不保存原始 message。每条有 `category/level/result/session/seq/thread`，网络增加 `call_id/endpoint/resource_ref/request_id`、耗时和归一化 `Retry-After`。`resource_ref` 是路径指纹，`endpoint` 优先采用 API 方法名。
@@ -234,7 +234,7 @@ adb shell 'am start -n top.maimaioo.cnbapp.android/.debug.DebugConsoleActivity -
 
 logcat 缓冲可能被系统覆盖；需要跨重启的完整历史时，在 App 中导出完整日志并选择 Download，再用 `adb pull /sdcard/Download/<实际文件名>.log .` 取回。Alpha 的诊断 Activity 不对其他应用导出，ADB 不能直接启动它；可从登录、资格或“我的”进入。
 
-CI 给 Alpha/Release APK 附带同名 `-mapping.txt` 混淆映射，保留源码行号，排查调用栈时必须使用与该版本和提交匹配的文件；使用 Android SDK 的 `retrace <mapping.txt> <stacktrace.txt>` 还原。公开提交号来自 `CNB_COMMIT`/`CNB_COMMIT_SHA`，本地可用 `-PCNB_BUILD_COMMIT=<公开 SHA>` 注入，缺省标为 `local`，不改变版本分配或更新协议。
+CI 将 Alpha/Release APK 上传到 Release，同名 `-mapping.txt` 混淆映射单独上传到对应提交的构建附件，显式设置 `commit: $CNB_COMMIT` 和 `ttl: 0` 永久保留。可从对应构建记录的“附件”或提交的附件页下载；文件名保留版本号、渠道和提交号，排查调用栈时必须使用与 APK 匹配的映射，使用 Android SDK 的 `retrace <mapping.txt> <stacktrace.txt>` 还原。源码行号继续保留。公开提交号来自 `CNB_COMMIT`/`CNB_COMMIT_SHA`，本地可用 `-PCNB_BUILD_COMMIT=<公开 SHA>` 注入，缺省标为 `local`，不改变版本分配或更新协议。
 
 头像成功的 `cache_source` 为 `memory_cache/disk/network`，记录首次读取来源，避免磁盘预热到内存后误判为仅命中内存；日志不保存图片内容。详见 [完整诊断记录与排查](docs/app-diagnostics.md)。
 
@@ -260,7 +260,7 @@ Debug 构建包含独立的演示截图页面，页面标有“Debug 功能预�
 
 ### 2. 应用更新服务
 
-更新页位于“我的 → 应用更新”，可选 Release 和 Alpha。Alpha 启动顺序为“CNB 登录 → Auth-Service 账号会话 → 安装登记确认账号资格 → 主界面”。服务端确认无资格时才显示邀请码认领；网络、会话恢复或服务暂不支持时显示恢复入口。Release 登记和检查保持匿名。客户端下载前继续校验 HTTPS 下载主机、MIME 类型、文件大小、SHA-256、包名、versionCode 和签名证书，之后交给 Android 系统安装器确认。
+更新页位于“我的 → 设置 → 应用更新”，可选 Release 和 Alpha。Alpha 启动顺序为“CNB 登录 → Auth-Service 账号会话 → 安装登记确认账号资格 → 主界面”。服务端确认无资格时才显示邀请码认领；网络、会话恢复或服务暂不支持时显示恢复入口。Release 登记和检查保持匿名。客户端下载前继续校验 HTTPS 下载主机、MIME 类型、文件大小、SHA-256、包名、versionCode 和签名证书，之后交给 Android 系统安装器确认。
 
 账号资格实现依据共同协议 `cnb-android-app-account-eligibility-contract.md` v1，需具备该协议的后端才能真实联调。OAuth poll 在嵌套 CNB `token` 的同层交付 `account_session`，refresh 在顶层交付；客户端先保存 CNB 凭据与轮换的 refresh token，再处理账号会话结果。两类凭据使用独立加密存储，所有刷新共用协调器。缺少会话字段不能视为账号无资格。
 
@@ -310,6 +310,12 @@ Content-Type: application/json
 ```
 
 Auth-Service 返回的 `allocation_id`、`version_name` 和 `version_code` 会用于构建，并在发布元数据时连同 release line、commit SHA、APK 下载信息、更新说明和证书指纹一并提交。Auth-Service 的 `release_id` 是内部逻辑 ID；CNB Release ID 只用于查询附件。Alpha 构建复用同一个 `v0.1.14-alpha` CNB Release，附件永久保留，Release 描述按 `版本号 + 更新内容` 逐条累积；正式版每个 `vX.Y.Z` tag 建立独立 Release。CNB Release 列表由 `CNB_TOKEN` 按 tag 查询，不需要手工维护 Release ID。
+
+正式 Release 的更新内容默认读取 CNB 内置变量 [`CNB_TAG_MESSAGE`](https://docs.cnb.cool/zh/build/build-in-env.html#cnb_tag_message)，即附注 Tag 的消息，保留换行、列表和其他 Markdown，显示在 Release 正文的“更新内容”下，并通过同一份 `.cnb/release-notes.txt` 发布给 Auth-Service，供 App 更新页展示。优先级为显式 `CNB_RELEASE_NOTES` 覆盖 → `CNB_TAG_MESSAGE` → 已有的 `CNB_TAG_RELEASE_DESC` → `CNB_COMMIT_MESSAGE_TITLE`；全部为空时终止发布。创建正式 Tag 时应将完整更新说明写入消息，例如 `git tag -a vX.Y.Z -F /path/to/release-notes.md`。Alpha 继续默认使用提交标题并累积说明。
+
+正式 Release 正文依次展示 `CNB Android App v<实际版本号>`、声明“本软件为第三方开发的非官方客户端，与 CNB 官方无关。”和“更新内容”。版本号使用经过 Tag 校验的版本分配结果，无需在 Tag 消息中手写；标题和声明只用于 Release 正文，App 更新说明继续只包含更新内容。
+
+发布说明脚本的离线回归可执行 `sh .cnb/tests/prepare-release-test.sh`，只使用临时目录及模拟接口，不分配真实版本、不发布 Release；PR、主分支验证及正式 Release 流水线会执行，Alpha 发布流程不变。
 
 ### 3. 构建运行
 

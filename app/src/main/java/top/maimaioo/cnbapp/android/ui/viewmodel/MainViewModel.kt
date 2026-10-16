@@ -51,6 +51,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val _allRepos = MutableStateFlow<List<Repo>>(emptyList())
     val allRepos: StateFlow<List<Repo>> = _allRepos
 
+    private val _reposLoading = MutableStateFlow(false)
+    val reposLoading: StateFlow<Boolean> = _reposLoading
+    private val _reposError = MutableStateFlow<String?>(null)
+    val reposError: StateFlow<String?> = _reposError
+    private val _reposCanRetry = MutableStateFlow(true)
+    val reposCanRetry: StateFlow<Boolean> = _reposCanRetry
+    private var reposRefreshJob: Job? = null
+
     // Issue Tab
     private val _assignedOpenIssues = MutableStateFlow<List<Issue>>(emptyList())
     val assignedOpenIssues: StateFlow<List<Issue>> = _assignedOpenIssues
@@ -103,23 +111,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun refreshAll() {
+        refreshRepos(forceRefresh = false)
         viewModelScope.launch {
             _loading.value = true
             _error.value = null
             try {
                 coroutineScope {
-                    // 首页、仓库页和构建页共用同一次仓库列表请求，避免启动时重复请求几十页数据。
-                    val repos = async(Dispatchers.IO) { repository.getMyRepos() }
+                    // 仓库有独立加载任务，组织、Star 或 Issue 失败不能取消仓库读取。
                     val groups = async(Dispatchers.IO) { repository.getMyGroups() }
                     val stared = async(Dispatchers.IO) { repository.getMyStaredRepos() }
                     val issueLists = async { loadIssueLists() }
 
-                    val repoList = repos.await()
-                    _myRepos.value = repoList
-                    _allRepos.value = repoList
                     _myGroups.value = groups.await()
                     _staredRepos.value = stared.await()
                     issueLists.await()
+                    reposRefreshJob?.join()
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -136,7 +142,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             _loading.value = true
             try {
-                _myRepos.value = repository.getMyRepos()
+                repository.getMyRepos().also { _myRepos.value = it; _allRepos.value = it }
                 _myGroups.value = repository.getMyGroups()
             } catch (e: CancellationException) {
                 throw e
@@ -149,16 +155,33 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun refreshRepos() {
-        viewModelScope.launch {
+    fun refreshRepos(forceRefresh: Boolean = true) {
+        if (_reposLoading.value || !_reposCanRetry.value) return
+        _reposLoading.value = true
+        _reposError.value = null
+        reposRefreshJob = viewModelScope.launch {
             try {
-                _allRepos.value = repository.getMyRepos()
-                _staredRepos.value = repository.getMyStaredRepos()
+                val repos = repository.getMyRepos(forceRefresh)
+                _allRepos.value = repos
+                _myRepos.value = repos
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 AppDiagnostics.record("main-data", "operation_failed=true source=MainViewModel", DiagnosticLevel.WARN, error = e)
-                _error.value = e.message ?: "加载仓库失败"
+                _reposError.value = repositoryLoadError(e)
+                if (e is retrofit2.HttpException && e.code() in setOf(401, 403)) {
+                    _allRepos.value = emptyList()
+                    _myRepos.value = emptyList()
+                }
+                repositoryRetryDelay(e)?.let { waitMillis ->
+                    _reposCanRetry.value = false
+                    viewModelScope.launch {
+                        kotlinx.coroutines.delay(waitMillis)
+                        _reposCanRetry.value = true
+                    }
+                }
+            } finally {
+                _reposLoading.value = false
             }
         }
     }

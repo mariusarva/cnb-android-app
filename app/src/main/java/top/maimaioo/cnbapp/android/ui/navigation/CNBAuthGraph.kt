@@ -24,6 +24,22 @@ import top.maimaioo.cnbapp.android.ui.screens.MainScreen
 import top.maimaioo.cnbapp.android.ui.screens.PullRequestDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.RepoDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.GroupReposScreen
+import top.maimaioo.cnbapp.android.ui.screens.HomeSettingsScreen
+import top.maimaioo.cnbapp.android.ui.screens.HomeLayoutScreen
+import top.maimaioo.cnbapp.android.ui.screens.HomeProjectsScreen
+import top.maimaioo.cnbapp.android.ui.screens.MyGroupsScreen
+import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
+import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchCatalogViewModel
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import top.maimaioo.cnbapp.android.ui.screens.UpdateScreen
 import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
@@ -42,7 +58,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.collectLatest
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticsContent
 
 /**
  * 认证根导航：根据登录态进入登录页或主界面。
@@ -104,10 +122,29 @@ private fun CNBAccountGraph(
     val app = LocalContext.current.applicationContext as CNBApplication
     // 属于当前账号导航；进入合格账号主界面即预热，PR 详情继续使用同一加载任务。
     val pullRequestViewModel: PullRequestListViewModel = viewModel(factory = PullRequestListViewModelFactory(app))
+    val workbench: WorkbenchViewModel = viewModel()
+    val catalog: WorkbenchCatalogViewModel = viewModel()
     val currentUser by authViewModel.currentUser.collectAsState()
     val currentEntry by navController.currentBackStackEntryAsState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentRoute = currentEntry?.destination?.route
+    val snackbar = remember { SnackbarHostState() }
+    val preferenceError by workbench.error.collectAsState()
+    LaunchedEffect(currentUser) { workbench.bindAccount(currentUser) }
+    LaunchedEffect(preferenceError) {
+        preferenceError?.let { snackbar.showSnackbar(it); workbench.clearError() }
+    }
+    LaunchedEffect(workbench) {
+        workbench.notices.collectLatest { notice ->
+            snackbar.currentSnackbarData?.dismiss()
+            if (snackbar.showSnackbar(
+                if (notice.pinned) "已钉住到首页" else "已解除钉住",
+                actionLabel = "撤销", duration = SnackbarDuration.Short,
+            ) == SnackbarResult.ActionPerformed) {
+                workbench.undoPin(notice)
+            }
+        }
+    }
     LaunchedEffect(currentRoute, targetRoute) {
         // destination.route 是模板，禁止记录实际仓库、用户或文件参数。
         AppDiagnostics.record("navigation", "route=${currentRoute.orEmpty()} auth_destination=$targetRoute")
@@ -157,6 +194,7 @@ private fun CNBAccountGraph(
         }
     }
 
+    Box(Modifier.fillMaxSize()) {
     NavHost(
         navController = navController,
         startDestination = startDestination
@@ -174,8 +212,26 @@ private fun CNBAccountGraph(
         composable(Routes.MAIN) {
             AccountBusinessContent(targetRoute, gate) {
                 MainScreen(navController = navController, authViewModel = authViewModel,
-                    pullRequestViewModel = pullRequestViewModel)
+                    pullRequestViewModel = pullRequestViewModel, workbench = workbench)
             }
+        }
+        composable(Routes.SETTINGS) {
+            AccountBusinessContent(targetRoute, gate) { HomeSettingsScreen(navController, workbench) }
+        }
+        composable(Routes.DIAGNOSTICS) {
+            AccountBusinessContent(targetRoute, gate) {
+                if (AppDiagnostics.enabled) DiagnosticsContent(onBack = { navController.popBackStack() })
+                else LaunchedEffect(Unit) { navController.popBackStack() }
+            }
+        }
+        composable(Routes.HOME_LAYOUT) {
+            AccountBusinessContent(targetRoute, gate) { HomeLayoutScreen(navController, workbench) }
+        }
+        composable(Routes.HOME_PROJECTS) {
+            AccountBusinessContent(targetRoute, gate) { HomeProjectsScreen(navController, workbench, catalog) }
+        }
+        composable(Routes.MY_GROUPS) {
+            AccountBusinessContent(targetRoute, gate) { MyGroupsScreen(navController, catalog) }
         }
         composable(Routes.UPDATE) {
             UpdateScreen(navController = navController, updateViewModel = updateViewModel,
@@ -194,11 +250,16 @@ private fun CNBAccountGraph(
                     type = androidx.navigation.NavType.BoolType
                     defaultValue = false
                 },
+                androidx.navigation.navArgument("tab") { type = androidx.navigation.NavType.StringType; defaultValue = "code" },
             ),
         ) { entry ->
             val repoPath = entry.arguments?.getString("repoPath").orEmpty()
             val isSecretRepository = entry.arguments?.getBoolean("secret") ?: false
-            AccountBusinessContent(targetRoute, gate) { RepoDetailScreen(repoPath, isSecretRepository, navController) }
+            val openPulls = entry.arguments?.getString("tab") == "pulls"
+            val openIssues = entry.arguments?.getString("tab") == "issues"
+            AccountBusinessContent(targetRoute, gate) {
+                RepoDetailScreen(repoPath, isSecretRepository, navController, openPulls = openPulls, openIssues = openIssues)
+            }
         }
         composable(
             Routes.GROUP_REPOS,
@@ -209,7 +270,7 @@ private fun CNBAccountGraph(
             ),
         ) { entry ->
             val groupPath = entry.arguments?.getString("groupPath").orEmpty()
-            AccountBusinessContent(targetRoute, gate) { GroupReposScreen(groupPath, navController) }
+            AccountBusinessContent(targetRoute, gate) { GroupReposScreen(groupPath, navController, workbench) }
         }
         composable(
             Routes.BUILD_DETAIL,
@@ -251,12 +312,19 @@ private fun CNBAccountGraph(
         composable(
             Routes.CODE_BROWSER,
             arguments = listOf(
-                androidx.navigation.navArgument("repoPath") { type = androidx.navigation.NavType.StringType }
+                androidx.navigation.navArgument("repoPath") { type = androidx.navigation.NavType.StringType },
+                androidx.navigation.navArgument("ref") { type = androidx.navigation.NavType.StringType; defaultValue = "" },
+                androidx.navigation.navArgument("path") { type = androidx.navigation.NavType.StringType; defaultValue = "" },
             )
         ) { entry ->
             val repoPath = entry.arguments?.getString("repoPath").orEmpty()
-            AccountBusinessContent(targetRoute, gate) { CodeBrowserScreen(repoPath, ref = "", path = "", navController) }
+            val ref = entry.arguments?.getString("ref").orEmpty()
+            val path = entry.arguments?.getString("path").orEmpty()
+            AccountBusinessContent(targetRoute, gate) { CodeBrowserScreen(repoPath, ref, path, navController) }
         }
+    }
+    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp,
+        vertical = if (currentRoute == Routes.MAIN) 96.dp else 24.dp))
     }
 }
 

@@ -3,6 +3,7 @@ package top.maimaioo.cnbapp.android.repository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import retrofit2.HttpException
 
 /** 短时复用成功响应，并让并发调用共用一次请求；清理后拒绝旧请求回填。 */
 internal class CachedRequest<T>(
@@ -16,14 +17,25 @@ internal class CachedRequest<T>(
     private var generation = 0L
     private var entry: Entry<T>? = null
 
-    suspend fun get(fetch: suspend () -> T): T {
-        val requestGeneration = synchronized(lock) { generation }
+    suspend fun get(forceRefresh: Boolean = false, fetch: suspend () -> T): T {
+        val (requestGeneration, previousEntry) = synchronized(lock) { generation to entry }
         return requestMutex.withLock {
             synchronized(lock) {
                 checkGeneration(requestGeneration)
-                entry?.takeIf { nanoTime() - it.createdAt < ttlNanos }?.let { return@withLock it.value }
+                // 等待期间已有调用完成刷新时复用它，避免并发手动刷新重复请求。
+                entry?.takeIf {
+                    (!forceRefresh || it !== previousEntry) && nanoTime() - it.createdAt < ttlNanos
+                }?.let { return@withLock it.value }
             }
-            val value = fetch()
+            val value = try {
+                fetch()
+            } catch (failure: HttpException) {
+                if (failure.code() in setOf(401, 403, 404)) synchronized(lock) {
+                    checkGeneration(requestGeneration)
+                    entry = null
+                }
+                throw failure
+            }
             synchronized(lock) {
                 checkGeneration(requestGeneration)
                 entry = Entry(value, nanoTime())

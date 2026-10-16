@@ -5,7 +5,7 @@ Debug 与启用 `CNB_ALPHA_API_DIAGNOSTICS=true` 的 Alpha 构建记录本应用
 ## 复现后导出
 
 1. 安装包含本功能的 Alpha，复现问题。出现 Java 崩溃时重新打开 App。
-2. 打开“我的 → 诊断日志”。未登录或卡在资格确认时，从登录页或 Alpha 资格页的“诊断日志”进入。
+2. 打开“我的 → 设置 → 诊断日志”。未登录或卡在资格确认时，从登录页或 Alpha 资格页的“诊断日志”进入。
 3. 点“导出完整日志”，在系统文件选择器中保存到 Download。完整导出忽略界面筛选，读取全部保留期内的轮转文件。
 4. 记录复现时间、操作步骤、App 版本及提交号。文件头同时包含版本和提交号，方便匹配 CI APK 与混淆映射。
 5. 需要在电脑上分析时，用实际保存的文件名取回：
@@ -86,7 +86,11 @@ query=session=某个进程标识
 
 ## 崩溃栈还原
 
-CI 将混淆后的 Alpha/Release APK 与同名 `-mapping.txt` 一起作为发行附件保存。必须使用与故障 APK **同版本、同提交**的映射，旧映射不能还原新 APK。
+CI 将混淆后的 Alpha/Release APK 保存到 Release，同名 `-mapping.txt` 单独保存到该提交的构建附件，下载入口为对应构建记录的“附件”或提交的附件页（`/-/commit/<完整提交号>?tab=attachments`）。附件按提交归档，同一提交再次构建时仍用不同版本号的文件名区分。
+
+mapping 归档步骤放在创建 Release 之前，归档失败会阻止后续发布。Alpha 和正式版都显式指定 `commit: $CNB_COMMIT`，避免 Tag 构建默认上传到 Release；设置 `ttl: 0` 永久保留，不随临时工作目录清理而丢失。配置遵循[官方附件插件说明](https://cnb.cool/cnb/plugins/cnbcool/attachments)。历史 Release 已上传的映射保留原位置，新构建不再向 Release 上传 mapping。
+
+必须使用与故障 APK **同版本、同提交**的映射，旧映射不能还原新 APK。
 
 从 `category=crash` 事件提取 `exception/caused_by/suppressed` 与 `at ...` 栈行，使用 Android SDK 的 R8 retrace 工具：
 

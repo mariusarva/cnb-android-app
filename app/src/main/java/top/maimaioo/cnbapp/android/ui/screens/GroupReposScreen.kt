@@ -1,5 +1,7 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import top.maimaioo.cnbapp.android.ui.components.RepoCard
+
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -30,11 +32,12 @@ import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.GroupReposViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.GroupReposViewModelFactory
+import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
 
 /** 组织仓库页：展示当前登录身份可见的全部直接仓库。 */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun GroupReposScreen(groupPath: String, navController: NavController) {
+fun GroupReposScreen(groupPath: String, navController: NavController, workbench: WorkbenchViewModel) {
     val viewModel: GroupReposViewModel = viewModel(
         factory = GroupReposViewModelFactory(currentApplication()),
     )
@@ -43,6 +46,9 @@ fun GroupReposScreen(groupPath: String, navController: NavController) {
     val repos by viewModel.repos.collectAsState()
     val loading by viewModel.loading.collectAsState()
     val error by viewModel.error.collectAsState()
+    val pinned by workbench.pinned.collectAsState()
+    val accountReady by workbench.accountReady.collectAsState()
+    val pinnedPaths = pinned.mapTo(hashSetOf()) { it.path }
 
     Scaffold(
         topBar = {
@@ -84,7 +90,8 @@ fun GroupReposScreen(groupPath: String, navController: NavController) {
                     )
                 }
                 items(repos, key = { repo -> repo.id.takeIf { it != 0L } ?: repo.path }) { repo ->
-                    RepoCard(repo) {
+                    RepoCard(repo, isPinned = repo.path in pinnedPaths, pinEnabled = accountReady,
+                        onPinChange = { workbench.setPinned(repo, it) }) {
                         navController.navigate(Routes.repoDetail(repo.path, repo.isSecretRepository))
                     }
                 }

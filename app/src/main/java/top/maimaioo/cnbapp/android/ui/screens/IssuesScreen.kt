@@ -26,6 +26,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation.NavController
 import kotlinx.coroutines.flow.distinctUntilChanged
+import top.maimaioo.cnbapp.android.ui.components.PullRequestRow
 import top.maimaioo.cnbapp.android.data.model.Issue
 import top.maimaioo.cnbapp.android.data.model.listIdentity
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
@@ -560,71 +561,6 @@ private fun PullRequestFailuresDialog(
                         }
                         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PullRequestRow(
-    item: PullRequestListItem,
-    timeZone: java.util.TimeZone,
-    onClick: () -> Unit,
-) {
-    val pullRequest = item.pullRequest
-    val isOpen = pullRequest.state.equals("open", ignoreCase = true) &&
-        !pullRequest.merged && !pullRequest.state.equals("merged", ignoreCase = true)
-    val isMerged = pullRequest.merged || pullRequest.state.equals("merged", ignoreCase = true)
-    val stateLabel = when {
-        isMerged -> "已合并"
-        isOpen -> "开启"
-        else -> "已关闭"
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-    ) {
-        Row(modifier = Modifier.padding(12.dp)) {
-            Icon(
-                imageVector = Icons.Filled.Circle,
-                contentDescription = null,
-                modifier = Modifier
-                    .padding(top = 4.dp)
-                    .size(12.dp),
-                tint = when {
-                    isOpen -> Color(0xFF00A862)
-                    isMerged -> MaterialTheme.colorScheme.tertiary
-                    else -> Color.Gray
-                },
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(pullRequest.title, fontWeight = FontWeight.Medium)
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = item.repoPath,
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "#${pullRequest.number} · $stateLabel · ${pullRequest.source_branch ?: pullRequest.head?.ref.orEmpty()} → ${pullRequest.target_branch ?: pullRequest.base?.ref.orEmpty()}",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val updatedAt = formatBuildTimestamp(pullRequest.updated_at ?: pullRequest.created_at, timeZone)
-                val author = pullRequest.author?.username.orEmpty()
-                if (!updatedAt.isNullOrBlank() || author.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = listOfNotNull(author.takeIf(String::isNotBlank)?.let { "@$it" }, updatedAt)
-                            .joinToString(" · "),
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
                 }
             }
         }

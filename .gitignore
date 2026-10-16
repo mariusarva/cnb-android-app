@@ -402,6 +402,7 @@ tmp/
 ### Android 项目 ###
 *.iml
 .gradle
+.kotlin/
 /local.properties
 /.idea
 /captures

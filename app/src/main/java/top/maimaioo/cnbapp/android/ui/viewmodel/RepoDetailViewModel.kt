@@ -1,213 +1,233 @@
 package top.maimaioo.cnbapp.android.ui.viewmodel
 
 import android.app.Application
-import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
-import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
-import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
-import top.maimaioo.cnbapp.android.CNBApplication
-import top.maimaioo.cnbapp.android.data.model.*
-import top.maimaioo.cnbapp.android.repository.CNBApiRepository
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.supervisorScope
 import retrofit2.HttpException
-import top.maimaioo.cnbapp.android.utils.parseRetryAfterMillis
+import top.maimaioo.cnbapp.android.CNBApplication
+import top.maimaioo.cnbapp.android.data.model.*
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 
-/**
- * 仓库详情 ViewModel：管理仓库详情、分支、Tag、提交、Issue、PR 数据。
- */
+enum class RepositoryTab(val label: String) {
+    CODE("代码"), COMMITS("提交"), ISSUES("Issue"), PULLS("PR"),
+}
+
+/** 先核实仓库访问边界，再按当前标签读取；各分页独立保留内容与错误。 */
 class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
-
-    private val repository: CNBApiRepository = (app as CNBApplication).apiRepository
-
+    private val repository = (app as CNBApplication).apiRepository
     private val _repo = MutableStateFlow<Repo?>(null)
     val repo: StateFlow<Repo?> = _repo
-
-    private val _branches = MutableStateFlow<List<Branch>>(emptyList())
-    val branches: StateFlow<List<Branch>> = _branches
-
-    private val _tags = MutableStateFlow<List<Tag>>(emptyList())
-    val tags: StateFlow<List<Tag>> = _tags
-
-    private val _commits = MutableStateFlow<List<Commit>>(emptyList())
-    val commits: StateFlow<List<Commit>> = _commits
-
-    private val _issues = MutableStateFlow<List<Issue>>(emptyList())
-    val issues: StateFlow<List<Issue>> = _issues
-
-    private val _issuesRefreshing = MutableStateFlow(false)
-    val issuesRefreshing: StateFlow<Boolean> = _issuesRefreshing
-
-    private val _issuesError = MutableStateFlow<String?>(null)
-    val issuesError: StateFlow<String?> = _issuesError
-
-    private val _pulls = MutableStateFlow<List<PullRequest>>(emptyList())
-    val pulls: StateFlow<List<PullRequest>> = _pulls
-
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
-
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
-
+    private val _canRetry = MutableStateFlow(true)
+    val canRetry: StateFlow<Boolean> = _canRetry
     private val _secretRepository = MutableStateFlow(false)
-    /** 密钥仓库只允许在网页访问，App 不应请求其详情接口。 */
     val secretRepository: StateFlow<Boolean> = _secretRepository
 
     private var currentRepoPath: String? = null
-    private var loadGeneration = 0L
-    private var issuesGeneration = 0L
-    private var loadJob: Job? = null
-    private var issuesRefreshJob: Job? = null
-    private var issuesRefreshNotBeforeMillis = 0L
+    private var generation = 0L
+    private var overviewJob: Job? = null
+    private var cooldownJob: Job? = null
+    private var selectedTab = RepositoryTab.CODE
+    private var issueFilter = "open"
+    private var pullFilter = "open"
+    private var issuesDirty = false
+    private val _commitRef = MutableStateFlow<String?>(null)
+    val commitRef: StateFlow<String?> = _commitRef
+
+    private val commitLoader = RepositoryPageLoader(viewModelScope, Commit::id, { page, force ->
+        val repoPath = requireNotNull(currentRepoPath)
+        val ref = _commitRef.value ?: repository.getDefaultBranch(repoPath)
+        currentCoroutineContext().ensureActive()
+        if (_commitRef.value == null) {
+            _commitRef.value = ref
+            _repo.value = _repo.value?.copy(default_branch = ref)
+        }
+        repository.getCommits(repoPath, ref = ref, page = page, forceRefresh = force)
+    })
+    val commits: StateFlow<RepositoryPageState<Commit>> = commitLoader.state
+    private val branchLoader = RepositoryPageLoader(viewModelScope, Branch::name, { page, force ->
+        repository.getBranches(requireNotNull(currentRepoPath), page = page, forceRefresh = force)
+    })
+    val branches: StateFlow<RepositoryPageState<Branch>> = branchLoader.state
+    private val issueLoaders = mutableMapOf<String, RepositoryPageLoader<Issue>>()
+    private val pullLoaders = mutableMapOf<String, RepositoryPageLoader<PullRequest>>()
+
+    private fun issueLoader(state: String) = issueLoaders.getOrPut(state) {
+        RepositoryPageLoader(viewModelScope, Issue::number, { page, force ->
+            repository.getIssues(requireNotNull(currentRepoPath), state = state, page = page, forceRefresh = force)
+        })
+    }
+
+    private fun pullLoader(state: String) = pullLoaders.getOrPut(state) {
+        RepositoryPageLoader(viewModelScope, PullRequest::number, { page, force ->
+            // 继续共用协作列表的分页缓存与限流队列，不创建独立 PR 请求通道。
+            repository.getPulls(requireNotNull(currentRepoPath), state = state, page = page, forceRefresh = force)
+        })
+    }
+
+    fun issues(state: String): StateFlow<RepositoryPageState<Issue>> = issueLoader(state).state
+    fun pulls(state: String): StateFlow<RepositoryPageState<PullRequest>> = pullLoader(state).state
 
     fun load(repoPath: String, isSecretRepository: Boolean = false) {
-        if (currentRepoPath == repoPath &&
-            _secretRepository.value == isSecretRepository &&
-            (_repo.value != null || _secretRepository.value || _loading.value)
-        ) return
-        loadJob?.cancel()
-        issuesRefreshJob?.cancel()
-        val generation = ++loadGeneration
-        val issueGeneration = ++issuesGeneration
+        if (currentRepoPath == repoPath) return
+        generation++
+        overviewJob?.cancel()
+        cooldownJob?.cancel()
+        clearPages()
         currentRepoPath = repoPath
         _secretRepository.value = isSecretRepository
-        clearLoadedData()
-        if (!repoDetailRequestsAllowed(_secretRepository.value)) {
-            _loading.value = false
-            _error.value = null
-            return
-        }
-        _loading.value = true
+        _repo.value = if (isSecretRepository) null else repository.getCachedRepo(repoPath)
+        _commitRef.value = repository.getCachedDefaultBranch(repoPath)
+        _secretRepository.value = isSecretRepository || _repo.value?.isSecretRepository == true
         _error.value = null
-        loadJob = viewModelScope.launch {
-            try {
-                supervisorScope {
-                    val repo = async { loadResult { repository.getRepo(repoPath) } }
-                    val branches = async { loadResult { repository.getBranches(repoPath) } }
-                    val tags = async { loadResult { repository.getTags(repoPath) } }
-                    val commits = async { loadResult { repository.getCommits(repoPath) } }
-                    val issues = async { loadResult { repository.getIssues(repoPath, state = "open") } }
-                    val pulls = async { loadResult { repository.getPulls(repoPath) } }
+        _loading.value = false
+        _canRetry.value = true
+        issuesDirty = false
+        if (!_secretRepository.value) loadOverview(false)
+    }
 
-                    applyResult(repoPath, generation, repo.await()) { _repo.value = it }
-                    applyResult(repoPath, generation, branches.await()) { _branches.value = it }
-                    applyResult(repoPath, generation, tags.await()) { _tags.value = it }
-                    applyResult(repoPath, generation, commits.await()) { _commits.value = it }
-                    val issueResult = issues.await()
-                    if (isCurrentLoad(repoPath, generation) && issuesGeneration == issueGeneration) {
-                        issueResult.onSuccess { _issues.value = it }.onFailure(::recordIssueFailure)
-                    }
-                    applyResult(repoPath, generation, pulls.await()) { _pulls.value = it }
-                }
-            } finally {
-                if (isCurrentLoad(repoPath, generation)) _loading.value = false
+    fun selectTab(tab: RepositoryTab, issues: String = "open", pulls: String = "open") {
+        selectedTab = tab
+        issueFilter = issues
+        pullFilter = pulls
+        loadSelectedPage()
+    }
+
+    /** 分支改变时重置提交游标并取消旧请求；限流冷却中不能通过切换绕过等待。 */
+    fun selectCommitRef(ref: String) {
+        if (_repo.value == null || _secretRepository.value || !commits.value.canRetry || _commitRef.value == ref) return
+        commitLoader.clear()
+        _commitRef.value = ref
+        if (selectedTab == RepositoryTab.COMMITS) commitLoader.loadInitial()
+    }
+
+    fun openCommitBranches() {
+        if (_repo.value != null && !_secretRepository.value) branchLoader.loadInitial()
+    }
+
+    fun loadMoreCommitBranches() = branchLoader.loadMore()
+    fun retryCommitBranches() = branchLoader.retry()
+
+    private fun loadSelectedPage() {
+        if (_repo.value == null || _secretRepository.value) return
+        when (selectedTab) {
+            RepositoryTab.CODE -> Unit
+            RepositoryTab.COMMITS -> commitLoader.loadInitial()
+            RepositoryTab.ISSUES -> {
+                if (issuesDirty) {
+                    issuesDirty = false
+                    issueLoaders.values.forEach { it.clear() }
+                    issueLoader(issueFilter).refresh()
+                } else issueLoader(issueFilter).loadInitial()
             }
+            RepositoryTab.PULLS -> pullLoader(pullFilter).loadInitial()
         }
     }
 
-    /** Issue 管理后仅同步该仓库的开启 Issue，保留旧列表，不重复加载其他仓库接口。 */
+    /** 返回仓库时仅让 Issue 失效；用户打开该标签时再同步，不重读其他标签。 */
     fun refreshIssues(repoPath: String) {
-        if (currentRepoPath != repoPath || !repoDetailRequestsAllowed(_secretRepository.value) ||
-            _repo.value?.isSecretRepository == true || issuesRefreshJob?.isActive == true
-        ) return
-        if (SystemClock.elapsedRealtime() < issuesRefreshNotBeforeMillis) return
-        val generation = ++issuesGeneration
-        _issuesRefreshing.value = true
-        _issuesError.value = null
-        issuesRefreshJob = viewModelScope.launch {
-            try {
-                val refreshed = repository.getIssues(repoPath, state = "open")
-                if (isCurrentIssues(repoPath, generation)) _issues.value = refreshed
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                AppDiagnostics.record("repository", "operation_failed=true source=RepoDetailViewModel", DiagnosticLevel.WARN, error = failure)
-                if (isCurrentIssues(repoPath, generation)) recordIssueFailure(failure)
-            } finally {
-                if (isCurrentIssues(repoPath, generation)) _issuesRefreshing.value = false
-            }
-        }
-    }
-
-    private fun isCurrentLoad(repoPath: String, generation: Long): Boolean =
-        currentRepoPath == repoPath && loadGeneration == generation && !_secretRepository.value
-
-    private fun isCurrentIssues(repoPath: String, generation: Long): Boolean =
-        currentRepoPath == repoPath && issuesGeneration == generation && !_secretRepository.value &&
-            _repo.value?.isSecretRepository != true
-
-    private suspend fun <T> loadResult(block: suspend () -> T): Result<T> = try {
-        Result.success(block())
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failure: Exception) {
-        AppDiagnostics.record("repository", "operation_failed=true source=RepoDetailViewModel", DiagnosticLevel.WARN, error = failure)
-        Result.failure(failure)
-    }
-
-    private fun <T> applyResult(repoPath: String, generation: Long, result: Result<T>, onSuccess: (T) -> Unit) {
-        if (isCurrentLoad(repoPath, generation)) result.onSuccess(onSuccess).onFailure(::recordFailure)
-    }
-
-    private fun recordIssueFailure(failure: Throwable) {
-        _issuesError.value = when {
-            failure is HttpException && failure.code() == 429 -> {
-                val waitMillis = parseRetryAfterMillis(failure.response()?.headers()?.get("Retry-After"))
-                    ?.coerceAtLeast(1_000L) ?: 30_000L
-                val now = SystemClock.elapsedRealtime()
-                issuesRefreshNotBeforeMillis = if (waitMillis > Long.MAX_VALUE - now) Long.MAX_VALUE else now + waitMillis
-                "同步 Issue 列表时请求过于频繁，请等待限流冷却结束后重试"
-            }
-            failure is HttpException && failure.code() in setOf(401, 403) ->
-                "同步 Issue 列表失败，请检查登录授权与仓库访问权限"
-            else -> "同步 Issue 列表失败，请稍后重试"
-        }
-    }
-
-    private fun recordFailure(error: Throwable) {
-        if (_error.value == null) {
-            _error.value = error.message ?: "加载仓库数据失败"
-        }
+        if (repoPath != currentRepoPath || _secretRepository.value) return
+        issuesDirty = true
+        if (selectedTab == RepositoryTab.ISSUES) loadSelectedPage()
     }
 
     fun refresh() {
-        currentRepoPath?.let { load(it) }
+        if (_repo.value == null) loadOverview(true)
+        else if (!_secretRepository.value) when (selectedTab) {
+            RepositoryTab.CODE -> Unit
+            RepositoryTab.COMMITS -> commitLoader.refresh()
+            RepositoryTab.ISSUES -> issueLoader(issueFilter).refresh()
+            RepositoryTab.PULLS -> pullLoader(pullFilter).refresh()
+        }
     }
 
-    fun clearError() {
+    /** 仓库信息面板独立刷新元数据，不改变当前标签与筛选条件。 */
+    fun refreshInfo() = loadOverview(true)
+
+    fun loadMore() {
+        if (_repo.value == null || _secretRepository.value) return
+        when (selectedTab) {
+            RepositoryTab.CODE -> Unit
+            RepositoryTab.COMMITS -> commitLoader.loadMore()
+            RepositoryTab.ISSUES -> issueLoader(issueFilter).loadMore()
+            RepositoryTab.PULLS -> pullLoader(pullFilter).loadMore()
+        }
+    }
+
+    fun retry() {
+        if (_secretRepository.value) return
+        if (_repo.value == null) loadOverview(true)
+        else when (selectedTab) {
+            RepositoryTab.CODE -> Unit
+            RepositoryTab.COMMITS -> commitLoader.retry()
+            RepositoryTab.ISSUES -> issueLoader(issueFilter).retry()
+            RepositoryTab.PULLS -> pullLoader(pullFilter).retry()
+        }
+    }
+
+    private fun loadOverview(forceRefresh: Boolean) {
+        val repoPath = currentRepoPath ?: return
+        if (!repoDetailRequestsAllowed(_secretRepository.value) || _loading.value || !_canRetry.value) return
+        val expectedGeneration = generation
+        _loading.value = true
         _error.value = null
+        overviewJob = viewModelScope.launch {
+            try {
+                val repo = repository.getRepo(repoPath, forceRefresh)
+                if (expectedGeneration != generation) return@launch
+                _repo.value = repo
+                if (_commitRef.value == null) _commitRef.value = repo.default_branch
+                _secretRepository.value = repo.isSecretRepository
+                if (repo.isSecretRepository) clearPages() else loadSelectedPage()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                if (expectedGeneration != generation) return@launch
+                AppDiagnostics.record("repository", "overview_load_failed=true", DiagnosticLevel.WARN, error = failure)
+                if (failure is HttpException && failure.code() in setOf(401, 403, 404)) {
+                    _repo.value = null
+                    clearPages()
+                }
+                _error.value = repositoryLoadError(failure)
+                repositoryRetryDelay(failure)?.let { waitMillis ->
+                    _canRetry.value = false
+                    cooldownJob = viewModelScope.launch {
+                        delay(waitMillis)
+                        if (expectedGeneration == generation) _canRetry.value = true
+                    }
+                }
+            } finally {
+                if (expectedGeneration == generation) _loading.value = false
+            }
+        }
     }
 
-    private fun clearLoadedData() {
-        _repo.value = null
-        _branches.value = emptyList()
-        _tags.value = emptyList()
-        _commits.value = emptyList()
-        _issues.value = emptyList()
-        _issuesRefreshing.value = false
-        _issuesError.value = null
-        issuesRefreshNotBeforeMillis = 0L
-        _pulls.value = emptyList()
+    private fun clearPages() {
+        commitLoader.clear()
+        branchLoader.clear()
+        issueLoaders.values.forEach { it.clear() }
+        pullLoaders.values.forEach { it.clear() }
     }
 }
 
 /** Secret 仓库的内容 API 不应从 App 中请求。 */
 internal fun repoDetailRequestsAllowed(isSecretRepository: Boolean): Boolean = !isSecretRepository
 
-class RepoDetailViewModelFactory(
-    private val app: CNBApplication
-) : ViewModelProvider.Factory {
+class RepoDetailViewModelFactory(private val app: CNBApplication) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
-    override fun <T : ViewModel> create(modelClass: Class<T>): T {
-        return RepoDetailViewModel(app) as T
-    }
+    override fun <T : ViewModel> create(modelClass: Class<T>): T = RepoDetailViewModel(app) as T
 }

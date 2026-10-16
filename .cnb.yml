@@ -1,10 +1,11 @@
 # Android CI/CD. Non-main branch pushes publish Alpha when Android app/build files change; main-reachable vX.Y.Z tags publish Release.
-# Release attachments are permanent because the attachments plugin defaults ttl=0.
+# APKs go to Release; matching R8 mappings go to commit/build attachments with ttl=0.
 # The shared CNB env file must provide app/OAuth/signing config and
 # AUTHSERVICE_RELEASE_PUBLISH_TOKEN for trusted CD events. UPDATE_DOWNLOAD_HOSTS
 # can add exact APK download hosts to the required cnb.cool and asset.cnb.cool hosts.
 # The current Alpha release line is 0.1.14.
 # Auth-Service allocates a globally monotonic versionCode before each signed build.
+# 正式 Release 的更新内容默认读取 CNB_TAG_MESSAGE，保留多行 Markdown。
 
 main:
   pull_request:
@@ -43,6 +44,7 @@ main:
         - name: unit-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
+            sh ./.cnb/tests/prepare-release-test.sh || exit $?
             CNB_SKIP_BUILD_CONFIG_VALIDATION=true
             CNB_SKIP_OAUTH_CLIENT_ID_CHECK=true
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
@@ -83,6 +85,7 @@ main:
         - name: unit-tests
           image: $ANDROID_BUILD_IMAGE
           script: |
+            sh ./.cnb/tests/prepare-release-test.sh || exit $?
             CNB_SKIP_BUILD_CONFIG_VALIDATION=true
             CNB_SKIP_OAUTH_CLIENT_ID_CHECK=true
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
@@ -99,6 +102,7 @@ $:
   push:
     - name: alpha-cd
       ifModify:
+        - .cnb.yml
         - "app/**"
         - build.gradle.kts
         - settings.gradle.kts
@@ -184,6 +188,13 @@ $:
             mv "$APK_PATH" "$TARGET_PATH"
             cp app/build/outputs/mapping/release/mapping.txt "${TARGET_PATH%.apk}-mapping.txt"
             ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$TARGET_PATH" release
+        - name: upload-alpha-mapping
+          image: cnbcool/attachments:latest
+          settings:
+            commit: $CNB_COMMIT
+            ttl: 0
+            attachments:
+              - 'cnb-android-app-v*-alpha-*-mapping.txt'
         - name: create-alpha-release
           type: git:release
           options:
@@ -199,7 +210,6 @@ $:
             tag: v0.1.14-alpha
             attachments:
               - 'cnb-android-app-v*-alpha-*.apk'
-              - 'cnb-android-app-v*-alpha-*-mapping.txt'
         - name: publish-alpha-metadata
           image: $ANDROID_BUILD_IMAGE
           script: |
@@ -254,6 +264,7 @@ $:
           image: $ANDROID_BUILD_IMAGE
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
+            sh ./.cnb/tests/prepare-release-test.sh || exit $?
             CNB_ENV_STAGE=release-unit-tests
             . ./.cnb/resolve-build-env.sh
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
@@ -293,6 +304,14 @@ $:
             mv "$APK_PATH" "$TARGET_PATH"
             cp app/build/outputs/mapping/release/mapping.txt "${TARGET_PATH%.apk}-mapping.txt"
             ./.cnb/run-with-log-upload.sh ./.cnb/verify-apk.sh "$TARGET_PATH" release
+        - name: upload-release-mapping
+          image: cnbcool/attachments:latest
+          settings:
+            # Tag 构建也显式归档到 commit，避免插件默认上传到 Release。
+            commit: $CNB_COMMIT
+            ttl: 0
+            attachments:
+              - 'cnb-android-app-v*-release-*-mapping.txt'
         - name: create-release
           type: git:release
           options:
@@ -307,7 +326,6 @@ $:
             tag: $CNB_BRANCH
             attachments:
               - 'cnb-android-app-v*-release-*.apk'
-              - 'cnb-android-app-v*-release-*-mapping.txt'
         - name: publish-release-metadata
           image: $ANDROID_BUILD_IMAGE
           script: |
