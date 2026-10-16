@@ -174,7 +174,7 @@ fun String.asBuildConfigString(): String =
 
 val cnbVersionName = providers.gradleProperty("CNB_VERSION_NAME")
     .orElse(providers.environmentVariable("CNB_VERSION_NAME"))
-    .orElse("0.1.13")
+    .orElse("0.1.14")
     .get()
     .trim()
 val cnbSemVer = Regex(
@@ -198,7 +198,7 @@ require(cnbSemVer.groupValues[4]
 
 val cnbVersionCode = providers.gradleProperty("CNB_VERSION_CODE")
     .orElse(providers.environmentVariable("CNB_VERSION_CODE"))
-    .orElse("14")
+    .orElse("149999")
     .get()
     .toIntOrNull()
     ?: throw GradleException("CNB_VERSION_CODE 必须是 Android 支持范围内的正整数")
