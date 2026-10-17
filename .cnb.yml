@@ -123,7 +123,7 @@ $:
         volumes:
           - main:/root/.gradle:copy-on-write
       imports:
-        - https://cnb.cool/wuyin.keji/Project/api-token-key/-/blob/main/env.cnbapp.yml
+        - https://cnb.cool/wuyin.keji/cnbapp/api-token-key/-/blob/main/env.cnbapp.yml
       stages:
         - name: prepare-gradle-cache
           type: docker:cache
@@ -236,7 +236,7 @@ $:
         volumes:
           - main:/root/.gradle:copy-on-write
       imports:
-        - https://cnb.cool/wuyin.keji/Project/api-token-key/-/blob/main/env.cnbapp.yml
+        - https://cnb.cool/wuyin.keji/cnbapp/api-token-key/-/blob/main/env.cnbapp.yml
       stages:
         - name: prepare-gradle-cache
           type: docker:cache

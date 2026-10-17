@@ -138,7 +138,7 @@ keytool -list -v -keystore cnb-stable-signing.jks
 
 如果设备已经安装过其他签名的 `top.maimaioo.cnbapp.android`，即使新旧 APK 都是 Debug，也必须先卸载一次旧版本；之后所有 CD APK 使用上述同一 keystore 即可覆盖安装。若能找回设备当前版本使用的旧私钥，则应优先把旧 keystore 配置为上述固定签名，这样可以避免这次一次性卸载。
 
-共享配置仓库 `env.cnbapp.yml` 示例（只展示变量名和占位值；真实签名变量必须存放在受控密钥仓库，不放入 Android 源码仓库）：
+共享配置引用位置为 [env.cnbapp.yml](https://cnb.cool/wuyin.keji/cnbapp/api-token-key/-/blob/main/env.cnbapp.yml)，Alpha 和正式 Release 流水线共用该文件。以下示例只展示变量名和占位值；真实签名变量必须存放在受控密钥仓库，不放入 Android 源码仓库：
 
 ```yaml
 # Android 客户端
@@ -168,7 +168,7 @@ UPDATE_API_BASE_URL: https://auth.maimaioo.top
 
 # 允许本仓库引用；按你的共享仓库权限规则调整。
 allow_slugs:
-  - wuyin.keji/Project/**
+  - wuyin.keji/cnbapp/cnb-android-app
 allow_events:
   - "*"
 allow_images:
@@ -185,7 +185,7 @@ Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLI
 2. **密钥文件是否授权给本仓库引用** —— `env.cnbapp.yml` 没有声明 `allow_slugs` 时，只有密钥仓库的管理员/负责人触发的流水线才有权引用，其他成员触发会静默拿不到变量。建议在密钥文件里显式声明：
    ```yaml
    allow_slugs:
-     - wuyin.keji/Project/**
+     - wuyin.keji/cnbapp/cnb-android-app
    allow_events:
      - push
      - tag_push
