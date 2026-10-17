@@ -1,5 +1,7 @@
 package top.maimaioo.cnbapp.android.repository
 
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.*
@@ -220,8 +222,228 @@ class HomeSyncCoordinatorTest {
             until { coordinator.status.value.phase == HomeSyncPhase.SYNCED }
             assertEquals("PATCH", calls.first())
             assertEquals(1, calls.count { it == "PATCH" })
+            assertEquals(0, calls.count { it == "GET" })
             assertNull(prefs.syncFor("a").inFlight)
             assertEquals(remote.pinnedPaths, prefs.state.value.accounts["a"]!!.map { it.path })
         } finally { coordinator.close(); scope.cancel() }
+    }
+
+    @Test fun connectionDuplicateHintsAndUnchangedEditsShareOneInitialRead() = runBlocking {
+        val prefs = HomePreferences(Storage())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val reads = AtomicInteger()
+        val receiveEvent = CompletableDeferred<(HomeEvent) -> Unit>()
+        val release = CompletableDeferred<Unit>()
+        val transport = object : Transport() {
+            override suspend fun read(knownRevision: Long?): HomeReadResult {
+                reads.incrementAndGet(); release.await()
+                return HomeReadResult.Snapshot(state())
+            }
+            override suspend fun events(receive: (HomeEvent) -> Unit) {
+                receive(HomeEvent.Connected); receive(HomeEvent.Changed(1))
+                receiveEvent.complete(receive); awaitCancellation()
+            }
+        }
+        val coordinator = HomeSyncCoordinator(prefs, transport, Sessions(), scope, debounceMillis = 0)
+        try {
+            coordinator.bind("a", 1); coordinator.foreground(true)
+            val receive = receiveEvent.await()
+            until { reads.get() == 1 }
+            release.complete(Unit)
+            until { coordinator.status.value.phase == HomeSyncPhase.SYNCED }
+            repeat(3) { receive(HomeEvent.Changed(1)); receive(HomeEvent.Changed(0)) }
+            coordinator.editing(true); coordinator.editing(false)
+            prefs.setLayout("a", top.maimaioo.cnbapp.android.data.local.HomeLayout.CARDS)
+            prefs.setPinned("a", Repo(path = "team/absent"), false)
+            delay(100)
+            assertEquals(1, reads.get())
+        } finally { release.complete(Unit); coordinator.close(); scope.cancel() }
+    }
+
+    @Test fun localUploadAndItsOwnNotificationDoNotAddGetRequests() = runBlocking {
+        val prefs = HomePreferences(Storage())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val reads = AtomicInteger()
+        val uploads = AtomicInteger()
+        val receiveEvent = CompletableDeferred<(HomeEvent) -> Unit>()
+        val release = CompletableDeferred<Unit>()
+        val transport = object : Transport() {
+            override suspend fun read(knownRevision: Long?): HomeReadResult {
+                reads.incrementAndGet(); return HomeReadResult.Snapshot(state())
+            }
+            override suspend fun events(receive: (HomeEvent) -> Unit) {
+                receive(HomeEvent.Connected); receiveEvent.complete(receive); awaitCancellation()
+            }
+            override suspend fun mutate(request: HomeMutation): HomeMutationResult {
+                uploads.incrementAndGet()
+                receiveEvent.await()(HomeEvent.Changed(2))
+                release.await()
+                return HomeMutationResult(2, state(listOf("team/new"), 2))
+            }
+        }
+        val coordinator = HomeSyncCoordinator(prefs, transport, Sessions(), scope, debounceMillis = 0)
+        try {
+            coordinator.bind("a", 1); coordinator.foreground(true)
+            until { coordinator.status.value.phase == HomeSyncPhase.SYNCED }
+            receiveEvent.await()
+            prefs.setPinned("a", Repo(path = "team/new"), true)
+            until { uploads.get() == 1 }
+            release.complete(Unit)
+            until { prefs.syncFor("a").pending.isEmpty() && coordinator.status.value.phase == HomeSyncPhase.SYNCED }
+            delay(100)
+            assertEquals(1, reads.get())
+            assertEquals(1, uploads.get())
+            assertEquals(2L, prefs.syncFor("a").confirmed!!.revision)
+        } finally { release.complete(Unit); coordinator.close(); scope.cancel() }
+    }
+
+    @Test fun directUploadConflictUsesReturnedSnapshotWithoutAnotherRead() = runBlocking {
+        val prefs = HomePreferences(Storage())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val reads = AtomicInteger()
+        val uploads = AtomicInteger()
+        val transport = object : Transport() {
+            override suspend fun read(knownRevision: Long?): HomeReadResult {
+                reads.incrementAndGet(); return HomeReadResult.Snapshot(state())
+            }
+            override suspend fun mutate(request: HomeMutation): HomeMutationResult {
+                uploads.incrementAndGet()
+                assertEquals(1L, request.baseRevision)
+                throw HomeSyncFailure(409, "home_pin_conflict",
+                    state(listOf("team/other"), 3).copy(removalRevisions = mapOf("team/old-pin" to 3L)), listOf("team/old-pin"))
+            }
+        }
+        val coordinator = HomeSyncCoordinator(prefs, transport, Sessions(), scope, debounceMillis = 0)
+        try {
+            coordinator.bind("a", 1); coordinator.foreground(true)
+            until { coordinator.status.value.phase == HomeSyncPhase.SYNCED }
+            prefs.setPinned("a", Repo(path = "team/old-pin"), true)
+            until { prefs.syncFor("a").confirmed?.revision == 3L && coordinator.status.value.phase == HomeSyncPhase.SYNCED }
+            delay(100)
+            assertEquals(1, reads.get()); assertEquals(1, uploads.get())
+            assertEquals(listOf("team/other"), prefs.state.value.accounts["a"]!!.map { it.path })
+        } finally { coordinator.close(); scope.cancel() }
+    }
+
+    @Test fun manualCheckOrNewerHintDuringReadIsNotLost() = runBlocking {
+        for (manual in listOf(false, true)) {
+            val prefs = HomePreferences(Storage())
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val reads = AtomicInteger()
+            val receiveEvent = CompletableDeferred<(HomeEvent) -> Unit>()
+            val release = CompletableDeferred<Unit>()
+            val transport = object : Transport() {
+                override suspend fun read(knownRevision: Long?): HomeReadResult {
+                    if (reads.incrementAndGet() == 1) { release.await(); return HomeReadResult.Snapshot(state()) }
+                    assertEquals(1L, knownRevision)
+                    return if (manual) HomeReadResult.Unchanged(1) else HomeReadResult.Snapshot(state(listOf("team/newer"), 2))
+                }
+                override suspend fun events(receive: (HomeEvent) -> Unit) {
+                    receiveEvent.complete(receive); awaitCancellation()
+                }
+            }
+            val coordinator = HomeSyncCoordinator(prefs, transport, Sessions(), scope, debounceMillis = 0)
+            try {
+                coordinator.bind("a", 1); coordinator.foreground(true)
+                until { reads.get() == 1 }
+                if (manual) coordinator.requestCheck() else receiveEvent.await()(HomeEvent.Changed(2))
+                release.complete(Unit)
+                until { reads.get() == 2 && coordinator.status.value.phase == HomeSyncPhase.SYNCED }
+                assertEquals(if (manual) 1L else 2L, prefs.syncFor("a").confirmed?.revision)
+                delay(100)
+                assertEquals(2, reads.get())
+            } finally { release.complete(Unit); coordinator.close(); scope.cancel() }
+        }
+    }
+
+    @Test fun staleResponseBelowNotificationRevisionBacksOffInsteadOfLooping() = runBlocking {
+        val prefs = HomePreferences(Storage())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val reads = AtomicInteger()
+        val receiveEvent = CompletableDeferred<(HomeEvent) -> Unit>()
+        val transport = object : Transport() {
+            override suspend fun read(knownRevision: Long?): HomeReadResult =
+                HomeReadResult.Snapshot(state(revision = if (reads.incrementAndGet() == 1) 1 else 2))
+            override suspend fun events(receive: (HomeEvent) -> Unit) {
+                receiveEvent.complete(receive); awaitCancellation()
+            }
+        }
+        val coordinator = HomeSyncCoordinator(prefs, transport, Sessions(), scope, debounceMillis = 0)
+        try {
+            coordinator.bind("a", 1); coordinator.foreground(true)
+            until { coordinator.status.value.phase == HomeSyncPhase.SYNCED }
+            receiveEvent.await()(HomeEvent.Changed(3))
+            until { coordinator.status.value.phase == HomeSyncPhase.FAILED }
+            delay(100)
+            assertEquals(2, reads.get())
+            assertEquals(1L, prefs.syncFor("a").confirmed?.revision)
+        } finally { coordinator.close(); scope.cancel() }
+    }
+
+    @Test fun eventReconnectStillChecksOnceEvenWhenRevisionIsUnchanged() = runBlocking {
+        val prefs = HomePreferences(Storage())
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val reads = AtomicInteger()
+        val connected = AtomicInteger()
+        val reconnect = CompletableDeferred<Unit>()
+        val transport = object : Transport() {
+            override suspend fun read(knownRevision: Long?): HomeReadResult {
+                reads.incrementAndGet()
+                return if (knownRevision == null) HomeReadResult.Snapshot(state()) else HomeReadResult.Unchanged(knownRevision)
+            }
+            override suspend fun events(receive: (HomeEvent) -> Unit) {
+                receive(HomeEvent.Connected); receive(HomeEvent.Changed(1))
+                if (connected.incrementAndGet() == 1) reconnect.await() else awaitCancellation()
+            }
+        }
+        val coordinator = HomeSyncCoordinator(prefs, transport, Sessions(), scope, debounceMillis = 0)
+        try {
+            coordinator.bind("a", 1); coordinator.foreground(true)
+            until { coordinator.status.value.phase == HomeSyncPhase.SYNCED && connected.get() == 1 }
+            reconnect.complete(Unit)
+            until { connected.get() == 2 && reads.get() == 2 && coordinator.status.value.phase == HomeSyncPhase.SYNCED }
+            delay(100)
+            assertEquals(2, reads.get())
+        } finally { reconnect.complete(Unit); coordinator.close(); scope.cancel() }
+    }
+
+    @Test fun pollingCountsFromLastSuccessfulContactAndUsesLightweightRevisionCheck() = runBlocking {
+        for (healthy in listOf(false, true)) {
+            val prefs = HomePreferences(Storage())
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            val reads = AtomicInteger()
+            val clock = AtomicLong()
+            val opened = CompletableDeferred<Unit>()
+            val interval = if (healthy) 300_000L else 60_000L
+            val transport = object : Transport() {
+                override suspend fun read(knownRevision: Long?): HomeReadResult {
+                    reads.incrementAndGet()
+                    return if (knownRevision == null) HomeReadResult.Snapshot(state()) else HomeReadResult.Unchanged(knownRevision)
+                }
+                override suspend fun events(receive: (HomeEvent) -> Unit) {
+                    if (healthy) receive(HomeEvent.Connected)
+                    opened.complete(Unit); awaitCancellation()
+                }
+                override suspend fun mutate(request: HomeMutation) = HomeMutationResult(2, state(listOf("team/pinned"), 2))
+            }
+            val coordinator = HomeSyncCoordinator(prefs, transport, Sessions(), scope,
+                now = clock::get, debounceMillis = 0, pollIntervalMillis = 10)
+            try {
+                coordinator.bind("a", 1); coordinator.foreground(true); opened.await()
+                until { coordinator.status.value.phase == HomeSyncPhase.SYNCED }
+                clock.set(interval - 1); delay(60)
+                assertEquals(1, reads.get())
+                // 上传本身返回最新完整配置，因此应延后下一次兜底检查。
+                prefs.setPinned("a", Repo(path = "team/pinned"), true)
+                until { prefs.syncFor("a").confirmed?.revision == 2L && coordinator.status.value.phase == HomeSyncPhase.SYNCED }
+                clock.set(interval); delay(60)
+                assertEquals(1, reads.get())
+                clock.set(interval * 2 - 1)
+                until { reads.get() == 2 && coordinator.status.value.phase == HomeSyncPhase.SYNCED }
+                assertEquals(2L, prefs.syncFor("a").confirmed!!.revision)
+                delay(60)
+                assertEquals(2, reads.get())
+            } finally { coordinator.close(); scope.cancel() }
+        }
     }
 }

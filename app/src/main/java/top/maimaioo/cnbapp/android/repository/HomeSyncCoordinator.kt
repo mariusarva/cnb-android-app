@@ -1,6 +1,7 @@
 package top.maimaioo.cnbapp.android.repository
 
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -45,6 +46,7 @@ class HomeSyncCoordinator(
     private val scope: CoroutineScope,
     private val now: () -> Long = System::currentTimeMillis,
     private val debounceMillis: Long = 1000,
+    private val pollIntervalMillis: Long = 10_000,
 ) {
     private val _status = MutableStateFlow(HomeSyncStatus())
     val status: StateFlow<HomeSyncStatus> = _status
@@ -57,8 +59,7 @@ class HomeSyncCoordinator(
     @Volatile private var editing = false
     private var job: Job? = null
     private val wake = Channel<Unit>(Channel.CONFLATED)
-    @Volatile private var eventsHealthy = false
-    @Volatile private var highestHint = -1L
+    @Volatile private var checks: SyncChecks? = null
     @Volatile private var suspended = false
     @Volatile private var retryNotBefore = 0L
 
@@ -66,7 +67,7 @@ class HomeSyncCoordinator(
         if (this.account == account && this.generation == generation) return
         job?.cancel(); job = null
         this.account = account; this.generation = generation
-        suspended = false; retryNotBefore = 0; highestHint = -1; eventsHealthy = false
+        suspended = false; retryNotBefore = 0
         _status.value = HomeSyncStatus(lastSuccessMillis = account?.let { preferences.syncFor(it).lastSuccessMillis })
         restart()
     }
@@ -83,58 +84,61 @@ class HomeSyncCoordinator(
         restart()
     }
 
-    fun editing(value: Boolean) { editing = value; if (!value) requestCheck() }
-    fun requestCheck() { wake.trySend(Unit) }
+    fun editing(value: Boolean) { editing = value; if (!value) wake.trySend(Unit) }
+    fun requestCheck() { checks?.request(); wake.trySend(Unit) }
     fun retry() { suspended = false; requestCheck() }
-    fun close() { job?.cancel(); job = null }
+    fun close() { job?.cancel(); job = null; checks = null }
 
     private fun restart() {
         job?.cancel(); job = null
-        eventsHealthy = false
+        checks = null
         val key = account ?: return
         if (!foreground || !online || !sessions.isLoggedIn) {
             _status.value = _status.value.copy(phase = if (!online) HomeSyncPhase.OFFLINE else HomeSyncPhase.PAUSED)
             return
         }
         val expected = generation
+        val checks = SyncChecks(now()).also { this.checks = it }
         job = scope.launch {
             fun current() = account == key && generation == expected && sessions.accountGeneration.value == expected && sessions.isLoggedIn
             if (!current()) return@launch
             coroutineScope {
                 launch {
                     preferences.state.map { it.syncAccounts[key]?.pending?.map { change -> change.id }.orEmpty() }
-                        .distinctUntilChanged().collect { requestCheck() }
+                        .distinctUntilChanged().collect { pending -> if (pending.isNotEmpty()) wake.trySend(Unit) }
                 }
                 launch {
-                    var previousPoll = now()
                     while (isActive && current()) {
-                        delay(10_000)
-                        if (now() - previousPoll >= if (eventsHealthy) 300_000 else 60_000) {
-                            previousPoll = now()
-                            requestCheck()
+                        delay(pollIntervalMillis)
+                        if (checks.pollDue(now())) {
+                            checks.requestPoll()
+                            wake.trySend(Unit)
                         }
                     }
                 }
-                launch { observeEvents(::current) }
-                requestCheck()
+                launch { observeEvents(checks, ::current) }
+                wake.trySend(Unit)
                 var failures = 0
                 while (isActive && current()) {
                     wake.receive()
                     if (suspended) continue
                     if (editing) continue
+                    if (!hasWork(key, checks)) continue
                     val remaining = retryNotBefore - now()
                     if (remaining > 0) delay(remaining)
                     if (!current()) break
                     if (preferences.syncFor(key).pending.isNotEmpty()) delay(debounceMillis)
                     if (editing) continue
+                    if (!hasWork(key, checks)) continue
                     try {
                         _status.value = _status.value.copy(phase = HomeSyncPhase.SYNCING)
-                        synchronize(key, ::current)
+                        synchronize(key, checks, ::current)
                         failures = 0
                         val saved = preferences.syncFor(key)
                         val done = saved.pending.isEmpty() && saved.inFlight == null
                         _status.value = HomeSyncStatus(if (done) HomeSyncPhase.SYNCED else HomeSyncPhase.IDLE,
                             if (done) "本机变更已保存到云端，其他设备将在同步后更新" else "本机修改等待同步", saved.lastSuccessMillis)
+                        if (hasWork(key, checks)) wake.trySend(Unit)
                     } catch (cancelled: CancellationException) { throw cancelled }
                     catch (error: Exception) {
                         if (!current()) break
@@ -157,7 +161,7 @@ class HomeSyncCoordinator(
                             retryNotBefore = now() + retrySeconds * 1000
                             // 本账号循环内退避，前后台或账号变化会取消等待。
                             delay(retrySeconds * 1000)
-                            requestCheck()
+                            wake.trySend(Unit)
                         }
                     }
                 }
@@ -165,47 +169,69 @@ class HomeSyncCoordinator(
         }
     }
 
-    private suspend fun synchronize(key: String, current: () -> Boolean) {
+    private fun hasWork(key: String, checks: SyncChecks): Boolean {
+        val saved = preferences.syncFor(key)
+        return saved.inFlight != null || saved.pending.isNotEmpty() || saved.confirmed?.initialized != true ||
+            !saved.migrated || checks.needsRead(saved.confirmed?.revision)
+    }
+
+    private suspend fun synchronize(key: String, checks: SyncChecks, current: () -> Boolean) {
         fun checkAccount() {
             if (!current()) throw CancellationException("账号已改变")
         }
         // 冻结请求优先：丢失响应时不能先 GET、换 ID 或把请求套在新 revision 上。
-        preferences.syncFor(key).inFlight?.let { send(key, it, current) }
+        preferences.syncFor(key).inFlight?.let { send(key, it, checks, current) }
         currentCoroutineContext().ensureActive(); checkAccount()
-        val confirmed = preferences.syncFor(key).confirmed
-        when (val result = transport.read(confirmed?.revision)) {
-            is HomeReadResult.Snapshot -> {
-                awaitEditing(current)
-                currentCoroutineContext().ensureActive(); checkAccount()
-                val dropped = preferences.acceptRemote(key, result.state, now())
-                if (dropped > 0) _notices.tryEmit("部分钉住变更已在其他设备更新")
+        val saved = preferences.syncFor(key)
+        val confirmed = saved.confirmed
+        // 首次迁移先读取云端；已有快照的本机修改直接 PATCH，409 已携带合并所需快照。
+        if (confirmed == null || !saved.migrated || (saved.pending.isEmpty() && checks.needsRead(confirmed.revision))) {
+            val requested = checks.requested.get()
+            val hintedRevision = checks.highestHint
+            val result = transport.read(confirmed?.revision)
+            val returnedRevision = when (result) {
+                is HomeReadResult.Snapshot -> result.state.revision
+                is HomeReadResult.Unchanged -> result.revision
             }
-            is HomeReadResult.Unchanged -> {
-                currentCoroutineContext().ensureActive(); checkAccount()
-                check(confirmed != null && result.revision == confirmed.revision)
-                preferences.recordCheck(key, now())
+            // 代理返回旧快照时按原失败策略退避，不能因未满足通知而连续空转请求。
+            if (returnedRevision < hintedRevision) throw HomeSyncFailure(503, "home_state_not_current")
+            when (result) {
+                is HomeReadResult.Snapshot -> {
+                    awaitEditing(current)
+                    currentCoroutineContext().ensureActive(); checkAccount()
+                    val dropped = preferences.acceptRemote(key, result.state, now())
+                    if (dropped > 0) _notices.tryEmit("部分钉住变更已在其他设备更新")
+                }
+                is HomeReadResult.Unchanged -> {
+                    currentCoroutineContext().ensureActive(); checkAccount()
+                    check(confirmed != null && result.revision == confirmed.revision)
+                    preferences.recordCheck(key, now())
+                }
             }
+            checks.contacted(requested, now())
         }
         var conflicts = 0
         repeat(16) {
             currentCoroutineContext().ensureActive(); checkAccount()
             if (editing) return
             val frozen = preferences.freezeMutation(key) ?: return
-            if (send(key, frozen, current)) conflicts = 0 else {
+            if (send(key, frozen, checks, current)) conflicts = 0 else {
                 conflicts++
                 if (conflicts >= 3) throw HomeSyncFailure(409, "home_revision_conflict")
             }
         }
-        requestCheck()
+        wake.trySend(Unit)
     }
 
-    private suspend fun send(key: String, frozen: top.maimaioo.cnbapp.android.data.local.FrozenHomeMutation, current: () -> Boolean): Boolean {
+    private suspend fun send(key: String, frozen: top.maimaioo.cnbapp.android.data.local.FrozenHomeMutation, checks: SyncChecks, current: () -> Boolean): Boolean {
+        val requested = checks.requested.get()
         try {
             val result = transport.mutate(frozen.request)
             awaitEditing(current)
             currentCoroutineContext().ensureActive()
             if (!current()) throw CancellationException("账号已改变")
             preferences.acknowledge(key, frozen, result, now())
+            checks.contacted(requested, now())
             return true
         } catch (error: HomeSyncFailure) {
             currentCoroutineContext().ensureActive()
@@ -214,6 +240,7 @@ class HomeSyncCoordinator(
                 awaitEditing(current)
                 if (preferences.rejectMutation(key, frozen, error.state, error.conflictPaths) > 0)
                     _notices.tryEmit("部分钉住变更已在其他设备更新")
+                checks.contacted(requested, now())
                 return false
             } else {
                 if (error.status in listOf(400, 413, 422)) preferences.releaseRejected(key, frozen)
@@ -227,32 +254,38 @@ class HomeSyncCoordinator(
         if (!current()) throw CancellationException("账号已改变")
     }
 
-    private suspend fun observeEvents(current: () -> Boolean) {
+    private suspend fun observeEvents(checks: SyncChecks, current: () -> Boolean) {
         var fallbackOnly = false
         var failures = 0
+        var connectedBefore = false
         while (currentCoroutineContext().isActive && current() && !fallbackOnly) {
             try {
                 if (suspended) { delay(60_000); continue }
                 transport.events { event ->
                     if (current()) when (event) {
-                        HomeEvent.Connected -> { eventsHealthy = true; requestCheck() }
-                        is HomeEvent.Changed -> if (event.revision > highestHint) {
-                            highestHint = event.revision
+                        HomeEvent.Connected -> {
+                            checks.eventsHealthy = true
+                            // 首次连接与启动检查共用一次；后续重连仍按契约补查。
+                            if (connectedBefore) { checks.request(); wake.trySend(Unit) }
+                            connectedBefore = true
+                        }
+                        is HomeEvent.Changed -> if (event.revision > checks.highestHint) {
+                            checks.highestHint = event.revision
                             val revision = account?.let { preferences.syncFor(it).confirmed?.revision } ?: -1
-                            if (event.revision > revision) requestCheck()
+                            if (event.revision > revision) wake.trySend(Unit)
                         }
                     }
                 }
                 failures = 0
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (error: Exception) {
-                eventsHealthy = false
+                checks.eventsHealthy = false
                 fallbackOnly = error is HomeSyncFailure && (error.status == 404 || error.code == "home_events_unavailable") ||
                     error is AccountSessionException.Unsupported
                 failures++
                 delay(retrySeconds(error, failures) * 1000)
-            } finally { eventsHealthy = false }
-            if (!fallbackOnly) { delay(1000); requestCheck() }
+            } finally { checks.eventsHealthy = false }
+            if (!fallbackOnly) delay(1000)
         }
     }
 
@@ -264,5 +297,19 @@ class HomeSyncCoordinator(
             else -> null
         }
         return maxOf(requested ?: 0, (1L shl failures.coerceAtMost(6)) + Random.nextLong(1, 4))
+    }
+
+    /** 只记录本轮待检查原因；成功快照覆盖之前的检查请求，之后的新请求继续保留。 */
+    private class SyncChecks(startedAt: Long) {
+        val requested = AtomicLong(1)
+        @Volatile private var completed = 0L
+        @Volatile private var lastContact = startedAt
+        @Volatile var highestHint = -1L
+        @Volatile var eventsHealthy = false
+        fun request() { requested.incrementAndGet() }
+        fun requestPoll() { if (requested.get() == completed) request() }
+        fun needsRead(revision: Long?) = requested.get() > completed || highestHint > (revision ?: -1)
+        fun pollDue(now: Long) = now - lastContact >= if (eventsHealthy) 300_000 else 60_000
+        fun contacted(serial: Long, now: Long) { completed = maxOf(completed, serial); lastContact = now }
     }
 }
