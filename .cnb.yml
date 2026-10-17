@@ -3,7 +3,7 @@
 # The shared CNB env file must provide app/OAuth/signing config and
 # AUTHSERVICE_RELEASE_PUBLISH_TOKEN for trusted CD events. UPDATE_DOWNLOAD_HOSTS
 # can add exact APK download hosts to the required cnb.cool and asset.cnb.cool hosts.
-# The current Alpha release line is 0.1.14.
+# The current Alpha release line is 0.1.15; the final Release version may be higher.
 # Auth-Service allocates a globally monotonic versionCode before each signed build.
 # 正式 Release 的更新内容默认读取 CNB_TAG_MESSAGE，保留多行 Markdown。
 
@@ -154,7 +154,7 @@ $:
           image: $ANDROID_BUILD_IMAGE
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
-            CNB_ALPHA_VERSION_BASE=0.1.14
+            CNB_ALPHA_VERSION_BASE=0.1.15
             export CNB_ALPHA_VERSION_BASE
             CNB_ENV_STAGE=cd-alpha-build
             . ./.cnb/resolve-build-env.sh
@@ -198,8 +198,8 @@ $:
         - name: create-alpha-release
           type: git:release
           options:
-            tag: v0.1.14-alpha
-            title: CNB Android App 0.1.14 Alpha
+            tag: v0.1.15-alpha
+            title: CNB Android App 0.1.15 Alpha
             descriptionFromFile: .cnb/release-description.md
             overlying: true
             preRelease: true
@@ -207,7 +207,7 @@ $:
         - name: upload-alpha-apk
           image: cnbcool/attachments:latest
           settings:
-            tag: v0.1.14-alpha
+            tag: v0.1.15-alpha
             attachments:
               - 'cnb-android-app-v*-alpha-*.apk'
         - name: publish-alpha-metadata

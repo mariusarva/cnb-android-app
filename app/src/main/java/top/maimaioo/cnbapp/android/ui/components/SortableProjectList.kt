@@ -40,12 +40,18 @@ internal fun SortableProjectList(
     bottomAlignedFooter: Boolean = false,
     before: LazyListScope.() -> Unit = {},
     after: LazyListScope.() -> Unit = {},
+    onDraggingChanged: (Boolean) -> Unit = {},
     project: @Composable (Repo, (@Composable () -> Unit)?) -> Unit,
 ) {
     val listState = rememberLazyListState()
     var sorting by rememberSaveable { mutableStateOf(false) }
     val order = remember { mutableStateListOf<Repo>().apply { addAll(repos) } }
     var dragged by remember { mutableStateOf<String?>(null) }
+    val currentOnDraggingChanged by rememberUpdatedState(onDraggingChanged)
+    DisposableEffect(dragged != null) {
+        currentOnDraggingChanged(dragged != null)
+        onDispose { currentOnDraggingChanged(false) }
+    }
     var origin by remember { mutableFloatStateOf(0f) }
     var distance by remember { mutableFloatStateOf(0f) }
     val currentOnOrder by rememberUpdatedState(onOrder)

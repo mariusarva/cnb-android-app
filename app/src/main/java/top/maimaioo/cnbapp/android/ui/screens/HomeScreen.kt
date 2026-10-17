@@ -47,7 +47,7 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
 fun HomeScreen(navController: NavController, authViewModel: AuthViewModel, workbench: WorkbenchViewModel) {
     val pinned by workbench.pinned.collectAsState()
     val projects by workbench.projects.collectAsState()
-    val settings by workbench.settings.collectAsState()
+    val layout by workbench.layout.collectAsState()
     val accountReady by workbench.accountReady.collectAsState()
     val profileLoading by authViewModel.loading.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -64,9 +64,10 @@ fun HomeScreen(navController: NavController, authViewModel: AuthViewModel, workb
         }
     }
     HomeContent(
-        pinned = pinned, projects = projects, layout = settings.layout,
+        pinned = pinned, projects = projects, layout = layout,
         accountMessage = if (accountReady) null else if (profileLoading) "正在加载账号资料…" else "账号资料暂不可用，请在“我的”页重试加载",
         onOrder = workbench::reorder,
+        onDraggingChanged = workbench::setSorting,
         onUnpin = { workbench.setPinned(it, false) },
         onOpenRepo = { navController.navigate(Routes.repoDetail(it.path, it.isSecretRepository)) },
         onBuild = { repo, build -> navController.navigate(Routes.buildDetail(repo.path, build.sn)) },
@@ -84,8 +85,9 @@ internal fun HomeContent(
     onOrder: (List<String>) -> Unit, onUnpin: (Repo) -> Unit, onOpenRepo: (Repo) -> Unit,
     onBuild: (Repo, Build) -> Unit, onIssues: (Repo) -> Unit, onPulls: (Repo) -> Unit, onRetry: (Repo) -> Unit,
     onOrganizations: () -> Unit,
+    onDraggingChanged: (Boolean) -> Unit = {},
 ) {
-    SortableProjectList(repos = pinned, title = "常用项目", onOrder = onOrder, bottomAlignedFooter = true,
+    SortableProjectList(repos = pinned, title = "常用项目", onOrder = onOrder, bottomAlignedFooter = true, onDraggingChanged = onDraggingChanged,
         after = {
             if (pinned.isEmpty()) item("home-empty") {
                 Text(accountMessage ?: "暂无钉住的仓库", style = MaterialTheme.typography.bodyMedium,

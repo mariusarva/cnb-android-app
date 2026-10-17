@@ -1,0 +1,36 @@
+{
+  "protocol_version": "home-preferences-v1",
+  "states": {
+    "empty": {"initialized":false,"schema_version":1,"revision":0,"updated_at_ms":null,"layout":"cards","pinned_paths":[],"removal_revisions":{}},
+    "initialized_empty": {"initialized":true,"schema_version":1,"revision":1,"updated_at_ms":1000,"layout":"cards","pinned_paths":[],"removal_revisions":{}},
+    "pinned": {"initialized":true,"schema_version":1,"revision":2,"updated_at_ms":1000,"layout":"cards","pinned_paths":["example-team/mobile-app"],"removal_revisions":{}},
+    "removed": {"initialized":true,"schema_version":1,"revision":3,"updated_at_ms":1000,"layout":"cards","pinned_paths":[],"removal_revisions":{"example-team/mobile-app":3}},
+    "repinned": {"initialized":true,"schema_version":1,"revision":4,"updated_at_ms":1000,"layout":"compact","pinned_paths":["example-team/mobile-app"],"removal_revisions":{"example-team/mobile-app":3}}
+  },
+  "sequence": [
+    {"name":"uninitialized","method":"GET","query":"","status":200,"state":"empty"},
+    {"name":"initialize_empty","method":"PATCH","request":{"schema_version":1,"base_revision":0,"mutation_id":"fixture-initialize","operations":[]},"status":200,"applied_revision":1,"state":"initialized_empty"},
+    {"name":"pin","method":"PATCH","request":{"schema_version":1,"base_revision":1,"mutation_id":"fixture-pin-project","operations":[{"type":"pin","path":"example-team/mobile-app","expected_removal_revision":0}]},"status":200,"applied_revision":2,"state":"pinned"},
+    {"name":"unpin","method":"PATCH","request":{"schema_version":1,"base_revision":2,"mutation_id":"fixture-unpin-project","operations":[{"type":"unpin","path":"example-team/mobile-app"}]},"status":200,"applied_revision":3,"state":"removed"},
+    {"name":"stale_revision","method":"PATCH","request":{"schema_version":1,"base_revision":2,"mutation_id":"fixture-offline-pin","operations":[{"type":"pin","path":"example-team/mobile-app","expected_removal_revision":0}]},"status":409,"error":"home_revision_conflict","state":"removed"},
+    {"name":"stale_pin_cause","method":"PATCH","request":{"schema_version":1,"base_revision":3,"mutation_id":"fixture-old-pin-cause","operations":[{"type":"pin","path":"example-team/mobile-app","expected_removal_revision":0}]},"status":409,"error":"home_pin_conflict","conflict_paths":["example-team/mobile-app"],"state":"removed"},
+    {"name":"explicit_repin","method":"PATCH","request":{"schema_version":1,"base_revision":3,"mutation_id":"fixture-explicit-repin","operations":[{"type":"pin","path":"example-team/mobile-app","expected_removal_revision":3},{"type":"reorder","paths":["example-team/mobile-app"]},{"type":"set_layout","layout":"compact"}]},"status":200,"applied_revision":4,"state":"repinned"},
+    {"name":"lost_response_retry","method":"PATCH","request":{"schema_version":1,"base_revision":1,"mutation_id":"fixture-pin-project","operations":[{"type":"pin","path":"example-team/mobile-app","expected_removal_revision":0}]},"status":200,"applied_revision":2,"state":"repinned"},
+    {"name":"mutation_reused","method":"PATCH","request":{"schema_version":1,"base_revision":4,"mutation_id":"fixture-pin-project","operations":[]},"status":409,"error":"home_mutation_reused","state":"repinned"},
+    {"name":"known_unchanged","method":"GET","query":"?known_revision=4","status":200,"body":{"changed":false,"revision":4}},
+    {"name":"known_changed","method":"GET","query":"?known_revision=3","status":200,"changed":true,"state":"repinned"},
+    {"name":"current","method":"GET","query":"","status":200,"state":"repinned"},
+    {"name":"anonymous","method":"GET","query":"","token":"none","status":401,"error":"account_session_required"},
+    {"name":"wrong_credential_type","method":"GET","query":"","token":"cnb-access-token","status":401,"error":"invalid_account_session"},
+    {"name":"unsupported_schema","method":"GET","query":"?schema_version=2&known_revision=4","status":400,"error":"home_schema_unsupported"}
+  ],
+  "sse": {
+    "event":"home_preferences_changed",
+    "data":{"revision":4},
+    "session_closed_event":"home_session_closed",
+    "session_closed_data":{"error":"invalid_account_session"},
+    "heartbeat":": heartbeat\n\n",
+    "poll_seconds_connected":300,
+    "poll_seconds_fallback":60
+  }
+}
