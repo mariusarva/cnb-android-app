@@ -155,3 +155,10 @@
 - 先将正文写入临时 UTF-8 文件，再用 `git tag -a vX.Y.Z --cleanup=verbatim -F /path/to/release-notes.md` 创建附注 Tag；必须指定 `--cleanup=verbatim`，避免 Git 把 `#` 开头的 Markdown 标题当作注释删除，并保留真实换行和 Markdown 字符；不要通过可能展开反引号或 `$()` 的命令字符串拼接正文。推送前用 `git for-each-ref --format='%(contents)' refs/tags/vX.Y.Z` 核对消息，并按前述发布规则确认版本、目标提交及验证结果。
 - 更新说明按 UTF-8 编码不超过 8192 字节，与 Auth-Service 的 `notes` 上限一致；内容较多时归纳重复改动，不能直接截断正文。推送前逐字比对 Tag 消息与说明文件，并核对编码后的字节数。
 - 常规正式发布使用 Tag 消息，不依赖提交标题或旧 Release 描述兜底。若显式设置 `CNB_RELEASE_NOTES`，它会优先覆盖 Tag 消息，须核对该覆盖内容；不改变 Alpha 的提交标题来源与历史说明累积方式。
+
+## App Service 对接兼容
+
+- 后端产品名称使用 App Service。`CNB_AUTH_SERVICE_BASE_URL`、共享配置 `AUTH_SERVICE_BASE_URL`、地址值和既有 HTTP/JSON/SSE 协议继续沿用，不随产品改名替换。
+- 发布凭据主用 `APPSERVICE_RELEASE_PUBLISH_TOKEN`，兼容旧名 `AUTHSERVICE_RELEASE_PUBLISH_TOKEN`。版本分配与元数据发布共用 `.cnb/resolve-app-service-token.sh`，新旧有效值冲突时必须在发送请求前失败，错误只显示变量名。
+- 发布凭据只供受控 CI 使用，不写入 BuildConfig、APK、源码或日志；改配置键名时沿用原值，真实密钥配置和轮换另行处理。
+- 修改发布脚本或凭据解析时运行 `.cnb/tests/prepare-release-test.sh` 和 `.cnb/tests/app-service-publish-test.sh`。离线 fixture 验证不能写成真实服务发布或真机验证。

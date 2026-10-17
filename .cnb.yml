@@ -1,10 +1,11 @@
 # Android CI/CD. Non-main branch pushes publish Alpha when Android app/build files change; main-reachable vX.Y.Z tags publish Release.
 # APKs go to Release; matching R8 mappings go to commit/build attachments with ttl=0.
 # The shared CNB env file must provide app/OAuth/signing config and
-# AUTHSERVICE_RELEASE_PUBLISH_TOKEN for trusted CD events. UPDATE_DOWNLOAD_HOSTS
+# APPSERVICE_RELEASE_PUBLISH_TOKEN (legacy AUTHSERVICE_RELEASE_PUBLISH_TOKEN)
+# for trusted CD events. UPDATE_DOWNLOAD_HOSTS
 # can add exact APK download hosts to the required cnb.cool and asset.cnb.cool hosts.
 # The current Alpha release line is 0.1.15; the final Release version may be higher.
-# Auth-Service allocates a globally monotonic versionCode before each signed build.
+# App Service allocates a globally monotonic versionCode before each signed build.
 # 正式 Release 的更新内容默认读取 CNB_TAG_MESSAGE，保留多行 Markdown。
 
 main:
@@ -45,6 +46,7 @@ main:
           image: $ANDROID_BUILD_IMAGE
           script: |
             sh ./.cnb/tests/prepare-release-test.sh || exit $?
+            sh ./.cnb/tests/app-service-publish-test.sh || exit $?
             CNB_SKIP_BUILD_CONFIG_VALIDATION=true
             CNB_SKIP_OAUTH_CLIENT_ID_CHECK=true
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
@@ -86,6 +88,7 @@ main:
           image: $ANDROID_BUILD_IMAGE
           script: |
             sh ./.cnb/tests/prepare-release-test.sh || exit $?
+            sh ./.cnb/tests/app-service-publish-test.sh || exit $?
             CNB_SKIP_BUILD_CONFIG_VALIDATION=true
             CNB_SKIP_OAUTH_CLIENT_ID_CHECK=true
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
@@ -110,6 +113,9 @@ $:
         - "gradle/**"
         - gradlew
         - .cnb/resolve-build-env.sh
+        - .cnb/resolve-app-service-token.sh
+        - .cnb/prepare-release.sh
+        - .cnb/publish-release-metadata.sh
       runner:
         cpus: 8
       docker:
@@ -147,6 +153,7 @@ $:
           image: $ANDROID_BUILD_IMAGE
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
+            sh ./.cnb/tests/app-service-publish-test.sh || exit $?
             CNB_ENV_STAGE=alpha-unit-tests
             . ./.cnb/resolve-build-env.sh
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
@@ -265,6 +272,7 @@ $:
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
             sh ./.cnb/tests/prepare-release-test.sh || exit $?
+            sh ./.cnb/tests/app-service-publish-test.sh || exit $?
             CNB_ENV_STAGE=release-unit-tests
             . ./.cnb/resolve-build-env.sh
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace

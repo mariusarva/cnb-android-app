@@ -55,7 +55,7 @@ certificate_sha256="$(printf '%s\n' "$signing_output" \
   exit 1
 }
 
-: "${AUTHSERVICE_RELEASE_PUBLISH_TOKEN:?AUTHSERVICE_RELEASE_PUBLISH_TOKEN is required}"
+. ./.cnb/resolve-app-service-token.sh
 : "${CNB_TOKEN:?CNB_TOKEN is required for CNB Release API reads}"
 : "${CNB_REPO_SLUG:?CNB_REPO_SLUG is required}"
 : "${CNB_UPDATE_DOWNLOAD_HOSTS:?CNB_UPDATE_DOWNLOAD_HOSTS must explicitly allow the CNB download host}"
@@ -169,14 +169,14 @@ jq -n \
 publish_status="$(curl --silent --show-error --output "$temp_dir/publish-response.json" \
   --write-out '%{http_code}' \
   --request POST \
-  --header "Authorization: Bearer $AUTHSERVICE_RELEASE_PUBLISH_TOKEN" \
+  --header "Authorization: Bearer $APPSERVICE_RELEASE_PUBLISH_TOKEN" \
   --header 'Content-Type: application/json' \
   --data-binary "@$temp_dir/publish.json" \
   "$auth_endpoint/internal/admin/apps/$CNB_APP_ID/releases")" || {
-  echo "Auth-Service release metadata request failed" >&2
+  echo "App Service release metadata request failed" >&2
   exit 1
 }
 case "$publish_status" in
   200|201|204) echo "Published verified $CNB_UPDATE_CHANNEL release metadata for $CNB_VERSION_NAME" ;;
-  *) echo "Auth-Service release metadata request failed (HTTP $publish_status)" >&2; exit 1 ;;
+  *) echo "App Service release metadata request failed (HTTP $publish_status)" >&2; exit 1 ;;
 esac

@@ -215,7 +215,7 @@ private fun ConfigurationCard() {
             Text("OAuth 模式：${BuildConfig.CNB_OAUTH_MODE}", fontSize = 12.sp)
             val clientId = BuildConfig.CNB_OAUTH_CLIENT_ID
             if (BuildConfig.CNB_OAUTH_MODE.equals("broker", ignoreCase = true)) {
-                Text("CNB client_id：仅由 AuthService 持有，APK 不配置", fontSize = 12.sp)
+                Text("CNB client_id：仅由 App Service 持有，APK 不配置", fontSize = 12.sp)
             } else {
                 val configured = clientId.isNotBlank()
                 Text(
@@ -228,7 +228,7 @@ private fun ConfigurationCard() {
                 )
             }
             Text("CNB OAuth 地址：${BuildConfig.CNB_WEB_BASE_URL}", fontSize = 12.sp)
-            Text("AuthService 地址：${BuildConfig.CNB_AUTH_SERVICE_BASE_URL}", fontSize = 12.sp)
+            Text("App Service 地址：${BuildConfig.CNB_AUTH_SERVICE_BASE_URL}", fontSize = 12.sp)
             Text("诊断日志不包含 token、secret、device_code、poll_token 或请求体。", fontSize = 12.sp)
         }
     }
