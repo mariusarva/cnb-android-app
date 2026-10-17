@@ -2,7 +2,7 @@ package top.maimaioo.cnbapp.android.auth
 
 import kotlinx.coroutines.flow.StateFlow
 
-/** Auth-Service 的账号身份凭据，只能发送给登记、资格检查与 Broker 撤销接口。 */
+/** Auth-Service 账号凭据，仅用于其登记、资格、首页偏好同步与 Broker 撤销接口。 */
 class StoredAccountSession(
     val token: String,
     val expiresAtMillis: Long,

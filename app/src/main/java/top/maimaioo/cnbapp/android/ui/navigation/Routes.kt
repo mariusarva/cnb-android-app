@@ -21,6 +21,7 @@ object Routes {
     const val SETTINGS = "settings"
     const val DIAGNOSTICS = "settings/diagnostics"
     const val HOME_LAYOUT = "settings/home-layout"
+    const val HOME_SYNC = "settings/home-sync"
     const val HOME_PROJECTS = "settings/home-projects"
     const val MY_GROUPS = "my-groups"
 

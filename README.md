@@ -5,7 +5,7 @@
 ## ✨ 功能特性
 
 - 🔐 **CNB 授权登录**：支持 AuthService Broker 与 CNB public client 两种显式 OAuth 2.0 Device Authorization Grant 模式
-- 🏠 **首页**：欢迎卡片、我的组织、最近仓库
+- 🏠 **首页**：常用项目钉住、排序、项目卡片/紧凑布局、我的组织；支持账号首页配置同步（需服务端部署，见 [接入说明](docs/home-preferences-sync-client.md)）
 - 📦 **仓库**：列表搜索、可见性筛选、排序与刷新；详情标签按需分页，支持按分支、Tag 或提交浏览代码（[加载与验证说明](docs/repository-pages.md)）
 - 🗂 **Issue**：分配给我和我创建的 Issue（开启/已关闭）、仓库归属、详情与评论，状态、处理人、标签、优先级及起止日期展示（管理编辑待开放）
 - 🔀 **Pull Request**：PR 列表、PR 详情、提交记录、文件变更
@@ -101,7 +101,7 @@ CNB_APP_ID=cnb-android-app CNB_OAUTH_MODE=public_client CNB_OAUTH_CLIENT_ID=公�
 
 public client 模式的 `client_id` 是公开标识，不是 secret；它可以进入 APK，但 Android 永远不发送或猜测任何 CNB secret。Broker 模式的 `CNB_OAUTH_CLIENT_ID` 会被强制置空，Android 不配置、不发送 CNB client_id。任何 CNB secret、Redis 凭据、签名私钥和上传凭据都不能进入 APK、源码、Gradle 配置文件或日志；CI 的 Alpha CD 和 Tag Release CD 所需签名私钥只能通过受控 secret 变量临时注入。
 
-CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP_ID`、`OAUTH_MODE`、`OAUTH_CLIENT_ID`、`AUTH_SERVICE_BASE_URL` 和 `UPDATE_API_BASE_URL`。当前 Android App ID 值仍为 `cnb-android-app`，由流水线注入为 `CNB_APP_ID`，不会在 Android 源码中硬编码。多平台共享配置时可并存 `IOS_APP_ID`、`MACOS_APP_ID` 等字段，Android 只读取 `ANDROID_APP_ID`；区分平台的是配置变量名，不改变 Android App ID 的实际值。Broker 模式必须单独提供 `AUTH_SERVICE_BASE_URL`，它是授权 Broker 地址，不会再默认复用更新服务地址；`BROKER_BASE_URL` 也作为兼容别名支持。public client 模式不需要 Broker 地址。`OAUTH_MODE` 是唯一模式开关，允许值为 `broker` 或 `public_client`；`OAUTH_CLIENT_ID` 只在 `public_client` 模式读取。CD 需要私密变量 `AUTHSERVICE_RELEASE_PUBLISH_TOKEN`（Auth-Service 版本号分配及 Release 元数据写入凭据）。`UPDATE_DOWNLOAD_HOSTS` 可选，用于增加 APK 下载的精确 HTTPS 主机 allowlist；流水线始终包含 CNB 附件主机 `cnb.cool` 和下载存储主机 `asset.cnb.cool`。当前 Alpha 基线 `0.1.14` 由 `.cnb.yml` 同时用于版本分配和 CNB Release 标签。`CNB_TOKEN` 和 `CNB_REPO_SLUG` 用于 CNB Release 查询。各打包 stage 必须先按 `CNB_ENV_STAGE=<stage 名>` + `. ./.cnb/resolve-build-env.sh` 的方式 source 它。**不要在 `.` 后面直接写 `<stage>`**：Debian 的 `/bin/sh` 是 dash，POSIX 不保证 `.` 内建命令支持位置参数，dash 会把 `. ./.cnb/resolve-build-env.sh <stage>` 里的 `<stage>` 静默丢掉（bash 支持，所以本机用 bash 复现不出来），导致签名注入分支整体跳过、流水线在 verify 阶段报 `CNB_SIGNING_CERT_SHA256 is required`。赋值传参不依赖 `.` 的位置参数语义，在 dash 与 bash 下行为一致。最终 APK 由 `.cnb/verify-apk.sh` 检查：Broker 不含 client_id，public client 含公开 client_id，且 App ID 已注入。
+CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP_ID`、`OAUTH_MODE`、`OAUTH_CLIENT_ID`、`AUTH_SERVICE_BASE_URL` 和 `UPDATE_API_BASE_URL`。当前 Android App ID 值仍为 `cnb-android-app`，由流水线注入为 `CNB_APP_ID`，不会在 Android 源码中硬编码。多平台共享配置时可并存 `IOS_APP_ID`、`MACOS_APP_ID` 等字段，Android 只读取 `ANDROID_APP_ID`；区分平台的是配置变量名，不改变 Android App ID 的实际值。Broker 模式必须单独提供 `AUTH_SERVICE_BASE_URL`，它是授权 Broker 地址，不会再默认复用更新服务地址；`BROKER_BASE_URL` 也作为兼容别名支持。public client 模式不需要 Broker 地址。`OAUTH_MODE` 是唯一模式开关，允许值为 `broker` 或 `public_client`；`OAUTH_CLIENT_ID` 只在 `public_client` 模式读取。CD 需要私密变量 `AUTHSERVICE_RELEASE_PUBLISH_TOKEN`（Auth-Service 版本号分配及 Release 元数据写入凭据）。`UPDATE_DOWNLOAD_HOSTS` 可选，用于增加 APK 下载的精确 HTTPS 主机 allowlist；流水线始终包含 CNB 附件主机 `cnb.cool` 和下载存储主机 `asset.cnb.cool`。当前 Alpha 基线 `0.1.15` 由 `.cnb.yml` 同时用于版本分配和 CNB Release 标签。`CNB_TOKEN` 和 `CNB_REPO_SLUG` 用于 CNB Release 查询。各打包 stage 必须先按 `CNB_ENV_STAGE=<stage 名>` + `. ./.cnb/resolve-build-env.sh` 的方式 source 它。**不要在 `.` 后面直接写 `<stage>`**：Debian 的 `/bin/sh` 是 dash，POSIX 不保证 `.` 内建命令支持位置参数，dash 会把 `. ./.cnb/resolve-build-env.sh <stage>` 里的 `<stage>` 静默丢掉（bash 支持，所以本机用 bash 复现不出来），导致签名注入分支整体跳过、流水线在 verify 阶段报 `CNB_SIGNING_CERT_SHA256 is required`。赋值传参不依赖 `.` 的位置参数语义，在 dash 与 bash 下行为一致。最终 APK 由 `.cnb/verify-apk.sh` 检查：Broker 不含 client_id，public client 含公开 client_id，且 App ID 已注入。
 
 Alpha CD 和 Tag Release CD 为了支持同包名覆盖安装，必须使用同一套固定签名。以下 5 个变量应放在受控密钥仓库中，由 CNB `imports` 注入；不要把真实值写入 Android 仓库：
 
@@ -297,7 +297,7 @@ Alpha 检查添加 `Authorization: Bearer <Auth-Service 账号会话>`；匿名 
 
 检查响应继续包含通道、是否有更新、是否必须更新、更新版本和更新说明，以及 APK 的下载地址、大小、MIME 类型、SHA-256 和签名证书指纹。账号会话只发给签发它的 Auth-Service 源，禁止随重定向传递；服务异常和限流不会自动切换通道。实现与验证状态见 [账号资格交付记录](docs/account-eligibility-handoff.md)。
 
-流水线版本规则：除 `main` 外的分支 push 在 Android App 或构建配置文件变更时发布 Alpha；只有指向 `main` 历史中提交的稳定 `vX.Y.Z` tag 才发布正式版本。CNB 的 `tag_push` 规则按 tag 名匹配，不携带创建 tag 时所在分支的信息，因此流水线会在构建前验证 tag 格式和提交是否可从 `main` 到达。当前 Alpha 基线 `0.1.14` 由 `.cnb.yml` 同时用于 Auth-Service 版本分配和 CNB Release 标签。构建前流水线将 release line、通道、Git commit SHA 和幂等键提交给 Auth-Service；服务端返回并负责生成 `versionName` 与全局单调的 `versionCode`。Alpha 版本名为 `0.1.14-alpha.<序号>`，正式版为 `0.1.14`。同一 commit 重试会复用原 allocation。CNB 新分支首次 push 无法计算文件差异，可能忽略 `ifModify` 筛选并执行 Alpha 流水线。
+流水线版本规则：除 `main` 外的分支 push 在 Android App 或构建配置文件变更时发布 Alpha；只有指向 `main` 历史中提交的稳定 `vX.Y.Z` tag 才发布正式版本。CNB 的 `tag_push` 规则按 tag 名匹配，不携带创建 tag 时所在分支的信息，因此流水线会在构建前验证 tag 格式和提交是否可从 `main` 到达。当前 Alpha 基线 `0.1.15` 由 `.cnb.yml` 同时用于 Auth-Service 版本分配和 CNB Release 标签。构建前流水线将 release line、通道、Git commit SHA 和幂等键提交给 Auth-Service；服务端返回并负责生成 `versionName` 与全局单调的 `versionCode`。Alpha 版本名为 `0.1.15-alpha.<序号>`，正式版按最终 Tag 确定，可直接以更高版本（例如 `0.2.0`）收尾，无需中途新开 Alpha Tag（需部署支持版本周期收尾的 Auth-Service）。同一 commit 重试会复用原 allocation。CNB 新分支首次 push 无法计算文件差异，可能忽略 `ifModify` 筛选并执行 Alpha 流水线。
 
 App 流水线当前约定的内部接口为：
 
@@ -306,10 +306,10 @@ POST /internal/admin/apps/{app_id}/version-allocations
 Authorization: Bearer <AUTHSERVICE_RELEASE_PUBLISH_TOKEN>
 Content-Type: application/json
 
-{"release_line":"0.1.14","channel":"alpha","source_revision":"<commit-sha>","idempotency_key":"alpha:0.1.14:<commit-sha>"}
+{"release_line":"0.1.15","channel":"alpha","source_revision":"<commit-sha>","idempotency_key":"alpha:0.1.15:<commit-sha>"}
 ```
 
-Auth-Service 返回的 `allocation_id`、`version_name` 和 `version_code` 会用于构建，并在发布元数据时连同 release line、commit SHA、APK 下载信息、更新说明和证书指纹一并提交。Auth-Service 的 `release_id` 是内部逻辑 ID；CNB Release ID 只用于查询附件。Alpha 构建复用同一个 `v0.1.14-alpha` CNB Release，附件永久保留，Release 描述按 `版本号 + 更新内容` 逐条累积；正式版每个 `vX.Y.Z` tag 建立独立 Release。CNB Release 列表由 `CNB_TOKEN` 按 tag 查询，不需要手工维护 Release ID。
+Auth-Service 返回的 `allocation_id`、`version_name` 和 `version_code` 会用于构建，并在发布元数据时连同 release line、commit SHA、APK 下载信息、更新说明和证书指纹一并提交。Auth-Service 的 `release_id` 是内部逻辑 ID；CNB Release ID 只用于查询附件。Alpha 构建复用同一个 `v0.1.15-alpha` CNB Release，附件永久保留，Release 描述按 `版本号 + 更新内容` 逐条累积；正式版每个 `vX.Y.Z` tag 建立独立 Release。CNB Release 列表由 `CNB_TOKEN` 按 tag 查询，不需要手工维护 Release ID。
 
 正式 Release 的更新内容默认读取 CNB 内置变量 [`CNB_TAG_MESSAGE`](https://docs.cnb.cool/zh/build/build-in-env.html#cnb_tag_message)，即附注 Tag 的消息，保留换行、列表和其他 Markdown，显示在 Release 正文的“更新内容”下，并通过同一份 `.cnb/release-notes.txt` 发布给 Auth-Service，供 App 更新页展示。优先级为显式 `CNB_RELEASE_NOTES` 覆盖 → `CNB_TAG_MESSAGE` → 已有的 `CNB_TAG_RELEASE_DESC` → `CNB_COMMIT_MESSAGE_TITLE`；全部为空时终止发布。创建正式 Tag 时应将完整更新说明写入消息，例如 `git tag -a vX.Y.Z -F /path/to/release-notes.md`。Alpha 继续默认使用提交标题并累积说明。
 

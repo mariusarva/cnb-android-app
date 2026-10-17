@@ -45,6 +45,9 @@ class CNBApplication : Application(), ImageLoaderFactory {
             top.maimaioo.cnbapp.android.data.local.EncryptedHomePreferencesStorage(this),
         )
     }
+    val homeSyncClient by lazy {
+        top.maimaioo.cnbapp.android.network.HomeSyncClient(oauthManager, installationIdStore)
+    }
 
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** 公开 NPC 图片按本地缓存复用；进程重启后也能读取 no-cache 响应已保存的图片。 */

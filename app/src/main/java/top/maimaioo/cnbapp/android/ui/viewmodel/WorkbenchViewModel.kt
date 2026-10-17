@@ -18,6 +18,8 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CoroutineScope
+import top.maimaioo.cnbapp.android.repository.HomeSyncCoordinator
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.local.HomeLayout
 import top.maimaioo.cnbapp.android.data.local.HomePreferences
@@ -34,6 +36,11 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
     private val repository = application.apiRepository
     private val loader = HomeProjectLoader(repository)
     val settings = preferences.state
+    private val _layout = MutableStateFlow(preferences.state.value.layout)
+    val layout: StateFlow<HomeLayout> = _layout
+    private val sync = HomeSyncCoordinator(preferences, application.homeSyncClient, application.oauthManager,
+        CoroutineScope(viewModelScope.coroutineContext + Dispatchers.IO))
+    val syncStatus = sync.status
     private val _pinned = MutableStateFlow<List<Repo>>(emptyList())
     val pinned: StateFlow<List<Repo>> = _pinned
     private val _projects = MutableStateFlow<Map<String, HomeProjectState>>(emptyMap())
@@ -46,6 +53,7 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
     private val _accountReady = MutableStateFlow(false)
     val accountReady: StateFlow<Boolean> = _accountReady
     private var account: String? = null
+    private var generation = -1L
     private var active = false
     private val jobs = mutableMapOf<String, Job>()
     private val loadedAt = mutableMapOf<String, Long>()
@@ -54,24 +62,33 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
 
     init {
         viewModelScope.launch { settings.collect { syncPinned() } }
+        viewModelScope.launch { sync.notices.collect { _error.value = it } }
+        viewModelScope.launch {
+            application.oauthManager.accountGeneration.collect { value ->
+                if (generation != value) bindAccount(null, value)
+            }
+        }
     }
 
-    fun bindAccount(user: User?) {
+    fun bindAccount(user: User?, accountGeneration: Long = application.oauthManager.accountGeneration.value) {
         val key = HomePreferences.accountKey(user)
-        if (account == key) return
+        if (account == key && generation == accountGeneration) return
         jobs.values.forEach(Job::cancel)
         jobs.clear()
         activeStatusJob?.cancel()
         loadedAt.clear()
         _projects.value = emptyMap()
         account = key
+        generation = accountGeneration
         _accountReady.value = key != null
+        sync.bind(key, accountGeneration)
         syncPinned()
     }
 
     private fun syncPinned() {
         val pinned = settings.value.accounts[account].orEmpty()
         _pinned.value = pinned
+        _layout.value = preferences.layoutFor(account)
         val paths = pinned.mapTo(hashSetOf(), Repo::path)
         jobs.keys.filterNot(paths::contains).forEach { jobs.remove(it)?.cancel(); loadedAt.remove(it) }
         _projects.update { it.filterKeys(paths::contains) }
@@ -134,38 +151,53 @@ class WorkbenchViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setLayout(layout: HomeLayout) = persist({ preferences.setLayout(layout) })
+    fun setLayout(layout: HomeLayout) {
+        val key = account ?: return
+        persist(key, { preferences.setLayout(key, layout) })
+    }
+
+    fun setSyncForeground(value: Boolean) = sync.foreground(value)
+    fun setSyncOnline(value: Boolean) = sync.connectivity(value)
+    fun setSorting(value: Boolean) = sync.editing(value)
+    fun retrySync() = sync.retry()
 
     fun setPinned(repo: Repo, pinned: Boolean) {
         val key = account ?: return
+        val expectedGeneration = generation
         val position = preferences.state.value.accounts[key].orEmpty().indexOfFirst { it.path == repo.path }
-        persist({ preferences.setPinned(key, repo, pinned) }) {
-            _notices.emit(PinNotice(repo, pinned, position))
+        persist(key, { preferences.setPinned(key, repo, pinned) }) {
+            _notices.emit(PinNotice(repo, pinned, position, key, expectedGeneration))
         }
     }
 
     fun undoPin(notice: PinNotice) {
         val key = account ?: return
-        persist({ preferences.setPinned(key, notice.repo, !notice.pinned, notice.position.takeIf { it >= 0 }) })
+        if (key != notice.account || generation != notice.generation) return
+        persist(key, { preferences.setPinned(key, notice.repo, !notice.pinned, notice.position.takeIf { it >= 0 }) })
     }
 
     fun reorder(paths: List<String>) {
         val key = account ?: return
-        persist({ preferences.reorder(key, paths) })
+        persist(key, { preferences.reorder(key, paths) })
     }
 
-    private fun persist(write: () -> Unit, onSaved: suspend () -> Unit = {}) {
+    private fun persist(key: String, write: () -> Unit, onSaved: suspend () -> Unit = {}) {
+        val expectedGeneration = generation
         viewModelScope.launch {
             try {
-                writes.withLock { withContext(Dispatchers.IO) { write() } }
-                onSaved()
+                writes.withLock { withContext(Dispatchers.IO) {
+                    if (account == key && generation == expectedGeneration && application.oauthManager.accountGeneration.value == expectedGeneration) write()
+                } }
+                if (account == key && generation == expectedGeneration) onSaved()
             }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { _error.value = "首页设置保存失败，请重试" }
         }
     }
 
+    override fun onCleared() { sync.close(); super.onCleared() }
+
     fun clearError() { _error.value = null }
 }
 
-data class PinNotice(val repo: Repo, val pinned: Boolean, val position: Int)
+data class PinNotice(val repo: Repo, val pinned: Boolean, val position: Int, val account: String, val generation: Long)

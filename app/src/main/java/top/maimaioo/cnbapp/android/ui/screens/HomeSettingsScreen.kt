@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -47,8 +48,9 @@ private fun HomeSettingsPage(title: String, navController: NavController,
 
 @Composable
 fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewModel) {
-    val settings by workbench.settings.collectAsState()
+    val layout by workbench.layout.collectAsState()
     val pinned by workbench.pinned.collectAsState()
+    val sync by workbench.syncStatus.collectAsState()
     HomeSettingsPage("设置", navController) { modifier ->
         Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
             Text("首页", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
@@ -56,7 +58,7 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
             ListItem(headlineContent = { Text("首页布局") },
                 leadingContent = { Icon(Icons.Default.ViewAgenda, contentDescription = null) },
                 trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(settings.layout.label, style = MaterialTheme.typography.bodySmall)
+                    Text(layout.label, style = MaterialTheme.typography.bodySmall)
                     Icon(Icons.Default.ChevronRight, contentDescription = null)
                 } }, modifier = Modifier.clickable { navController.navigate(Routes.HOME_LAYOUT) })
             ListItem(headlineContent = { Text("首页常用项目") }, supportingContent = { Text("选择项目与调整顺序") },
@@ -65,6 +67,10 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
                     Text("${pinned.size} 个", style = MaterialTheme.typography.bodySmall)
                     Icon(Icons.Default.ChevronRight, contentDescription = null)
                 } }, modifier = Modifier.clickable { navController.navigate(Routes.HOME_PROJECTS) })
+            ListItem(headlineContent = { Text("多设备同步") }, supportingContent = { Text(sync.phase.label) },
+                leadingContent = { Icon(Icons.Default.Sync, contentDescription = null) },
+                trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+                modifier = Modifier.clickable { navController.navigate(Routes.HOME_SYNC) })
             Text("应用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp))
             ListItem(headlineContent = { Text("应用更新") },
@@ -85,13 +91,13 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
 
 @Composable
 fun HomeLayoutScreen(navController: NavController, workbench: WorkbenchViewModel) {
-    val settings by workbench.settings.collectAsState()
+    val selectedLayout by workbench.layout.collectAsState()
     HomeSettingsPage("首页布局", navController) { modifier ->
         Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
             HomeLayout.entries.forEach { layout ->
                 Row(Modifier.fillMaxWidth().clickable { workbench.setLayout(layout) }.padding(vertical = 16.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    RadioButton(selected = settings.layout == layout, onClick = { workbench.setLayout(layout) })
+                    RadioButton(selected = selectedLayout == layout, onClick = { workbench.setLayout(layout) })
                     Column(Modifier.weight(1f)) {
                         Text(layout.label, style = MaterialTheme.typography.titleSmall)
                         Text(if (layout == HomeLayout.CARDS) "项目状态分行展示" else "一屏容纳更多项目",
@@ -100,6 +106,27 @@ fun HomeLayoutScreen(navController: NavController, workbench: WorkbenchViewModel
                     HomeLayoutPreview(layout)
                 }
                 HorizontalDivider()
+            }
+        }
+    }
+}
+
+@Composable
+fun HomeSyncScreen(navController: NavController, workbench: WorkbenchViewModel) {
+    val sync by workbench.syncStatus.collectAsState()
+    HomeSettingsPage("多设备同步", navController) { modifier ->
+        Column(modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Text(sync.phase.label, style = MaterialTheme.typography.headlineSmall)
+            Text(sync.detail, style = MaterialTheme.typography.bodyMedium)
+            Text("同一账号自动同步常用项目、钉住状态、排列顺序和首页布局。",
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            sync.lastSuccessMillis?.let { time ->
+                Text("最后成功：${java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(time))}",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Button(onClick = workbench::retrySync,
+                enabled = sync.phase != top.maimaioo.cnbapp.android.repository.HomeSyncPhase.SYNCING) {
+                Text(if (sync.phase == top.maimaioo.cnbapp.android.repository.HomeSyncPhase.SYNCED) "立即同步" else "重试同步")
             }
         }
     }
@@ -133,6 +160,7 @@ fun HomeProjectsScreen(navController: NavController, workbench: WorkbenchViewMod
             Icon(Icons.Default.Refresh, contentDescription = "刷新可选仓库")
         } }) { modifier ->
         SortableProjectList(repos = pinned, title = "已钉住 ${pinned.size} 个项目", onOrder = workbench::reorder, modifier = modifier,
+            onDraggingChanged = workbench::setSorting,
             after = {
                 if (pinned.isEmpty()) item("no-pins") { Text("暂无钉住的仓库", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 item("available-heading") { Text("可选仓库", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp)) }

@@ -28,6 +28,8 @@ import top.maimaioo.cnbapp.android.ui.screens.HomeSettingsScreen
 import top.maimaioo.cnbapp.android.ui.screens.HomeLayoutScreen
 import top.maimaioo.cnbapp.android.ui.screens.HomeProjectsScreen
 import top.maimaioo.cnbapp.android.ui.screens.MyGroupsScreen
+import top.maimaioo.cnbapp.android.ui.screens.HomeSyncScreen
+import top.maimaioo.cnbapp.android.network.HomeSyncConnectivity
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchCatalogViewModel
 import androidx.compose.foundation.layout.Box
@@ -130,7 +132,18 @@ private fun CNBAccountGraph(
     val currentRoute = currentEntry?.destination?.route
     val snackbar = remember { SnackbarHostState() }
     val preferenceError by workbench.error.collectAsState()
-    LaunchedEffect(currentUser) { workbench.bindAccount(currentUser) }
+    val homeGeneration by app.oauthManager.accountGeneration.collectAsState()
+    LaunchedEffect(currentUser, homeGeneration) { workbench.bindAccount(currentUser, homeGeneration) }
+    LaunchedEffect(lifecycleOwner, workbench) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            workbench.setSyncForeground(true)
+            try { awaitCancellation() } finally { workbench.setSyncForeground(false) }
+        }
+    }
+    DisposableEffect(workbench) {
+        val connectivity = HomeSyncConnectivity(app) { online -> workbench.setSyncOnline(online) }
+        onDispose { connectivity.close() }
+    }
     LaunchedEffect(preferenceError) {
         preferenceError?.let { snackbar.showSnackbar(it); workbench.clearError() }
     }
@@ -226,6 +239,9 @@ private fun CNBAccountGraph(
         }
         composable(Routes.HOME_LAYOUT) {
             AccountBusinessContent(targetRoute, gate) { HomeLayoutScreen(navController, workbench) }
+        }
+        composable(Routes.HOME_SYNC) {
+            AccountBusinessContent(targetRoute, gate) { HomeSyncScreen(navController, workbench) }
         }
         composable(Routes.HOME_PROJECTS) {
             AccountBusinessContent(targetRoute, gate) { HomeProjectsScreen(navController, workbench, catalog) }
