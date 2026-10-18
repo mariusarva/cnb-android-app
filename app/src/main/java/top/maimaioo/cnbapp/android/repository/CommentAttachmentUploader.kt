@@ -42,9 +42,10 @@ class CommentAttachmentUploader(
 ) {
     suspend fun upload(target: CommentAttachmentTarget, file: File, name: String, contentType: String,
         onProgress: (Int) -> Unit = {}): String {
-        require(file.length() in 1..MAX_COMMENT_ATTACHMENT_BYTES) { "附件为空或超过 50 MB" }
+        val fileSize = file.length()
+        require(fileSize in 1..MAX_COMMENT_ATTACHMENT_BYTES) { "附件为空或超过 50 MB" }
         val generation = accountGeneration()
-        val prepared = repository.prepareCommentAttachment(target, name, file.length(), contentType)
+        val prepared = repository.prepareCommentAttachment(target, name, fileSize, contentType)
         checkGeneration(generation)
         val url = prepared.uploadUrl.toHttpUrlOrNull()
         require(url?.isHttps == true && url.username.isEmpty() && url.password.isEmpty()) { "附件上传地址无效" }
@@ -53,14 +54,14 @@ class CommentAttachmentUploader(
         val context = currentCoroutineContext()
         val body = object : RequestBody() {
             override fun contentType() = contentType.toMediaTypeOrNull()
-            override fun contentLength() = file.length()
+            override fun contentLength() = fileSize
             override fun writeTo(sink: BufferedSink) {
                 file.inputStream().use { input ->
                     val buffer = ByteArray(32 * 1024)
                     var written = 0L
                     while (true) {
-                        context.ensureActive()
-                        checkGeneration(generation)
+                        // OkHttp 网络线程只抛 IOException，协程取消由 await 回到调用方处理。
+                        if (!context.isActive || accountGeneration() != generation) throw IOException("附件上传已取消")
                         val count = input.read(buffer)
                         if (count < 0) break
                         sink.write(buffer, 0, count)
@@ -71,18 +72,23 @@ class CommentAttachmentUploader(
             }
         }
         val call = client.newCall(Request.Builder().url(requireNotNull(url)).put(body).build())
-        val response = suspendCancellableCoroutine { continuation ->
-            continuation.invokeOnCancellation { call.cancel() }
-            call.enqueue(object : Callback {
-                override fun onFailure(call: Call, e: IOException) {
-                    if (continuation.isActive) continuation.resumeWithException(e)
-                }
-                override fun onResponse(call: Call, response: Response) {
-                    // 响应先关闭再交付结果，避免协程取消与回调竞争时泄漏连接。
-                    val code = response.use { it.code }
-                    if (continuation.isActive) continuation.resume(code)
-                }
-            })
+        val response = try {
+            suspendCancellableCoroutine<Int> { continuation ->
+                continuation.invokeOnCancellation { call.cancel() }
+                call.enqueue(object : Callback {
+                    override fun onFailure(call: Call, e: IOException) {
+                        if (continuation.isActive) continuation.resumeWithException(e)
+                    }
+                    override fun onResponse(call: Call, response: Response) {
+                        // 响应先关闭再交付结果，避免协程取消与回调竞争时泄漏连接。
+                        val code = response.use { it.code }
+                        if (continuation.isActive) continuation.resume(code)
+                    }
+                })
+            }
+        } catch (error: IOException) {
+            checkGeneration(generation)
+            throw error
         }
         if (response !in 200..299) throw IOException("附件上传失败（HTTP $response）")
         checkGeneration(generation)

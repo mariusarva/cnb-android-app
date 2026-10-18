@@ -85,6 +85,32 @@ class CommentAttachmentUploaderTest {
     }
 
     @Test
+    fun switchingAccountsDuringStreamingClosesTheNetworkCallWithAnIoException() = runBlocking {
+        var generation = 1L
+        val repository = repository { _, _ -> """{"upload_url":"https://storage.example/upload","asset_link":"/org/repo/-/assets/a"}""" }
+        var networkFailure: Throwable? = null
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            generation++
+            try {
+                chain.request().body!!.writeTo(Buffer())
+                fail("切号后不能继续传输")
+            } catch (error: IOException) {
+                networkFailure = error
+                throw error
+            }
+            response(chain.request(), "")
+        }.build()
+        val file = File.createTempFile("attachment-test", ".tmp").apply { writeText("test") }
+        try {
+            try {
+                CommentAttachmentUploader(repository, client) { generation }.upload(CommentAttachmentTarget("org/repo", 1), file, "a", "text/plain")
+                fail("调用方应收到取消")
+            } catch (_: CancellationException) { }
+            assertTrue(networkFailure is IOException)
+        } finally { file.delete() }
+    }
+
+    @Test
     fun failedPutDoesNotReturnAnAttachmentReference() = runBlocking {
         val repository = repository { _, _ -> """{"upload_url":"https://storage.example/upload","asset_link":"/org/repo/-/assets/a"}""" }
         val client = OkHttpClient.Builder().addInterceptor { chain -> response(chain.request(), "", 403) }.build()
