@@ -11,7 +11,7 @@ import top.maimaioo.cnbapp.android.data.model.NpcRole
 class CommentMentionsTest {
 
     @Test
-    fun codeBuddyModelMentionUsesCnbNpcSyntax() {
+    fun repositoryModelMentionUsesCnbNpcSyntax() {
         val inserted = insertCommentMention(
             TextFieldValue(
                 text = "请处理 @CodeBuddy",
@@ -102,7 +102,7 @@ class CommentMentionsTest {
     }
 
     @Test
-    fun systemCodeBuddyUsesDefaultRoleAvatarAndKeepsModelMentionSyntax() {
+    fun systemCodeBuddyReusesTheAvatarWithoutBecomingARepositoryModelMention() {
         val candidates = commentMentionCandidates(
             listOf(
                 NpcRepositoryEntry(
@@ -121,8 +121,16 @@ class CommentMentionsTest {
 
         assertEquals("https://example.com/preferred.png", system.avatarUrl)
         assertNull(system.avatarUsername)
-        assertEquals("npc/CodeBuddy", system.targetHandle)
-        assertEquals(listOf("first", "preferred"), system.roles.map { it.name })
+        assertEquals("CodeBuddy", system.targetHandle)
+        assertEquals(emptyList<NpcRole>(), system.roles)
+        assertNull(system.defaultRole)
+        val text = "请处理 @codebuddy\n保留正文"
+        assertEquals("请处理 @CodeBuddy\n保留正文", insertCommentMention(
+            TextFieldValue(text, TextRange("请处理 @codebuddy".length)), system.targetHandle).text)
+        val repository = candidates.single { it.handle == "npc/CodeBuddy" }
+        assertEquals(listOf("first", "preferred"), repository.roles.map { it.name })
+        assertEquals("npc/CodeBuddy", repository.targetHandle)
+        assertEquals(listOf(repository), filterCommentMentionCandidates(candidates, "preferred"))
         assertEquals("CodeBuddy", commentMentionCandidates(emptyList()).single { it.handle == "CodeBuddy" }.targetHandle)
     }
 
