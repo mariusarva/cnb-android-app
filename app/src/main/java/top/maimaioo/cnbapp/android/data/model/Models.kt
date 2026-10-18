@@ -65,11 +65,19 @@ data class Repo(
     val created_at: String? = null,
     val updated_at: String? = null,
     val last_activity: String? = null,
+    @SerialName("last_updated_at")
+    @Serializable(with = CnbNullableTimestampSerializer::class)
+    val lastUpdatedAt: String? = null,
     @SerialName("forked_from_repo") val forkedFromRepo: RepoInfo? = null,
 ) {
     /** CNB 以 visibility_level=Secret 标识加密仓库，旧接口仅返回 visibility 时兼容读取。 */
     val isSecretRepository: Boolean
         get() = (visibilityLevel ?: visibility).equals("Secret", ignoreCase = true)
+
+    /** 优先使用仓库级最新代码更新，不依赖当前选择的分支或默认分支。 */
+    val displayUpdatedAt: String?
+        get() = sequenceOf(lastUpdatedAt, last_activity, updated_at, created_at)
+            .firstOrNull { top.maimaioo.cnbapp.android.utils.parseCnbTimestamp(it) != null }
 }
 
 /** Issue、PR 和 fork 来源中的仓库路径摘要。 */

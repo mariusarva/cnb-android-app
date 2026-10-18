@@ -27,7 +27,19 @@ object ApiClient {
 
     private val contentType = "application/json; charset=utf-8".toMediaType()
 
-    fun create(tokenStore: TokenStore, oauthManager: OAuthManager): CNBApiService {
+    fun create(tokenStore: TokenStore, oauthManager: OAuthManager): CNBApiService = Retrofit.Builder()
+        .baseUrl(BuildConfig.CNB_API_BASE_URL)
+        .client(createHttpClient(tokenStore, oauthManager))
+        .addConverterFactory(json.asConverterFactory(contentType))
+        .build()
+        .create(CNBApiService::class.java)
+
+    /** 附件请求复用令牌刷新，但只向受信任的 CNB 附件地址发送凭据。 */
+    fun createContentHttpClient(tokenStore: TokenStore, oauthManager: OAuthManager): OkHttpClient =
+        createHttpClient(tokenStore, oauthManager, contentOnly = true)
+
+    private fun createHttpClient(tokenStore: TokenStore, oauthManager: OAuthManager,
+        contentOnly: Boolean = false): OkHttpClient {
         val authenticator = Authenticator { _, response ->
             val requestIdentity = response.request.tag(AccountRequestGeneration::class.java)
             val requestGeneration = requestIdentity?.value
@@ -61,12 +73,19 @@ object ApiClient {
                 .build()
         }
 
-        val okHttpClient = OkHttpClient.Builder()
-            .addInterceptor(DiagnosticInterceptor("cnb-api"))
-            .addInterceptor(authInterceptor(tokenStore, oauthManager))
+        return OkHttpClient.Builder().apply {
+            addInterceptor(DiagnosticInterceptor(if (contentOnly) "content-image" else "cnb-api"))
+        }
+            .addInterceptor { chain ->
+                if (contentOnly && !top.maimaioo.cnbapp.android.utils.isAuthenticatedContentUrl(chain.request().url.toString())) {
+                    chain.proceed(chain.request().newBuilder().removeHeader("Authorization").build())
+                } else {
+                    authInterceptor(tokenStore, oauthManager).intercept(chain)
+                }
+            }
             .addInterceptor { chain ->
                 val request = chain.request()
-                if (request.header("Accept") == null) {
+                if (!contentOnly && request.header("Accept") == null) {
                     chain.proceed(
                         request.newBuilder()
                             .header("Accept", "application/vnd.cnb.api+json")
@@ -82,12 +101,6 @@ object ApiClient {
             .writeTimeout(30, TimeUnit.SECONDS)
             .build()
 
-        return Retrofit.Builder()
-            .baseUrl(BuildConfig.CNB_API_BASE_URL)
-            .client(okHttpClient)
-            .addConverterFactory(json.asConverterFactory(contentType))
-            .build()
-            .create(CNBApiService::class.java)
     }
 
     private fun authInterceptor(tokenStore: TokenStore, oauthManager: OAuthManager): Interceptor =

@@ -18,6 +18,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
@@ -111,6 +113,16 @@ class AccountEligibilityStartupTest {
     private var paginatedPullCommits = false
     @Volatile private var pullStatisticsFail = false
     private var repositoryCodeFails = false
+    private var repositoryImageFixture = false
+    private val previewPng by lazy {
+        val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
+        bitmap.eraseColor(android.graphics.Color.BLUE)
+        java.io.ByteArrayOutputStream().use { output ->
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+            bitmap.recycle()
+            output.toByteArray()
+        }
+    }
     private var repositoryPagesEnabled = false
     private var workbenchFixtureEnabled = false
     private var repositoryOverviewSecret = false
@@ -141,6 +153,7 @@ class AccountEligibilityStartupTest {
         paginatedPullCommits = false
         pullStatisticsFail = false
         repositoryCodeFails = false
+        repositoryImageFixture = false
         repositoryPagesEnabled = false
         workbenchFixtureEnabled = false
         app.homePreferences.state.value.accounts.forEach { (account, repos) ->
@@ -247,7 +260,9 @@ class AccountEligibilityStartupTest {
                     top.maimaioo.cnbapp.android.data.model.ContentResponse(type = "tree", entries = listOf(
                         top.maimaioo.cnbapp.android.data.model.ContentItem(name = "docs", path = "docs", type = "tree"),
                         top.maimaioo.cnbapp.android.data.model.ContentItem(name = marker, path = marker, type = "blob"),
-                    ))
+                    ) + if (repositoryImageFixture) listOf(
+                        top.maimaioo.cnbapp.android.data.model.ContentItem(name = "fixture.png", path = "fixture.png", type = "blob"),
+                    ) else emptyList())
                 }
                 "getContentsAtPath" -> {
                     check(repositoryPagesEnabled)
@@ -255,9 +270,16 @@ class AccountEligibilityStartupTest {
                     val ref = arguments?.get(2) as String?
                     repositoryRequests += "code:$ref:$path"
                     if (repositoryCodeFails) throw IOException("fixture offline")
-                    if (path == "docs") top.maimaioo.cnbapp.android.data.model.ContentResponse(type = "tree", entries = listOf(
+                    if (repositoryImageFixture && path == "fixture.png") {
+                        top.maimaioo.cnbapp.android.data.model.ContentResponse(type = "blob", size = previewPng.size.toLong())
+                    } else if (path == "docs") top.maimaioo.cnbapp.android.data.model.ContentResponse(type = "tree", entries = listOf(
                         top.maimaioo.cnbapp.android.data.model.ContentItem(name = "readme.txt", path = "docs/readme.txt", type = "blob"),
                     )) else top.maimaioo.cnbapp.android.data.model.ContentResponse(type = "blob", content = "file:$ref:$path")
+                }
+                "getRawFileForPreview" -> {
+                    check(repositoryImageFixture)
+                    repositoryRequests += "raw:${arguments?.get(1)}"
+                    previewPng.toResponseBody()
                 }
                 "getPulls" -> {
                     checkNotNull(arguments)
@@ -923,6 +945,28 @@ class AccountEligibilityStartupTest {
     }
 
     @Test
+    fun repositoryImageWithoutInlineContentReadsRawAndDisplaysDecodedPixels() {
+        repositoryImageFixture = true
+        openRepositoryList()
+        composeRule.onNodeWithText("fixture/app").performClick()
+        waitForText("fixture.png")
+        composeRule.onNodeWithText("fixture.png").performClick()
+        composeRule.waitUntil(5_000) { repositoryRequests.contains("raw:main/fixture.png") }
+        val image = composeRule.onNodeWithContentDescription("fixture.png")
+        composeRule.waitUntil(5_000) {
+            runCatching {
+                val pixels = image.captureToImage().toPixelMap()
+                val center = pixels[pixels.width / 2, pixels.height / 2]
+                center.blue > 0.9f && center.red < 0.1f && center.green < 0.1f
+            }.getOrDefault(false)
+        }
+        image.assertIsDisplayed().performClick()
+        composeRule.onNodeWithText("关闭").assertIsDisplayed().performClick()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        waitForText("from-main.txt")
+    }
+
+    @Test
     fun secretRepositoryShowsWebNoticeWithoutCallingAnyContentEndpoint() {
         openRepositoryList()
         composeRule.onNodeWithText("fixture/key").performClick()
@@ -1263,6 +1307,24 @@ class AccountEligibilityStartupTest {
         assertTrue(app.oauthManager.isLoggedIn)
         assertEquals(accountGeneration, app.oauthManager.accountGeneration.value)
         assertNull(app.installationIdStore.getAlphaInvitation())
+    }
+
+    @Test
+    fun returningFromExternalPickerKeepsTheDetailPageAndCommentDraft() {
+        openCrossRepoPull()
+        composeRule.onNodeWithText("评论").performClick()
+        waitForText("输入评论，@ 提及用户或 NPC")
+        composeRule.onNodeWithText("输入评论，@ 提及用户或 NPC").performTextInput("附件选择前的草稿")
+        repeat(3) {
+            val registrations = fixture.authenticatedRegistrations.size
+            scenario!!.moveToState(Lifecycle.State.CREATED)
+            scenario!!.moveToState(Lifecycle.State.RESUMED)
+            composeRule.waitUntil(timeoutMillis = 5_000L) { fixture.authenticatedRegistrations.size > registrations }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("附件选择前的草稿").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("添加附件").assertIsDisplayed()
+            assertEquals(AlphaEligibilityState.Eligible, app.updateRepository.alphaEligibility.value)
+        }
     }
 
     @Test

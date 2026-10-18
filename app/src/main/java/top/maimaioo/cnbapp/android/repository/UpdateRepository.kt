@@ -145,13 +145,14 @@ class UpdateRepository(
 
     suspend fun verifyAlphaEligibility(force: Boolean = false) {
         try {
-            runOperation(name = "verify-alpha", authenticated = true) { operation ->
+            runOperation(name = "verify-alpha", authenticated = true, preserveConfirmedEligibility = true) { operation ->
                 operation.authenticated = true
                 operation.allowSessionRecovery = force
                 if (!force && _alphaEligibility.value == AlphaEligibilityState.Eligible &&
                     _eligibleAccountGeneration.value == operation.accountGeneration
                 ) return@runOperation
-                publishState(operation, AlphaEligibilityState.Checking)
+                // 文件/图片选择器返回时也会重新登记；同一账号已确认的资格保留到结果返回，避免销毁评论页。
+                if (!operation.eligibilityConfirmed) publishState(operation, AlphaEligibilityState.Checking)
                 val channels = register(operation, invitationCode = null, authenticated = true)
                 publishEligibility(operation, channels)
             }

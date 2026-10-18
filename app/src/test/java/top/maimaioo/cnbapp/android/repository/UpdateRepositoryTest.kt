@@ -41,6 +41,30 @@ import java.util.concurrent.atomic.AtomicLong
 /** 共同协议 v1 的账号资格、恢复、重试上限与既有 APK 校验。 */
 class UpdateRepositoryTest {
     @Test
+    fun returningFromPickerKeepsConfirmedEligibilityUntilRevalidationCompletes() = runBlocking {
+        val api = FakeUpdateApi()
+        val repository = repository(api, updateChannel = "alpha")
+        repository.verifyAlphaEligibility()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        api.delayedRegistration = {
+            entered.complete(Unit)
+            release.await()
+            registrationResponse()
+        }
+        val request = async { repository.verifyAlphaEligibility(force = true) }
+        withTimeout(3_000) { entered.await() }
+        assertEquals(AlphaEligibilityState.Eligible, repository.alphaEligibility.value)
+        assertEquals(1L, repository.eligibleAccountGeneration.value)
+        release.complete(Unit)
+        request.await()
+        assertEquals(AlphaEligibilityState.Eligible, repository.alphaEligibility.value)
+        api.delayedRegistration = { registrationResponse(alpha = false) }
+        repository.verifyAlphaEligibility(force = true)
+        assertEquals(AlphaEligibilityState.Ineligible, repository.alphaEligibility.value)
+        assertNull(repository.eligibleAccountGeneration.value)
+    }
+    @Test
     fun registrationPayloadDoesNotInventAccountIdentityOrRetainInvitationInToString() {
         val request = InstallationRegistrationRequest(
             packageName = PACKAGE_NAME, versionCode = 14, versionName = "0.1.14-alpha.1",
@@ -361,14 +385,15 @@ class UpdateRepositoryTest {
             try {
                 assertFailure<RateLimitedException> { repository.check(channel) }
                 repository.verifyAlphaEligibility(force = true)
-                assertEquals(AlphaEligibilityState.RateLimited(10L), repository.alphaEligibility.value)
+                val confirmed = channel == "alpha"
+                assertEquals(if (confirmed) AlphaEligibilityState.Eligible else AlphaEligibilityState.RateLimited(10L), repository.alphaEligibility.value)
                 elapsed.addAndGet(4_000L)
                 withTimeout(3_000L) {
-                    repository.alphaEligibility.first { it == AlphaEligibilityState.RateLimited(6L) }
+                    repository.alphaEligibility.first { it == if (confirmed) AlphaEligibilityState.Eligible else AlphaEligibilityState.RateLimited(6L) }
                 }
                 elapsed.addAndGet(6_000L)
                 withTimeout(3_000L) {
-                    repository.alphaEligibility.first { it == AlphaEligibilityState.NotChecked }
+                    repository.alphaEligibility.first { it == if (confirmed) AlphaEligibilityState.Eligible else AlphaEligibilityState.NotChecked }
                 }
                 assertEquals(1, api.registrationRequests.size)
                 assertEquals(1, api.updateCheckCount)

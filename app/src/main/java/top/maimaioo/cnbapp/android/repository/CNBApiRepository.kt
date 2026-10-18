@@ -257,6 +257,36 @@ class CNBApiRepository(
             }
         }
 
+    suspend fun getFilePreview(repoPath: String, ref: String?, path: String): RepositoryFile =
+        withContext(Dispatchers.IO) {
+            val response = api.getContentsAtPath(repoPath, path, ref = ref)
+            require(response.size <= MAX_FILE_PREVIEW_BYTES) { "文件超过 20 MB，请在浏览器中查看" }
+            // CNB 的 contents 响应会省略图片等二进制内容；用同一 ref 的 raw 接口补读。
+            if (response.content == null || (response.content.isEmpty() && response.size > 0)) {
+                val selectedRef = ref?.takeIf(String::isNotBlank) ?: getDefaultBranch(repoPath)
+                    ?: error("无法确定文件所在分支")
+                api.getRawFileForPreview(repoPath, "$selectedRef/$path", MAX_FILE_PREVIEW_BYTES).use { body ->
+                    repositoryFilePreview(path, readFilePreviewBytes(body))
+                }
+            } else repositoryFilePreview(path, response)
+        }
+
+    /** 评论附件权限与 Issue/PR 管理写入开关独立，上传后仍须用户发送评论。 */
+    suspend fun prepareCommentAttachment(target: CommentAttachmentTarget, name: String, size: Long,
+        contentType: String): PreparedCommentAttachment = withContext(Dispatchers.IO) {
+        require(target.repoPath.isNotBlank() && target.number > 0 && size > 0)
+        if (target.pullRequest) {
+            val response = api.prepareFileAttachment(target.repoPath,
+                FileAttachmentRequest(name, size, mapOf("content_type" to contentType)))
+            PreparedCommentAttachment(response.uploadUrl, response.assets.path)
+        } else {
+            val kind = if (contentType.startsWith("image/")) "image" else "file"
+            val response = api.prepareIssueCommentAttachment(target.repoPath, target.number, kind,
+                IssueAttachmentRequest(name, size, contentType))
+            PreparedCommentAttachment(response.uploadUrl, response.assetLink)
+        }
+    }
+
     suspend fun getIssues(repoPath: String, state: String? = null, page: Int = 1, pageSize: Int = 20, forceRefresh: Boolean = false): List<Issue> =
         withContext(Dispatchers.IO) {
             loadRepositoryPage(issuePages, RepositoryPageKey(repoPath, page, pageSize, state), forceRefresh) {
@@ -911,13 +941,14 @@ internal fun mergeRepos(primary: List<Repo>, secondary: List<Repo>): List<Repo> 
             ?: repo.path.ifBlank { repo.name }
         if (key.isNotBlank()) {
             val existing = result[key]
-            result[key] = if (existing != null && existing.forkedFromRepo?.path.isNullOrBlank() &&
-                !repo.forkedFromRepo?.path.isNullOrBlank()
-            ) {
-                existing.copy(forkedFromRepo = repo.forkedFromRepo)
-            } else {
-                existing ?: repo
-            }
+            val preferred = existing ?: repo
+            val latestCodeUpdate = listOfNotNull(existing?.lastUpdatedAt, repo.lastUpdatedAt)
+                .mapNotNull { value -> top.maimaioo.cnbapp.android.utils.parseCnbTimestamp(value)?.let { value to it.time } }
+                .maxByOrNull { it.second }?.first
+            result[key] = preferred.copy(
+                forkedFromRepo = preferred.forkedFromRepo?.takeIf { !it.path.isBlank() } ?: repo.forkedFromRepo,
+                lastUpdatedAt = latestCodeUpdate,
+            )
         }
     }
     return result.values.toList()
@@ -934,7 +965,9 @@ internal fun pullRequestRepositoryPaths(repos: List<Repo>): List<String> {
         .toList()
 }
 
-internal fun decodeBase64Utf8(value: String): String {
+internal fun decodeBase64Utf8(value: String): String = decodeBase64Bytes(value).toString(Charsets.UTF_8)
+
+internal fun decodeBase64Bytes(value: String): ByteArray {
     val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     val normalized = value.filterNot(Char::isWhitespace)
     val bytes = ByteArray((normalized.length * 3) / 4 + 3)
@@ -959,7 +992,7 @@ internal fun decodeBase64Utf8(value: String): String {
         }
     }
 
-    return bytes.copyOf(byteCount).toString(Charsets.UTF_8)
+    return bytes.copyOf(byteCount)
 }
 
 /** 局部接口失败可降级，但取消必须传递到所有在途请求。 */

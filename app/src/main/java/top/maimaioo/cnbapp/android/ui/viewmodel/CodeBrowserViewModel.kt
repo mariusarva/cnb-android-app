@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Branch
 import top.maimaioo.cnbapp.android.data.model.ContentItem
+import top.maimaioo.cnbapp.android.data.model.RepositoryFile
 import top.maimaioo.cnbapp.android.data.model.Tag
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
@@ -23,7 +24,7 @@ data class CodeBrowserState(
     val directory: String = "",
     val file: String? = null,
     val items: List<ContentItem> = emptyList(),
-    val content: String? = null,
+    val preview: RepositoryFile? = null,
     val loading: Boolean = false,
     val error: String? = null,
     val canRetry: Boolean = true,
@@ -137,7 +138,7 @@ class CodeBrowserViewModel(private val repository: CNBApiRepository) : ViewModel
         val directory = path.orEmpty().trim('/')
         val cached = directoryCache[directory]
         cancelRequest()
-        mutableState.value = state.value.copy(directory = directory, file = null, content = null,
+        mutableState.value = state.value.copy(directory = directory, file = null, preview = null,
             items = cached.orEmpty(), loading = false, error = null)
         if (cached == null) readContent()
     }
@@ -146,7 +147,7 @@ class CodeBrowserViewModel(private val repository: CNBApiRepository) : ViewModel
         if (!state.value.ready || state.value.secret || !state.value.canRetry) return
         cancelRequest()
         mutableState.value = state.value.copy(directory = path.substringBeforeLast('/', ""), file = path,
-            content = null, items = emptyList(), error = null)
+            preview = null, items = emptyList(), error = null)
         readContent()
     }
 
@@ -179,8 +180,8 @@ class CodeBrowserViewModel(private val repository: CNBApiRepository) : ViewModel
                     if (directoryCache.size > 64) directoryCache.remove(directoryCache.keys.first())
                     mutableState.value = state.value.copy(items = items)
                 } else {
-                    val content = repository.getFileContent(repoPath, ref, file)
-                    if (expectedGeneration == generation) mutableState.value = state.value.copy(content = content)
+                    val preview = repository.getFilePreview(repoPath, ref, file)
+                    if (expectedGeneration == generation) mutableState.value = state.value.copy(preview = preview)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -215,7 +216,7 @@ class CodeBrowserViewModel(private val repository: CNBApiRepository) : ViewModel
         }
         // 冷却期间仍可退回目录，但不发起新读取，也不取消冷却计时。
         if (!state.value.canRetry) {
-            mutableState.value = state.value.copy(directory = target, file = null, content = null, items = emptyList())
+            mutableState.value = state.value.copy(directory = target, file = null, preview = null, items = emptyList())
         } else loadDir(target)
         return true
     }

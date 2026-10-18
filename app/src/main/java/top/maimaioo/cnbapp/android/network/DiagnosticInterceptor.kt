@@ -55,9 +55,13 @@ class DiagnosticInterceptor(
                 parseRetryAfterMillis(response.header("Retry-After"))?.let { " retry_after_ms=$it" }
                     ?: " retry_after_ms=unspecified"
             } else ""
+            val imageTypeSuffix = if (category == "content-image") {
+                val type = response.body?.contentType()
+                " content_type=${type?.let { "${it.type}/${it.subtype}" } ?: "none"}"
+            } else ""
             AppDiagnostics.record(
                 category,
-                "HTTP ${response.code} (${elapsed}ms) $summary$requestIdSuffix$retryAfterSuffix redirects=${redirectCount(response)}",
+                "HTTP ${response.code} (${elapsed}ms) $summary$requestIdSuffix$retryAfterSuffix$imageTypeSuffix redirects=${redirectCount(response)}",
                 level = when {
                     response.code >= 500 -> DiagnosticLevel.ERROR
                     failed -> DiagnosticLevel.WARN

@@ -138,6 +138,16 @@ interface CNBApiService {
         @Path(value = "refWithPath", encoded = true) refWithPath: String
     ): okhttp3.ResponseBody
 
+    /** 二进制必须流式读取，不能使用 text/plain 或经过 UTF-8 转换。 */
+    @Streaming
+    @Headers("Accept: application/octet-stream")
+    @GET("{repo}/-/git/raw/{refWithPath}")
+    suspend fun getRawFileForPreview(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path(value = "refWithPath", encoded = true) refWithPath: String,
+        @Query("max_in_byte") maxBytes: Int,
+    ): okhttp3.ResponseBody
+
     @GET("{repo}/-/git/compare/{baseHead}")
     suspend fun compare(
         @Path(value = "repo", encoded = true) repo: String,
@@ -145,6 +155,21 @@ interface CNBApiService {
     ): CompareResult
 
     // ============ Issue ============
+    @POST("{repo}/-/issues/{number}/comment-{kind}-asset-upload-url")
+    suspend fun prepareIssueCommentAttachment(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path("number") number: Int,
+        @Path("kind") kind: String,
+        @Body request: IssueAttachmentRequest,
+    ): IssueAttachmentUpload
+
+    /** 通用附件上传使用 repo-notes:rw，PR 评论传图也不扩大为 repo-code:rw。 */
+    @POST("{repo}/-/upload/files")
+    suspend fun prepareFileAttachment(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Body request: FileAttachmentRequest,
+    ): FileAttachmentUpload
+
     @GET("{repo}/-/issues")
     suspend fun getIssues(
         @Path(value = "repo", encoded = true) repo: String,

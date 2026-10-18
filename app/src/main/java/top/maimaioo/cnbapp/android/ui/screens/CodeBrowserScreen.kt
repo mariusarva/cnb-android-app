@@ -29,6 +29,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.ContentItem
+import top.maimaioo.cnbapp.android.data.model.RepositoryFile
+import top.maimaioo.cnbapp.android.ui.components.ContentImage
 import top.maimaioo.cnbapp.android.ui.components.RepositoryFeedback
 import top.maimaioo.cnbapp.android.ui.components.RepositoryRefSelector
 import top.maimaioo.cnbapp.android.ui.components.RepositoryRefSheet
@@ -89,9 +91,13 @@ internal fun CodeBrowserContent(repoPath: String, viewModel: CodeBrowserViewMode
                 state.error != null -> Box(Modifier.align(Alignment.Center).padding(24.dp)) {
                     RepositoryFeedback(state.error.orEmpty(), state.canRetry, viewModel::retry)
                 }
-                state.content != null -> scrollStates.SaveableStateProvider("file:$repoPath:${state.ref}:${state.file}") {
+                state.preview is RepositoryFile.Image -> ContentImage(
+                    (state.preview as RepositoryFile.Image).bytes, state.file.orEmpty(), Modifier.padding(16.dp))
+                state.preview is RepositoryFile.Binary -> Text("此二进制文件暂不支持预览",
+                    modifier = Modifier.align(Alignment.Center).padding(24.dp))
+                state.preview is RepositoryFile.Text -> scrollStates.SaveableStateProvider("file:$repoPath:${state.ref}:${state.file}") {
                     LazyColumn(modifier = Modifier.fillMaxSize(), state = rememberLazyListState(), contentPadding = PaddingValues(16.dp)) {
-                        items(state.content.orEmpty().lines()) { line ->
+                        items((state.preview as RepositoryFile.Text).content.lines()) { line ->
                             Text(line, fontFamily = FontFamily.Monospace, fontSize = 13.sp)
                         }
                     }
