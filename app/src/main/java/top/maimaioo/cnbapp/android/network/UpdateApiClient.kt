@@ -20,8 +20,8 @@ object UpdateApiClient {
     }
 
     fun create(): UpdateApiService = create(
-        BuildConfig.CNB_UPDATE_API_BASE_URL,
-        BuildConfig.CNB_AUTH_SERVICE_BASE_URL,
+        BuildConfig.CNB_APP_SERVICE_BASE_URL,
+        BuildConfig.CNB_APP_SERVICE_BASE_URL,
     )
 
     internal fun create(

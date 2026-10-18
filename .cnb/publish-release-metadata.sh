@@ -55,6 +55,7 @@ certificate_sha256="$(printf '%s\n' "$signing_output" \
   exit 1
 }
 
+. ./.cnb/resolve-app-service-url.sh
 . ./.cnb/resolve-app-service-token.sh
 : "${CNB_TOKEN:?CNB_TOKEN is required for CNB Release API reads}"
 : "${CNB_REPO_SLUG:?CNB_REPO_SLUG is required}"
@@ -135,8 +136,7 @@ case "$allowed_download_hosts" in
   *) echo "CNB download host is not in CNB_UPDATE_DOWNLOAD_HOSTS" >&2; exit 1 ;;
 esac
 
-: "${CNB_AUTH_SERVICE_BASE_URL:?CNB_AUTH_SERVICE_BASE_URL is required}"
-auth_endpoint="$CNB_AUTH_SERVICE_BASE_URL"
+auth_endpoint="$CNB_APP_SERVICE_BASE_URL"
 auth_endpoint="${auth_endpoint%/}"
 
 jq -n \

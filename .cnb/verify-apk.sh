@@ -168,6 +168,19 @@ assert_oauth_configuration() {
 }
 assert_oauth_configuration
 
+# 校验实际构建配置，并检查 APK 字节，防止旧域名以残留常量进入新版本。
+service_url="$(sed -n 's/.*CNB_APP_SERVICE_BASE_URL = "\([^"]*\)".*/\1/p' "$build_config" | head -n 1)"
+(
+  unset APP_SERVICE_BASE_URL
+  CNB_APP_SERVICE_BASE_URL="$service_url"
+  . ./.cnb/resolve-app-service-url.sh
+) || exit 1
+if unzip -p "$apk_path" 'classes*.dex' | LC_ALL=C grep -aiF 'auth.maimaioo.top' >/dev/null; then
+  echo 'APK 中残留已停用的旧服务域名，禁止发布' >&2
+  exit 1
+fi
+echo 'App Service 地址与 APK 旧域名残留检查通过'
+
 if [ "$variant" = "release" ]; then
   if unzip -l "$apk_path" | grep -q 'top/maimaioo/cnbapp/android/debug/ScreenshotActivity'; then
     echo "ScreenshotActivity must not be packaged in Release" >&2

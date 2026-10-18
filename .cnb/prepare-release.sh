@@ -40,6 +40,7 @@ notes="${CNB_RELEASE_NOTES:-$default_notes}"
 
 command -v curl >/dev/null 2>&1 || { echo "curl is required" >&2; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 1; }
+. ./.cnb/resolve-app-service-url.sh
 . ./.cnb/resolve-app-service-token.sh
 : "${CNB_APP_ID:?CNB_APP_ID is required}"
 
@@ -58,8 +59,7 @@ case "$channel" in
   release) idempotency_key="release:v$release_line" ;;
 esac
 
-: "${CNB_AUTH_SERVICE_BASE_URL:?CNB_AUTH_SERVICE_BASE_URL is required}"
-api_base="$CNB_AUTH_SERVICE_BASE_URL"
+api_base="$CNB_APP_SERVICE_BASE_URL"
 api_base="${api_base%/}"
 request_file="$(mktemp "${TMPDIR:-/tmp}/cnb-version-request.XXXXXX")"
 response_file="$(mktemp "${TMPDIR:-/tmp}/cnb-version-response.XXXXXX")"

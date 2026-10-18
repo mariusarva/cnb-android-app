@@ -116,6 +116,7 @@ $:
         - gradlew
         - .cnb/resolve-build-env.sh
         - .cnb/resolve-app-service-token.sh
+        - .cnb/resolve-app-service-url.sh
         - .cnb/prepare-release.sh
         - .cnb/publish-release-metadata.sh
       runner:

@@ -7,7 +7,7 @@ test_root="$(mktemp -d "${TMPDIR:-/tmp}/cnb-app-service-test.XXXXXX")"
 trap 'rm -rf "$test_root"' EXIT HUP INT TERM
 mkdir -p "$test_root/.cnb" "$test_root/bin"
 cp "$script_dir/prepare-release.sh" "$script_dir/publish-release-metadata.sh" \
-  "$script_dir/release-by-tag.sh" "$script_dir/resolve-app-service-token.sh" "$test_root/.cnb/"
+  "$script_dir/release-by-tag.sh" "$script_dir/resolve-app-service-token.sh" "$script_dir/resolve-app-service-url.sh" "$test_root/.cnb/"
 
 cat > "$test_root/bin/curl" <<'SH'
 #!/bin/sh
@@ -68,7 +68,7 @@ export PATH="$test_root/bin:$PATH"
 export APP_SERVICE_TEST_ROOT="$test_root"
 export CNB_BUILD_WORKSPACE="$test_root"
 export CNB_APP_ID=cnb-android-app
-export CNB_AUTH_SERVICE_BASE_URL=https://auth.example
+export APP_SERVICE_BASE_URL=https://auth.example
 export CNB_API_ENDPOINT=https://api.example
 export CNB_TOKEN=fixture-cnb-token
 export CNB_REPO_SLUG=example/repo

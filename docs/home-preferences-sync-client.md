@@ -42,7 +42,7 @@ HTTP 编解码测试使用同一 fixture 的状态、请求及响应，覆盖空
 ```sh
 JAVA_HOME=/Library/Java/JavaVirtualMachines/jdk-21.jdk/Contents/Home \
 ANDROID_HOME=/private/tmp/cnb-sync-sdk \
-CNB_APP_ID=cnb-android-app CNB_AUTH_SERVICE_BASE_URL=https://auth.example/ \
+CNB_APP_ID=cnb-android-app CNB_APP_SERVICE_BASE_URL=https://auth.example/ \
 ./gradlew testDebugUnitTest assembleDebug assembleRelease --offline --no-daemon
 ```
 

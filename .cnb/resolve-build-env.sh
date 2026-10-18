@@ -144,54 +144,7 @@ case "$CNB_OAUTH_MODE" in
     ;;
 esac
 
-# 新配置只需一个 App Service 地址；现有内部字段继续供 APK 和发布脚本使用。
-# 新变量优先，避免迁移期间残留的旧变量把登录、同步和更新拆到不同服务。
-CNB_APP_SERVICE_BASE_URL="$(_CNB_resolve_var \
-  APP_SERVICE_BASE_URL CNB_APP_SERVICE_BASE_URL)" || CNB_APP_SERVICE_BASE_URL=""
-if [ -n "$CNB_APP_SERVICE_BASE_URL" ]; then
-  case "$CNB_APP_SERVICE_BASE_URL" in
-    https://?*) ;;
-    *)
-      echo "$CNB_ENV_STAGE: APP_SERVICE_BASE_URL 必须使用 HTTPS" >&2
-      exit 1
-      ;;
-  esac
-  CNB_APP_SERVICE_BASE_URL="${CNB_APP_SERVICE_BASE_URL%/}/"
-  CNB_AUTH_SERVICE_BASE_URL="$CNB_APP_SERVICE_BASE_URL"
-  CNB_UPDATE_API_BASE_URL="$CNB_APP_SERVICE_BASE_URL"
-else
-  CNB_UPDATE_API_BASE_URL="$(_CNB_resolve_var \
-    UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
-    echo "$CNB_ENV_STAGE: 未找到 APP_SERVICE_BASE_URL（兼容 UPDATE_API_BASE_URL）" >&2
-    echo "$CNB_ENV_STAGE: 已尝试 UPDATE_API_BASE_URL / CNB_UPDATE_API_BASE_URL / APP_UPDATE_API_BASE_URL" >&2
-    echo "$CNB_ENV_STAGE: 当前可见变量名：" >&2
-    _CNB_dump_env_names
-    exit 1
-  }
-
-  CNB_AUTH_SERVICE_BASE_URL="$(_CNB_resolve_var \
-    AUTH_SERVICE_BASE_URL BROKER_BASE_URL \
-    CNB_AUTH_SERVICE_BASE_URL CNB_BROKER_BASE_URL \
-    APP_AUTH_SERVICE_BASE_URL APP_BROKER_BASE_URL)" || {
-    if [ "$CNB_OAUTH_MODE" = "broker" ]; then
-      echo "$CNB_ENV_STAGE: Broker 模式未找到 APP_SERVICE_BASE_URL（兼容 AUTH_SERVICE_BASE_URL）" >&2
-      echo "$CNB_ENV_STAGE: 已尝试 AUTH_SERVICE_BASE_URL / BROKER_BASE_URL 及其 CNB_/APP_ 别名" >&2
-      echo "$CNB_ENV_STAGE: 当前可见变量名：" >&2
-      _CNB_dump_env_names
-      exit 1
-    fi
-    CNB_AUTH_SERVICE_BASE_URL="$CNB_UPDATE_API_BASE_URL"
-  }
-fi
-
-case "$CNB_UPDATE_API_BASE_URL" in
-  https://?*) ;;
-  *)
-    echo "$CNB_ENV_STAGE: UPDATE_API_BASE_URL 必须使用 HTTPS" >&2
-    exit 1
-    ;;
-esac
-CNB_UPDATE_API_BASE_URL="${CNB_UPDATE_API_BASE_URL%/}/"
+. ./.cnb/resolve-app-service-url.sh
 
 CNB_UPDATE_DOWNLOAD_HOSTS="$(_CNB_resolve_var \
   UPDATE_DOWNLOAD_HOSTS CNB_UPDATE_DOWNLOAD_HOSTS APP_UPDATE_DOWNLOAD_HOSTS)" || CNB_UPDATE_DOWNLOAD_HOSTS=""
@@ -200,15 +153,6 @@ if [ -z "$(printf '%s' "$CNB_UPDATE_DOWNLOAD_HOSTS" | tr -d '[:space:]')" ]; the
 else
   CNB_UPDATE_DOWNLOAD_HOSTS="${CNB_UPDATE_DOWNLOAD_HOSTS%,},cnb.cool,asset.cnb.cool"
 fi
-
-case "$CNB_AUTH_SERVICE_BASE_URL" in
-  https://?*) ;;
-  *)
-    echo "$CNB_ENV_STAGE: AUTH_SERVICE_BASE_URL 必须使用 HTTPS" >&2
-    exit 1
-    ;;
-esac
-CNB_AUTH_SERVICE_BASE_URL="${CNB_AUTH_SERVICE_BASE_URL%/}/"
 
 # 诊断用：描述口令类 secret 的"形状"（长度、首尾空白、非 ASCII 计数），不输出内容。
 # 口令错报最常见的原因不是"记错密码"，而是值里混入了不可见字符：
@@ -436,8 +380,6 @@ export CNB_OAUTH_MODE
 export CNB_OAUTH_CLIENT_ID
 export CNB_APP_ID
 export CNB_APP_SERVICE_BASE_URL
-export CNB_UPDATE_API_BASE_URL
 export CNB_UPDATE_DOWNLOAD_HOSTS
-export CNB_AUTH_SERVICE_BASE_URL
 
 unset _candidate _value

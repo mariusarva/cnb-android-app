@@ -58,7 +58,7 @@ interface HomeSyncTransport {
 class HomeSyncClient(
     private val sessions: AccountSessionProvider,
     private val installation: InstallationIdProvider,
-    baseUrl: String = BuildConfig.CNB_AUTH_SERVICE_BASE_URL,
+    baseUrl: String = BuildConfig.CNB_APP_SERVICE_BASE_URL,
     private val appId: String = BuildConfig.CNB_APP_ID,
     clientBuilder: OkHttpClient.Builder = OkHttpClient.Builder(),
 ) : HomeSyncTransport {
