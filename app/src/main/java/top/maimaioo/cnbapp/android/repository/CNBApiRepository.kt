@@ -262,6 +262,22 @@ class CNBApiRepository(
             repositoryFilePreview(path, api.getContentsAtPath(repoPath, path, ref = ref))
         }
 
+    /** 评论附件权限与 Issue/PR 管理写入开关独立，上传后仍须用户发送评论。 */
+    suspend fun prepareCommentAttachment(target: CommentAttachmentTarget, name: String, size: Long,
+        contentType: String): PreparedCommentAttachment = withContext(Dispatchers.IO) {
+        require(target.repoPath.isNotBlank() && target.number > 0 && size > 0)
+        if (target.pullRequest) {
+            val response = api.prepareFileAttachment(target.repoPath,
+                FileAttachmentRequest(name, size, mapOf("content_type" to contentType)))
+            PreparedCommentAttachment(response.uploadUrl, response.assets.path)
+        } else {
+            val kind = if (contentType.startsWith("image/")) "image" else "file"
+            val response = api.prepareIssueCommentAttachment(target.repoPath, target.number, kind,
+                IssueAttachmentRequest(name, size, contentType))
+            PreparedCommentAttachment(response.uploadUrl, response.assetLink)
+        }
+    }
+
     suspend fun getIssues(repoPath: String, state: String? = null, page: Int = 1, pageSize: Int = 20, forceRefresh: Boolean = false): List<Issue> =
         withContext(Dispatchers.IO) {
             loadRepositoryPage(issuePages, RepositoryPageKey(repoPath, page, pageSize, state), forceRefresh) {

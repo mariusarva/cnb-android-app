@@ -145,6 +145,7 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
         bottomBar = {
             if (selectedTab == PR_COMMENTS_TAB_INDEX) {
                 CommentComposer(
+                    attachmentTarget = top.maimaioo.cnbapp.android.data.model.CommentAttachmentTarget(repoPath, number, pullRequest = true),
                     candidates = mentionCandidates,
                     candidatesLoading = npcState.loading,
                     candidatesError = npcState.error,

@@ -1,5 +1,17 @@
 package top.maimaioo.cnbapp.android.ui.components
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.first
+import top.maimaioo.cnbapp.android.CNBApplication
+import top.maimaioo.cnbapp.android.data.model.CommentAttachmentTarget
+import top.maimaioo.cnbapp.android.ui.attachments.insertCommentAttachment
+import top.maimaioo.cnbapp.android.ui.viewmodel.CommentAttachmentsViewModel
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -28,10 +40,13 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,7 +84,39 @@ fun CommentComposer(
     userLookupQuery: String? = null,
     userLookupLoading: Boolean = false,
     userLookupError: String? = null,
+    attachmentTarget: CommentAttachmentTarget? = null,
 ) {
+    val attachmentModel = if (attachmentTarget != null) {
+        val app = LocalContext.current.applicationContext as CNBApplication
+        val generation by app.oauthManager.accountGeneration.collectAsState()
+        viewModel<CommentAttachmentsViewModel>(
+            key = "attachments:$generation:$attachmentTarget",
+            factory = object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                    CommentAttachmentsViewModel(app, attachmentTarget) as T
+            },
+        )
+    } else null
+    val attachmentItems = attachmentModel?.items?.collectAsState()?.value.orEmpty()
+    val currentValue by rememberUpdatedState(value)
+    val changeValue by rememberUpdatedState(onValueChange)
+    val uploaded = attachmentItems.firstOrNull { it.markdown != null }
+    LaunchedEffect(attachmentModel, uploaded?.id) {
+        if (attachmentModel != null && uploaded != null) {
+            val readyValue = snapshotFlow { currentValue }.first { it.composition == null }
+            if (attachmentModel.items.value.any { it.id == uploaded.id }) {
+                changeValue(insertCommentAttachment(readyValue, requireNotNull(uploaded.markdown)))
+                attachmentModel.remove(uploaded.id)
+            }
+        }
+    }
+    val pickImages = rememberLauncherForActivityResult(ActivityResultContracts.GetMultipleContents()) {
+        attachmentModel?.add(it)
+    }
+    val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        attachmentModel?.add(it)
+    }
     val query = commentMentionQuery(value)
     val focusRequester = remember { FocusRequester() }
     var focused by remember { mutableStateOf(false) }
@@ -261,6 +308,11 @@ fun CommentComposer(
                     HorizontalDivider()
                 }
             }
+            if (attachmentModel != null) CommentAttachmentBar(
+                attachmentItems, enabled && !sending,
+                { pickImages.launch("image/*") }, { pickFiles.launch(arrayOf("*/*")) },
+                attachmentModel::retry, attachmentModel::remove,
+            )
             Row(
                 modifier = Modifier.fillMaxWidth().padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -278,7 +330,7 @@ fun CommentComposer(
                 Spacer(modifier = Modifier.width(8.dp))
                 IconButton(
                     onClick = onSend,
-                    enabled = enabled && !sending && value.text.isNotBlank(),
+                    enabled = enabled && !sending && attachmentItems.isEmpty() && value.text.isNotBlank(),
                 ) {
                     if (sending) {
                         CircularProgressIndicator(

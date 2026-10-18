@@ -55,6 +55,11 @@ class CNBApplication : Application(), ImageLoaderFactory {
     val contentImageLoader by lazy {
         imageLoader.newBuilder().okHttpClient(ApiClient.createContentHttpClient(tokenStore, oauthManager)).build()
     }
+    val commentAttachmentUploader by lazy {
+        top.maimaioo.cnbapp.android.repository.CommentAttachmentUploader(
+            apiRepository, accountGeneration = { oauthManager.accountGeneration.value },
+        )
+    }
     internal val npcAvatarCachePolicy by lazy { NpcAvatarCachePolicy(this) }
     private val npcAvatarPrefetcher by lazy {
         NpcAvatarPrefetcher(this, npcAvatarImageLoader, applicationScope, npcAvatarCachePolicy)

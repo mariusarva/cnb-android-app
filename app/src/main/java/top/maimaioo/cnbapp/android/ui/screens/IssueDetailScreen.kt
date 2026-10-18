@@ -143,6 +143,7 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
         },
         bottomBar = {
             CommentComposer(
+                attachmentTarget = top.maimaioo.cnbapp.android.data.model.CommentAttachmentTarget(repoPath, number),
                 candidates = mentionCandidates,
                 candidatesLoading = npcState.loading,
                 candidatesError = npcState.error,

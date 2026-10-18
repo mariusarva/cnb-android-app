@@ -145,6 +145,21 @@ interface CNBApiService {
     ): CompareResult
 
     // ============ Issue ============
+    @POST("{repo}/-/issues/{number}/comment-{kind}-asset-upload-url")
+    suspend fun prepareIssueCommentAttachment(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path("number") number: Int,
+        @Path("kind") kind: String,
+        @Body request: IssueAttachmentRequest,
+    ): IssueAttachmentUpload
+
+    /** 通用附件上传使用 repo-notes:rw，PR 评论传图也不扩大为 repo-code:rw。 */
+    @POST("{repo}/-/upload/files")
+    suspend fun prepareFileAttachment(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Body request: FileAttachmentRequest,
+    ): FileAttachmentUpload
+
     @GET("{repo}/-/issues")
     suspend fun getIssues(
         @Path(value = "repo", encoded = true) repo: String,
