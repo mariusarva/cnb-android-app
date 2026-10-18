@@ -11,24 +11,26 @@ import java.util.Calendar
 import java.util.TimeZone
 import kotlinx.coroutines.delay
 import top.maimaioo.cnbapp.android.repository.ChinaHolidayCalendarRepository
+import top.maimaioo.cnbapp.android.repository.ChinaWorkCalendar
 
-// 离线首次启动的 2026 年回退值，仅记录放假日，不含调休上班日。
+// 离线首次启动的 2026 年回退值；补班日期与现用公开日历在 2026-10-18 核对。
 private val fallbackHolidayRanges = mapOf(
     2026 to listOf(101..103, 215..223, 404..406, 501..505, 619..621, 925..927, 1001..1007),
 )
 
 internal fun issueTabLabelAt(epochMillis: Long, timeZone: TimeZone): String {
-    return issueTabLabelAt(epochMillis, timeZone, bundledHolidayDates)
+    return issueTabLabelAt(epochMillis, timeZone, bundledWorkCalendar)
 }
 
-internal fun issueTabLabelAt(epochMillis: Long, timeZone: TimeZone, holidayDates: Set<Int>): String {
+internal fun issueTabLabelAt(epochMillis: Long, timeZone: TimeZone, calendar: ChinaWorkCalendar): String {
     val date = Calendar.getInstance(timeZone).apply { timeInMillis = epochMillis }
     val dateKey = date.get(Calendar.YEAR) * 10_000 +
         (date.get(Calendar.MONTH) + 1) * 100 + date.get(Calendar.DAY_OF_MONTH)
-    return if (dateKey in holidayDates) {
-        "宜休"
-    } else {
-        "Issue"
+    return when {
+        dateKey in calendar.workdayDates -> "Issue"
+        dateKey in calendar.holidayDates -> "宜休"
+        date.get(Calendar.DAY_OF_WEEK) in setOf(Calendar.SATURDAY, Calendar.SUNDAY) -> "宜休"
+        else -> "Issue"
     }
 }
 
@@ -37,12 +39,12 @@ fun rememberIssueTabLabel(): String {
     val context = LocalContext.current.applicationContext
     val timeZone = rememberDeviceTimeZone()
     var nowMillis by remember { mutableStateOf(System.currentTimeMillis()) }
-    var holidayDates by remember { mutableStateOf(bundledHolidayDates) }
+    var calendar by remember { mutableStateOf(bundledWorkCalendar) }
     val repository = remember(context) { ChinaHolidayCalendarRepository(context) }
 
     LaunchedEffect(repository) {
         while (true) {
-            repository.loadHolidayDates()?.takeIf { it.isNotEmpty() }?.let { holidayDates = it }
+            repository.loadCalendar()?.let { calendar = it.withFallback(bundledWorkCalendar) }
             delay(CALENDAR_REFRESH_CHECK_MILLIS)
         }
     }
@@ -63,11 +65,16 @@ fun rememberIssueTabLabel(): String {
         }
     }
 
-    return issueTabLabelAt(nowMillis, timeZone, holidayDates)
+    return issueTabLabelAt(nowMillis, timeZone, calendar)
 }
 
 private val bundledHolidayDates = fallbackHolidayRanges.getValue(2026)
     .flatMap { range -> range.map { 2026 * 10_000 + it } }
     .toSet()
+
+private val bundledWorkCalendar = ChinaWorkCalendar(
+    holidayDates = bundledHolidayDates,
+    workdayDates = setOf(20260104, 20260214, 20260228, 20260509, 20260920, 20261010),
+)
 
 private const val CALENDAR_REFRESH_CHECK_MILLIS = 12 * 60 * 60 * 1_000L
