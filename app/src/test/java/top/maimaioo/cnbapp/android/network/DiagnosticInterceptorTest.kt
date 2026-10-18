@@ -1,6 +1,7 @@
 package top.maimaioo.cnbapp.android.network
 
 import okhttp3.OkHttpClient
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
@@ -10,6 +11,24 @@ import org.junit.Test
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 
 class DiagnosticInterceptorTest {
+    @Test
+    fun imageDiagnosticsDistinguishHtmlResponsesWithoutLoggingUrlsOrCredentials() {
+        AppDiagnostics.clear()
+        val client = OkHttpClient.Builder().addInterceptor(DiagnosticInterceptor("content-image"))
+            .addInterceptor { chain ->
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK").header("Content-Type", "text/html; charset=utf-8")
+                    .body("<html>fixture-secret</html>".toResponseBody("text/html".toMediaType())).build()
+            }.build()
+        client.newCall(Request.Builder().url("https://api.cnb.cool/private/repo/-/imgs/issues/private.png?signature=fixture-secret")
+            .header("Authorization", "Bearer fixture-secret").build()).execute().close()
+        val message = AppDiagnostics.entries.value.last().message
+        assertTrue(message.contains("content_type=text/html"))
+        assertFalse(message.contains("private"))
+        assertFalse(message.contains("fixture-secret"))
+        AppDiagnostics.clear()
+    }
+
     @Test
     fun rateLimitLogsOnlyNormalizedRetryTimeAndSafeRequestIdentifier() {
         val message = limitedResponse("600")

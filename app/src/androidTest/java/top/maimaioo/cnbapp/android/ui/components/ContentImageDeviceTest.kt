@@ -15,8 +15,9 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
+import okhttp3.Request
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
@@ -28,6 +29,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import top.maimaioo.cnbapp.android.CNBApplication
+import top.maimaioo.cnbapp.android.network.ApiClient
 import top.maimaioo.cnbapp.android.ui.theme.CNBTheme
 
 /** 真实 Android 解码和 Compose 图片预览；只在隔离包运行，网络响应由夹具提供。 */
@@ -38,6 +40,10 @@ class ContentImageDeviceTest {
     private lateinit var originalLoader: ImageLoader
     private lateinit var loader: ImageLoader
     private val loadedImages = AtomicInteger()
+    private val imageRequests = CopyOnWriteArrayList<Request>()
+    private var originalAccessToken: String? = null
+    private var originalRefreshToken: String? = null
+    private var originalExpiresAt = 0L
     private val png by lazy {
         val bitmap = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888)
         bitmap.eraseColor(android.graphics.Color.BLUE)
@@ -52,10 +58,22 @@ class ContentImageDeviceTest {
     fun prepareIsolatedImageLoader() {
         app = InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as CNBApplication
         assumeTrue("不修改日常 App", app.packageName.endsWith(".eligibilitytest"))
+        originalAccessToken = app.tokenStore.accessToken
+        originalRefreshToken = app.tokenStore.refreshToken
+        originalExpiresAt = app.tokenStore.expiresAtMillis
+        app.tokenStore.saveCredentials("content-image-fixture", null, System.currentTimeMillis() + 3_600_000)
         originalLoader = app.contentImageLoader
         loader = ImageLoader.Builder(app).components { add(SvgDecoder.Factory()) }
-            .okHttpClient(OkHttpClient.Builder().addInterceptor { chain ->
-                check(chain.request().url.host == "cnb.cool")
+            .okHttpClient(ApiClient.createContentHttpClient(app.tokenStore, app.oauthManager).newBuilder().addInterceptor { chain ->
+                val request = chain.request()
+                imageRequests += request
+                if (request.url.host == "api.cnb.cool") {
+                    check(request.url.encodedPath.startsWith("/fixture/repo/-/imgs/"))
+                    check(request.header("Authorization") == "Bearer content-image-fixture")
+                } else {
+                    check(request.url.host == "external.example")
+                    check(request.header("Authorization") == null)
+                }
                 Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("fixture")
                     .body(png.toResponseBody()).build()
             }.build())
@@ -69,6 +87,11 @@ class ContentImageDeviceTest {
     fun restoreLoader() {
         if (::originalLoader.isInitialized) replaceLoader(originalLoader)
         if (::loader.isInitialized) loader.shutdown()
+        if (::originalLoader.isInitialized) {
+            app.tokenStore.accessToken = originalAccessToken
+            app.tokenStore.refreshToken = originalRefreshToken
+            app.tokenStore.expiresAtMillis = originalExpiresAt
+        }
     }
 
     @Test
@@ -88,8 +111,26 @@ class ContentImageDeviceTest {
             CNBTheme { MarkdownContent("""<img src="/-/imgs/issues/123/image.png" alt="CNB 上传图片" class="cnb-md-image__upload" />""", repoPath = "fixture/repo") }
         }
         composeRule.waitUntil(5_000) { loadedImages.get() > 0 }
+        assertEquals("https://api.cnb.cool/fixture/repo/-/imgs/issues/123/image.png", imageRequests.single().url.toString())
         composeRule.onNodeWithContentDescription("CNB 上传图片").assertIsDisplayed().performClick()
         composeRule.onNodeWithText("关闭").assertIsDisplayed().performClick()
+    }
+
+    @Test
+    fun markdownAndPreviouslyInsertedAbsoluteImagesLoadWithoutSharingCredentialsWithExternalImages() {
+        composeRule.setContent {
+            CNBTheme { MarkdownContent("""
+                ![PR 图片](/-/imgs/pulls/123/pr.png)
+                ![旧版图片](https://cnb.cool/-/imgs/issues/123/legacy.png)
+                ![外链图片](https://external.example/photo.png)
+            """.trimIndent(), repoPath = "fixture/repo") }
+        }
+        composeRule.waitUntil(5_000) { loadedImages.get() == 3 }
+        assertEquals(setOf(
+            "https://api.cnb.cool/fixture/repo/-/imgs/pulls/123/pr.png",
+            "https://api.cnb.cool/fixture/repo/-/imgs/issues/123/legacy.png",
+            "https://external.example/photo.png",
+        ), imageRequests.map { it.url.toString() }.toSet())
     }
 
     private fun replaceLoader(value: ImageLoader) {

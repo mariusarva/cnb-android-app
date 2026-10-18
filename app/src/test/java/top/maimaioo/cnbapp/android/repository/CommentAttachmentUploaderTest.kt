@@ -158,6 +158,15 @@ class CommentAttachmentUploaderTest {
         } finally { file.delete() }
     }
 
+    @Test
+    fun bareIssueImageUploadReferencesKeepTheRepositoryWhenInsertedAndDisplayed() {
+        val markdown = commentAttachmentMarkdown("photo.png", "/-/imgs/issues/123/photo.png", true, "org/repo")
+        assertEquals("![photo.png](<https://cnb.cool/org/repo/-/imgs/issues/123/photo.png>)", markdown)
+        val destination = markdown.substringAfter("(<").substringBefore(">)")
+        assertEquals("https://api.cnb.cool/org/repo/-/imgs/issues/123/photo.png",
+            top.maimaioo.cnbapp.android.utils.resolveContentImageLink(destination, "org/repo"))
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun htmlWithUnsafeImageSourceIsNotInserted() {
         commentAttachmentMarkdown("a", """<img src="javascript:alert(1)">""", true, "org/repo")

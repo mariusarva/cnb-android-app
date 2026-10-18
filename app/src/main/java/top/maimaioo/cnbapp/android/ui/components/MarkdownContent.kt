@@ -22,6 +22,7 @@ import org.commonmark.node.*
 import org.commonmark.node.Paragraph as MarkdownParagraphNode
 import top.maimaioo.cnbapp.android.ui.markdown.*
 import top.maimaioo.cnbapp.android.utils.resolveContentLink
+import top.maimaioo.cnbapp.android.utils.resolveContentImageLink
 
 /** Issue/PR 正文、评论与 Release 更新说明的统一原生 Markdown 展示。 */
 @Composable
@@ -128,7 +129,7 @@ private fun MarkdownInlineContent(inlines: List<MarkdownInline>, repoPath: Strin
         groups.forEach { group ->
             val image = group.singleOrNull() as? MarkdownInline.Image
             if (image != null) {
-                val url = resolveContentLink(image.destination, repoPath)
+                val url = resolveContentImageLink(image.destination, repoPath)
                 if (url?.startsWith("https://") == true) ContentImage(url, image.alt)
                 else Text(image.alt.ifBlank { "图片链接不可用" })
             } else {

@@ -74,7 +74,7 @@ object ApiClient {
         }
 
         return OkHttpClient.Builder().apply {
-            if (!contentOnly) addInterceptor(DiagnosticInterceptor("cnb-api"))
+            addInterceptor(DiagnosticInterceptor(if (contentOnly) "content-image" else "cnb-api"))
         }
             .addInterceptor { chain ->
                 if (contentOnly && !top.maimaioo.cnbapp.android.utils.isAuthenticatedContentUrl(chain.request().url.toString())) {

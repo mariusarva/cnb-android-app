@@ -18,6 +18,8 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import top.maimaioo.cnbapp.android.CNBApplication
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 
 /** 正文与仓库文件共用图片加载、失败重试及双指缩放预览。 */
 @Composable
@@ -32,6 +34,9 @@ fun ContentImage(model: Any, description: String, modifier: Modifier = Modifier)
             // 附件可能是私有内容，不写入公共头像磁盘缓存，也不跨账号复用。
             .diskCachePolicy(CachePolicy.DISABLED)
             .memoryCacheKey("content:$generation:$model:$retry")
+            .listener(onError = { _, result ->
+                AppDiagnostics.record("content-image", "load_failed=true", DiagnosticLevel.WARN, error = result.throwable)
+            })
             .build()
     }
     Column(modifier.fillMaxWidth()) {
