@@ -13,6 +13,8 @@ import kotlinx.coroutines.sync.withLock
 import retrofit2.HttpException
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.CommentAttachmentTarget
+import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 import top.maimaioo.cnbapp.android.repository.*
 
 data class CommentAttachmentItem(val id: String, val name: String, val progress: Int = 0,
@@ -78,9 +80,11 @@ class CommentAttachmentsViewModel(private val app: CNBApplication, private val t
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                AppDiagnostics.record("comment-attachment", "upload_failed=true", DiagnosticLevel.WARN, error = error)
                 val message = when {
                     error is HttpException && error.code() == 403 -> "没有附件上传权限"
                     error is HttpException && error.code() == 429 -> "上传过于频繁，请稍后重试"
+                    error is HttpException -> "上传失败（HTTP ${error.code()}），请重试"
                     error is IllegalArgumentException -> error.message ?: "附件不可用"
                     else -> "上传失败，请重试"
                 }

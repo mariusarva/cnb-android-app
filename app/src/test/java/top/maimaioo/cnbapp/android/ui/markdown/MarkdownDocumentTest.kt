@@ -51,5 +51,31 @@ class MarkdownDocumentTest {
         assertTrue(parts.filterIsInstance<MarkdownInline.Text>().joinToString("") { it.value }.contains("<script>"))
     }
 
+    @Test
+    fun cnbUploadedImagesWorkAsBlocksAndInsideFormattedParagraphs() {
+        val html = """<img src="/-/imgs/issues/123/image.png?x=1&amp;y=2" class="cnb-md-image__upload" alt="测试图片" />"""
+        val document = MarkdownDocument.parse(html)
+        assertTrue(document.firstChild is HtmlBlock)
+        val expected = MarkdownInline.Image("/-/imgs/issues/123/image.png?x=1&y=2", "测试图片")
+        assertEquals(expected, markdownHtmlInlines((document.firstChild as HtmlBlock).literal)
+            .filterIsInstance<MarkdownInline.Image>().single())
+        val paragraph = MarkdownDocument.parse("**前文** $html 后文").firstChild
+        val inlines = markdownInlines(paragraph)
+        assertEquals(expected, inlines.filterIsInstance<MarkdownInline.Image>().single())
+        assertTrue((inlines.first() as MarkdownInline.Text).style.bold)
+        assertEquals(" 后文", (inlines.last() as MarkdownInline.Text).value)
+    }
+
+    @Test
+    fun cnbFileHtmlLinksRenderWithTheirLabelAndDoNotLeakToFollowingText() {
+        val source = """前文 <a href="/-/files/issues/123/log.txt" download>日志.txt</a> 后文"""
+        val parts = markdownInlines(MarkdownDocument.parse(source).firstChild)
+        assertEquals("/-/files/issues/123/log.txt", parts.filterIsInstance<MarkdownInline.Text>().single { it.value == "日志.txt" }.style.link)
+        assertNull((parts.last() as MarkdownInline.Text).style.link)
+        assertEquals(" 后文", (parts.last() as MarkdownInline.Text).value)
+        assertTrue(markdownHtmlInlines("<script>alert(1)</script><img src='https://example.com/a.png'>")
+            .none { it is MarkdownInline.Image })
+    }
+
     private fun descendants(node: Node): List<Node> = node.children().flatMap { listOf(it) + descendants(it) }
 }

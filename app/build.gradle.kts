@@ -351,6 +351,8 @@ dependencies {
     implementation("org.commonmark:commonmark-ext-gfm-tables:0.22.0")
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.22.0")
     implementation("org.commonmark:commonmark-ext-task-list-items:0.22.0")
+    // 仅解析 CNB 生成的图片/附件 HTML 标签，不使用 WebView 执行 HTML。
+    implementation("org.jsoup:jsoup:1.18.3")
 
     // 安全存储令牌
     implementation("androidx.security:security-crypto:1.1.0-alpha06")

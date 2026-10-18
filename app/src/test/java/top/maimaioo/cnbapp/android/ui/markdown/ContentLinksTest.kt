@@ -6,6 +6,13 @@ import top.maimaioo.cnbapp.android.utils.*
 
 class ContentLinksTest {
     @Test
+    fun cnbEditorImageAndFilePathsUseTheSameRestrictedAuthenticationScope() {
+        assertTrue(isAuthenticatedContentUrl("https://cnb.cool/-/imgs/issues/123/a.png"))
+        assertTrue(isAuthenticatedContentUrl("https://cnb.cool/-/files/issues/123/log.txt"))
+        assertFalse(isAuthenticatedContentUrl("https://storage.example/-/imgs/issues/123/a.png"))
+        assertFalse(isAuthenticatedContentUrl("https://cnb.cool/unrelated/image.png"))
+    }
+    @Test
     fun resolvesCnbAttachmentsAndEncodesFileNames() {
         assertEquals("https://cnb.cool/org/repo/-/assets/test%20image.png",
             resolveContentLink("/org/repo/-/assets/test image.png"))

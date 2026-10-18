@@ -19,5 +19,6 @@ fun isAuthenticatedContentUrl(value: String): Boolean = runCatching {
     val uri = URI(value)
     uri.scheme == "https" && uri.userInfo == null && (uri.port == -1 || uri.port == 443) &&
         (uri.host == "api.cnb.cool" ||
-            (uri.host == "cnb.cool" && uri.path.contains("/-/assets/")))
+            (uri.host == "cnb.cool" && (uri.path.contains("/-/assets/") ||
+                uri.path.startsWith("/-/imgs/") || uri.path.startsWith("/-/files/"))))
 }.getOrDefault(false)

@@ -14,6 +14,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okio.BufferedSink
 import top.maimaioo.cnbapp.android.data.model.CommentAttachmentTarget
 import top.maimaioo.cnbapp.android.utils.resolveContentLink
+import top.maimaioo.cnbapp.android.utils.htmlAttachmentDestination
 
 internal const val MAX_COMMENT_ATTACHMENT_BYTES = 50L * 1024 * 1024
 
@@ -103,6 +104,11 @@ class CommentAttachmentUploader(
 internal fun commentAttachmentMarkdown(name: String, assetLink: String, image: Boolean, repoPath: String): String {
     val value = assetLink.trim()
     require(value.isNotEmpty()) { "附件链接为空" }
+    if (value.startsWith("<")) {
+        val destination = htmlAttachmentDestination(value)
+        require(destination != null && resolveContentLink(destination, repoPath)?.startsWith("https://") == true) { "附件链接无效" }
+        return value
+    }
     // Issue 专用接口有时直接返回完整 Markdown 引用，保留服务端给出的附件标识。
     if ((value.startsWith("![") || value.startsWith("[")) && value.contains("](") && value.endsWith(")")) {
         val destination = value.substringAfter("](").dropLast(1).removeSurrounding("<", ">")

@@ -133,6 +133,36 @@ class CommentAttachmentUploaderTest {
         assertEquals("![a](/org/repo/-/assets/a)", commentAttachmentMarkdown("a", "![a](/org/repo/-/assets/a)", true, "org/repo"))
     }
 
+    @Test
+    fun cnbEditorHtmlReferencesAreKeptAfterUploadingOriginalBytes() = runBlocking {
+        val references = listOf(
+            """<img src="/-/imgs/issues/123/image.png" class="cnb-md-image__upload" />""",
+            """<a href="/-/files/issues/123/log.txt" download="log.txt">log.txt</a>""",
+        )
+        val file = File.createTempFile("attachment-html", ".tmp").apply { writeText("fixture") }
+        try {
+            for (reference in references) {
+                var uploaded = false
+                val repository = repository { _, _ -> Json.encodeToString(
+                    top.maimaioo.cnbapp.android.data.model.IssueAttachmentUpload.serializer(),
+                    top.maimaioo.cnbapp.android.data.model.IssueAttachmentUpload("https://storage.example/upload", reference)) }
+                val client = OkHttpClient.Builder().addInterceptor { chain ->
+                    chain.request().body!!.writeTo(Buffer())
+                    uploaded = true
+                    response(chain.request(), "")
+                }.build()
+                assertEquals(reference, CommentAttachmentUploader(repository, client).upload(
+                    CommentAttachmentTarget("org/repo", 1), file, "fixture", "image/png"))
+                assertTrue(uploaded)
+            }
+        } finally { file.delete() }
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun htmlWithUnsafeImageSourceIsNotInserted() {
+        commentAttachmentMarkdown("a", """<img src="javascript:alert(1)">""", true, "org/repo")
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun emptyDocumentsAreRejected() { copyCommentAttachment(ByteArrayInputStream(byteArrayOf()), ByteArrayOutputStream()) }
 

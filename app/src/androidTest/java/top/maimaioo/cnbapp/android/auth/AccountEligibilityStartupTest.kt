@@ -1266,6 +1266,24 @@ class AccountEligibilityStartupTest {
     }
 
     @Test
+    fun returningFromExternalPickerKeepsTheDetailPageAndCommentDraft() {
+        openCrossRepoPull()
+        composeRule.onNodeWithText("评论").performClick()
+        waitForText("输入评论，@ 提及用户或 NPC")
+        composeRule.onNodeWithText("输入评论，@ 提及用户或 NPC").performTextInput("附件选择前的草稿")
+        repeat(3) {
+            val registrations = fixture.authenticatedRegistrations.size
+            scenario!!.moveToState(Lifecycle.State.CREATED)
+            scenario!!.moveToState(Lifecycle.State.RESUMED)
+            composeRule.waitUntil(timeoutMillis = 5_000L) { fixture.authenticatedRegistrations.size > registrations }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText("附件选择前的草稿").assertIsDisplayed()
+            composeRule.onNodeWithContentDescription("添加附件").assertIsDisplayed()
+            assertEquals(AlphaEligibilityState.Eligible, app.updateRepository.alphaEligibility.value)
+        }
+    }
+
+    @Test
     fun authenticatedAccountWithoutGrantShowsClaimAndDoesNotLoadNpc() {
         authorize("a")
         launchActivity()

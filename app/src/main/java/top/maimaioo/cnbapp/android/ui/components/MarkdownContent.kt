@@ -68,7 +68,7 @@ private fun MarkdownBlock(node: Node, repoPath: String?) {
         }
         is ThematicBreak -> HorizontalDivider()
         is TableBlock -> MarkdownTable(node, repoPath)
-        is HtmlBlock -> Text(node.literal, style = MaterialTheme.typography.bodyMedium)
+        is HtmlBlock -> MarkdownInlineContent(markdownHtmlInlines(node.literal), repoPath)
         is TaskListItemMarker -> Unit
         else -> node.children().forEach { MarkdownBlock(it, repoPath) }
     }
@@ -105,6 +105,11 @@ private fun MarkdownTable(node: TableBlock, repoPath: String?) {
 @Composable
 private fun MarkdownParagraph(node: Node, repoPath: String?, style: TextStyle = MaterialTheme.typography.bodyMedium) {
     val inlines = remember(node) { markdownInlines(node) }
+    MarkdownInlineContent(inlines, repoPath, style)
+}
+
+@Composable
+private fun MarkdownInlineContent(inlines: List<MarkdownInline>, repoPath: String?, style: TextStyle = MaterialTheme.typography.bodyMedium) {
     val context = LocalContext.current
     val linkColor = MaterialTheme.colorScheme.primary
     val codeColor = MaterialTheme.colorScheme.surfaceVariant
