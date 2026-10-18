@@ -434,7 +434,9 @@ data class SetIssueLabelsRequest(val labels: List<String>)
 
 @Serializable
 data class CreateCommentRequest(
-    val body: String
+    val body: String,
+    /** 仅本条评论开启 NPC 工作模式，服务端校验仓库开发者权限。 */
+    @SerialName("work_mode") val workMode: Boolean = false,
 )
 
 @Serializable

@@ -29,6 +29,8 @@ import top.maimaioo.cnbapp.android.ui.comments.CommentRefreshPolicy
 import top.maimaioo.cnbapp.android.ui.comments.COMMENT_PAGE_SIZE
 import top.maimaioo.cnbapp.android.ui.comments.loadCommentPages
 import top.maimaioo.cnbapp.android.ui.comments.mergeCommentSnapshot
+import top.maimaioo.cnbapp.android.ui.comments.commentSubmissionPermissionMessage
+import top.maimaioo.cnbapp.android.ui.comments.SubmittedComment
 import top.maimaioo.cnbapp.android.utils.formatIssueDate
 import top.maimaioo.cnbapp.android.utils.isValidIssueDate
 import top.maimaioo.cnbapp.android.utils.ISSUE_PRIORITIES
@@ -64,6 +66,8 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
     val hasChanges: StateFlow<Boolean> = _hasChanges
     private val _commentSending = MutableStateFlow(false)
     val commentSending: StateFlow<Boolean> = _commentSending
+    private val _submittedComment = MutableStateFlow<SubmittedComment?>(null)
+    val submittedComment: StateFlow<SubmittedComment?> = _submittedComment
     private val _labels = MutableStateFlow<List<Label>>(emptyList())
     val labels: StateFlow<List<Label>> = _labels
     private val _labelsLoading = MutableStateFlow(false)
@@ -299,7 +303,7 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun addComment(repoPath: String, number: Int, body: String, onDone: () -> Unit = {}) {
+    fun addComment(repoPath: String, number: Int, body: String, workMode: Boolean = false) {
         if (body.isBlank() || _commentSending.value || _updating.value) return
         if (remainingCooldownSeconds() > 0L) {
             _commentsError.value = cooldownMessage()
@@ -314,11 +318,12 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
         _commentsError.value = null
         viewModelScope.launch {
             try {
-                val created = repository.createIssueComment(repoPath, number, body)
+                val created = repository.createIssueComment(repoPath, number, body, workMode)
                 if (activeIssueKey == key) {
                     unconfirmedComments += created
                     _comments.value = (_comments.value + created).distinctBy { it.commentIdentity() }
-                    onDone()
+                    _submittedComment.value = SubmittedComment(repoPath, number, body, workMode,
+                        (_submittedComment.value?.id ?: 0L) + 1L)
                     // 发送成功即清稿；后续读取失败只提示刷新失败，避免重复发送评论。
                     loadComments(repoPath, number, afterSending = true)
                 }
@@ -328,7 +333,7 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
                 AppDiagnostics.record("issue", "operation_failed=true source=IssueDetailViewModel", DiagnosticLevel.WARN, error = failure)
                 if (activeIssueKey == key) {
                     observeRateLimit(failure)
-                    _commentsError.value = failureMessage(failure, "发表评论")
+                    _commentsError.value = failureMessage(failure, "发表评论", workMode)
                 }
             } finally {
                 commentSubmissionKey = null
@@ -489,10 +494,11 @@ class IssueDetailViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun cooldownMessage(): String = "请求过于频繁，请等待 ${remainingCooldownSeconds()} 秒后重试"
 
-    private fun failureMessage(failure: Exception, action: String): String = when (failure) {
+    private fun failureMessage(failure: Exception, action: String, workMode: Boolean = false): String = when (failure) {
         is HttpException -> when (failure.code()) {
             401 -> "登录或授权已失效，请重新登录"
             403 -> when (action) {
+                "发表评论" -> commentSubmissionPermissionMessage(workMode)
                 "加载标签" -> "无法读取仓库标签，请检查仓库权限与 repo-notes:r 授权"
                 "加载 Issue", "加载评论" -> "无法读取 Issue，请检查仓库权限与 repo-issue:r 授权"
                 else -> "当前账号或授权没有操作权限，请检查仓库权限与 repo-issue:rw 授权"

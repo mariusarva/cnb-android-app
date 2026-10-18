@@ -370,9 +370,9 @@ class CNBApiRepository(
     suspend fun getIssueComments(repoPath: String, number: Int, page: Int = 1, pageSize: Int = 100): List<Note> =
         withContext(Dispatchers.IO) { api.getIssueComments(repoPath, number, page, pageSize) }
 
-    suspend fun createIssueComment(repoPath: String, number: Int, body: String): Note =
+    suspend fun createIssueComment(repoPath: String, number: Int, body: String, workMode: Boolean = false): Note =
         withContext(Dispatchers.IO) {
-            api.createIssueComment(repoPath, number, CreateCommentRequest(body))
+            api.createIssueComment(repoPath, number, CreateCommentRequest(body, workMode))
         }
 
     suspend fun getLabels(repoPath: String): List<Label> =
@@ -550,9 +550,9 @@ class CNBApiRepository(
         pullRequestGate.execute { api.getPullComments(repoPath, number, page = page, pageSize = pageSize) }
     }
 
-    suspend fun createPullComment(repoPath: String, number: Int, body: String): Note =
+    suspend fun createPullComment(repoPath: String, number: Int, body: String, workMode: Boolean = false): Note =
         withContext(Dispatchers.IO) {
-            pullRequestGate.execute { api.createPullComment(repoPath, number, CreateCommentRequest(body)) }
+            pullRequestGate.execute { api.createPullComment(repoPath, number, CreateCommentRequest(body, workMode)) }
         }
 
     suspend fun getPullCommits(repoPath: String, number: Int, forceRefresh: Boolean = false): List<Commit> =

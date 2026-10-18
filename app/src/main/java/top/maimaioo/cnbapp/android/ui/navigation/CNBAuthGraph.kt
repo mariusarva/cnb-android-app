@@ -50,11 +50,6 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModelFactory
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
-import androidx.lifecycle.ViewModelStore
-import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.HasDefaultViewModelProviderFactory
-import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.viewmodel.MutableCreationExtras
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -71,6 +66,7 @@ import top.maimaioo.cnbapp.android.diagnostics.DiagnosticsContent
 fun CNBAuthGraph(authViewModel: AuthViewModel) {
     val app = LocalContext.current.applicationContext as CNBApplication
     val updateViewModel: UpdateViewModel = viewModel()
+    val accountScope: AccountViewModelScope = viewModel()
     val isLoggedIn by authViewModel.isLoggedIn.collectAsState()
     val accountGeneration by authViewModel.accountGeneration.collectAsState()
     val eligibility by app.updateRepository.alphaEligibility.collectAsState()
@@ -96,18 +92,7 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
     }
     // 账号切换时销毁旧导航与业务 ViewModel；同一账号资格变化由路由守卫即时拦截。
     key(accountGeneration) {
-        val accountOwner = remember {
-            object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
-                override val viewModelStore = ViewModelStore()
-                override val defaultViewModelProviderFactory = ViewModelProvider.AndroidViewModelFactory.getInstance(app)
-                override val defaultViewModelCreationExtras = MutableCreationExtras().apply {
-                    this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY] = app
-                }
-            }
-        }
-        DisposableEffect(accountOwner) {
-            onDispose { accountOwner.viewModelStore.clear() }
-        }
+        val accountOwner = remember(accountScope, accountGeneration) { accountScope.ownerFor(accountGeneration) }
         CompositionLocalProvider(LocalViewModelStoreOwner provides accountOwner) {
             CNBAccountGraph(authViewModel, updateViewModel, targetRoute)
         }

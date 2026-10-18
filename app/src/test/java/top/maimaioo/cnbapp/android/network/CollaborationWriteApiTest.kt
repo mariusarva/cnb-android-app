@@ -83,6 +83,21 @@ class CollaborationWriteApiTest {
     }
 
     @Test
+    fun npcWorkModeUsesTheOfficialCommentFieldForIssuesAndPulls() = runBlocking {
+        val fixture = Fixture { """{"id":7,"body":"@CodeBuddy 请修复"}""" }
+        val repository = CNBApiRepository(fixture.service)
+        val body = "@CodeBuddy 请修复"
+        for (workMode in listOf(true, false)) {
+            repository.createIssueComment("org/team/repo", 31, body, workMode)
+            repository.createPullComment("org/team/repo", 42, body, workMode)
+            val expected = if (workMode) """{"body":"$body","work_mode":true}""" else """{"body":"$body"}"""
+            assertRequest(fixture.requests[fixture.requests.size - 2], "POST",
+                "/org/team/repo/-/issues/31/comments", expected)
+            assertRequest(fixture.requests.last(), "POST", "/org/team/repo/-/pulls/42/comments", expected)
+        }
+    }
+
+    @Test
     fun reservedIssueWritesAreBlockedBeforeNetworkWhileReadAndCommentStillWork() = runBlocking {
         val fixture = Fixture { request ->
             if (request.path.endsWith("/comments")) """{"id":7,"body":"评论"}"""

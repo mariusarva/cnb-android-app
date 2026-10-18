@@ -22,6 +22,7 @@ import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
+import top.maimaioo.cnbapp.android.ui.comments.SubmittedCommentDraftEffect
 import top.maimaioo.cnbapp.android.ui.components.CommentCard
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.data.model.commentIdentity
@@ -66,6 +67,7 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
     val updateError by viewModel.updateError.collectAsState()
     val hasChanges by viewModel.hasChanges.collectAsState()
     val commentSending by viewModel.commentSending.collectAsState()
+    val submittedComment by viewModel.submittedComment.collectAsState()
     val labels by viewModel.labels.collectAsState()
     val labelsLoading by viewModel.labelsLoading.collectAsState()
     val labelsError by viewModel.labelsError.collectAsState()
@@ -112,6 +114,11 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
     var commentText by rememberSaveable(repoPath, number, stateSaver = TextFieldValue.Saver) {
         mutableStateOf(TextFieldValue())
     }
+    var commentWorkMode by rememberSaveable(repoPath, number) { mutableStateOf(false) }
+    SubmittedCommentDraftEffect(repoPath, number, submittedComment, commentText, commentWorkMode) {
+        commentText = TextFieldValue()
+        commentWorkMode = false
+    }
     LaunchedEffect(hasChanges) {
         if (hasChanges) navController.previousBackStackEntry?.savedStateHandle?.set("issue-list-dirty", true)
     }
@@ -155,14 +162,18 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
                 userLookupError = userMentionsState.lookupError,
                 value = commentText,
                 onValueChange = { commentText = it },
+                workMode = commentWorkMode,
+                onWorkModeChange = {
+                    commentWorkMode = it
+                    viewModel.clearCommentsError()
+                },
                 enabled = issue != null && !updating && retryAfterSeconds == 0L,
                 sending = commentSending,
                 onSend = {
                     if (commentText.text.isNotBlank()) {
                         val submittedText = commentText.text
-                        viewModel.addComment(repoPath, number, submittedText) {
-                            if (commentText.text == submittedText) commentText = TextFieldValue()
-                        }
+                        val submittedWorkMode = commentWorkMode
+                        viewModel.addComment(repoPath, number, submittedText, submittedWorkMode)
                     }
                 },
             )

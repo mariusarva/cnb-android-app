@@ -28,6 +28,8 @@ import top.maimaioo.cnbapp.android.ui.comments.CommentRefreshPolicy
 import top.maimaioo.cnbapp.android.ui.comments.COMMENT_PAGE_SIZE
 import top.maimaioo.cnbapp.android.ui.comments.loadCommentPages
 import top.maimaioo.cnbapp.android.ui.comments.mergeCommentSnapshot
+import top.maimaioo.cnbapp.android.ui.comments.commentSubmissionPermissionMessage
+import top.maimaioo.cnbapp.android.ui.comments.SubmittedComment
 
 /**
  * PR 详情 ViewModel。
@@ -71,6 +73,8 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _submittingComment = MutableStateFlow(false)
     val submittingComment: StateFlow<Boolean> = _submittingComment
+    private val _submittedComment = MutableStateFlow<SubmittedComment?>(null)
+    val submittedComment: StateFlow<SubmittedComment?> = _submittedComment
 
     private val _error = MutableStateFlow<String?>(null)
     val error: StateFlow<String?> = _error
@@ -276,7 +280,7 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
         return commentsJob
     }
 
-    fun addComment(repoPath: String, number: Int, body: String, onDone: () -> Unit = {}) {
+    fun addComment(repoPath: String, number: Int, body: String, workMode: Boolean = false) {
         val text = body.trim()
         if (text.isEmpty() || _submittingComment.value) return
         val key = commentKey(repoPath, number)
@@ -286,12 +290,13 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
         _commentSubmissionError.value = null
         viewModelScope.launch {
             try {
-                val created = repository.createPullComment(repoPath, number, text)
+                val created = repository.createPullComment(repoPath, number, text, workMode)
                 if (activeCommentKey == key) {
                     _commentsError.value = null
                     unconfirmedComments += created
                     _comments.value = (_comments.value + created).distinctBy { it.commentIdentity() }
-                    onDone()
+                    _submittedComment.value = SubmittedComment(repoPath, number, body, workMode,
+                        (_submittedComment.value?.id ?: 0L) + 1L)
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -299,7 +304,7 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
                 AppDiagnostics.record("pr-detail", "operation_failed=true source=PullRequestDetailViewModel", DiagnosticLevel.WARN, error = error)
                 if (activeCommentKey == key) {
                     if (error is HttpException && error.code() == 429) commentsRefreshPolicy.requestFailed(error)
-                    _commentSubmissionError.value = error.toCommentFailureMessage(submitting = true)
+                    _commentSubmissionError.value = error.toCommentFailureMessage(submitting = true, workMode = workMode)
                 }
             } finally {
                 _submittingComment.value = false
@@ -360,11 +365,11 @@ class PullRequestDetailViewModel(app: Application) : AndroidViewModel(app) {
         else -> "加载 PR 失败，请检查网络后重试"
     }
 
-    private fun Exception.toCommentFailureMessage(submitting: Boolean): String = when (this) {
+    private fun Exception.toCommentFailureMessage(submitting: Boolean, workMode: Boolean = false): String = when (this) {
         is HttpException -> when (code()) {
             401 -> "登录状态已失效，请重新登录后重试（HTTP 401）"
             403 -> if (submitting) {
-                "当前账号没有发表评论的权限（HTTP 403）"
+                commentSubmissionPermissionMessage(workMode)
             } else {
                 "当前账号没有读取评论的权限（HTTP 403）"
             }

@@ -5,11 +5,17 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.os.SystemClock
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -18,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.performClick
@@ -77,6 +84,7 @@ import top.maimaioo.cnbapp.android.data.model.RepoInfo
 import top.maimaioo.cnbapp.android.data.model.UpdateCheckResponse
 import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.data.model.Issue
+import top.maimaioo.cnbapp.android.data.model.Note
 import top.maimaioo.cnbapp.android.data.model.Group
 import top.maimaioo.cnbapp.android.data.model.Build
 import top.maimaioo.cnbapp.android.data.model.BuildLogsResponse
@@ -84,6 +92,7 @@ import top.maimaioo.cnbapp.android.data.model.BuildStatusResponse
 import top.maimaioo.cnbapp.android.data.local.HomeLayout
 import top.maimaioo.cnbapp.android.data.local.HomePreferences
 import top.maimaioo.cnbapp.android.network.CNBApiService
+import top.maimaioo.cnbapp.android.network.CreateCommentRequest
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.network.UpdateApiService
 import top.maimaioo.cnbapp.android.repository.CNBApiRepository
@@ -137,6 +146,9 @@ class AccountEligibilityStartupTest {
     private val pullCommitRequests = AtomicInteger()
     private val pullQueries = CopyOnWriteArrayList<PullQuery>()
     private val pullDetailPaths = CopyOnWriteArrayList<String>()
+    private val commentWrites = CopyOnWriteArrayList<CommentWrite>()
+    @Volatile private var commentWriteForbidden = false
+    @Volatile private var commentWriteGate: CompletableDeferred<Unit>? = null
 
     @Before
     fun prepareIsolatedApplication() {
@@ -172,6 +184,9 @@ class AccountEligibilityStartupTest {
         pullCommitRequests.set(0)
         pullQueries.clear()
         pullDetailPaths.clear()
+        commentWrites.clear()
+        commentWriteForbidden = false
+        commentWriteGate = null
         fixture = UpdateFixture()
         val cnb = Proxy.newProxyInstance(
             CNBApiService::class.java.classLoader,
@@ -320,6 +335,16 @@ class AccountEligibilityStartupTest {
                         listOf(Issue(number = "7", title = "首页开放 Issue", state = "open", repo = RepoInfo(path = "fixture/app")))
                     } else emptyList<Issue>()
                 }
+                "getIssue" -> Issue(number = "1", title = "开启 Issue 回归", state = "open",
+                    repo = RepoInfo(path = "fixture/upstream"))
+                "createIssueComment", "createPullComment" -> {
+                    checkNotNull(arguments)
+                    val request = arguments[2] as CreateCommentRequest
+                    commentWrites += CommentWrite(method.name, arguments[0] as String, arguments[1] as Int, request)
+                    if (commentWriteForbidden) throw retrofit2.HttpException(Response.error<Any>(403, "denied".toResponseBody()))
+                    commentWriteGate?.let { gate -> runBlocking { gate.await() } }
+                    Note(id = commentWrites.size.toLong(), body = request.body, author = User(username = "fixture-user"))
+                }
                 "getPull" -> {
                     check(crossRepoPullEnabled)
                     checkNotNull(arguments)
@@ -363,6 +388,7 @@ class AccountEligibilityStartupTest {
 
     @After
     fun closeApplication() {
+        commentWriteGate?.complete(Unit)
         scenario?.close()
         scenario = null
         // 等待 Activity 的授权/撤销子任务退出后再恢复 provider，假 token 永不流入生产网络。
@@ -1252,6 +1278,83 @@ class AccountEligibilityStartupTest {
     private data class PullQuery(val repoPath: String, val state: String?, val authors: String?, val assignees: String?,
         val page: Int, val updatedTimeBegin: String?)
 
+    private data class CommentWrite(val method: String, val repoPath: String, val number: Int, val request: CreateCommentRequest)
+
+    @Test
+    fun issueNpcWorkModeSurvivesRecreationAndFailureAndResetsAfterSending() {
+        crossRepoPullEnabled = true
+        fixture.grantedSessions += "account-session-a"
+        authorize("a")
+        launchActivity()
+        waitForText("协作")
+        composeRule.onNodeWithText("协作").performClick()
+        waitForText("开启 Issue 回归")
+        composeRule.onNodeWithText("开启 Issue 回归").performClick()
+        verifyNpcCommentSubmission("createIssueComment", 1)
+    }
+
+    @Test
+    fun pullNpcWorkModeSurvivesTabChangesAndFailureAndResetsAfterSending() {
+        openCrossRepoPull()
+        composeRule.onNodeWithText("评论").performClick()
+        verifyNpcCommentSubmission("createPullComment", 2, switchTabs = true)
+    }
+
+    private fun verifyNpcCommentSubmission(method: String, number: Int, switchTabs: Boolean = false) {
+        waitForText("NPC 替我上班")
+        val body = "@CodeBuddy 请修复测试问题"
+        composeRule.onNodeWithText("NPC 替我上班").assertIsOff().performClick().assertIsOn()
+        composeRule.onNode(hasSetTextAction()).performTextInput(body)
+        if (switchTabs) {
+            composeRule.onNodeWithText("概览").performClick()
+            composeRule.onNodeWithText("评论").performClick()
+        }
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        scenario!!.recreate()
+        waitForText("NPC 替我上班")
+        composeRule.onNodeWithText("NPC 替我上班").assertIsOn()
+        composeRule.onNode(hasSetTextAction()).assert(hasText(body))
+        assertTrue("仅切换选项和恢复页面不能发送评论", commentWrites.isEmpty())
+
+        commentWriteForbidden = true
+        composeRule.onNodeWithContentDescription("发送评论").assertIsEnabled().performClick()
+        composeRule.waitUntil(5_000L) { commentWrites.size == 1 }
+        composeRule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("需要仓库开发者及以上权限", substring = true))
+        composeRule.onNodeWithText("repo-notes:rw", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("NPC 替我上班").assertIsOn()
+        composeRule.onNode(hasSetTextAction()).assert(hasText(body))
+
+        commentWriteForbidden = false
+        val responseGate = CompletableDeferred<Unit>()
+        commentWriteGate = responseGate
+        composeRule.onNodeWithContentDescription("发送评论").assertIsEnabled().performClick()
+        composeRule.waitUntil(5_000L) { commentWrites.size == 2 }
+        scenario!!.recreate()
+        waitForText("NPC 替我上班")
+        composeRule.onNodeWithText("NPC 替我上班").assertIsOn().assertIsNotEnabled()
+        responseGate.complete(Unit)
+        commentWriteGate = null
+        composeRule.waitUntil(5_000L) {
+            composeRule.onNode(hasSetTextAction()).fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text.isEmpty()
+        }
+        composeRule.onNodeWithText("NPC 替我上班").assertIsOff()
+        // 已确认的旧响应不能在重建后清掉下一份相同草稿。
+        composeRule.onNode(hasSetTextAction()).performTextInput(body)
+        composeRule.onNodeWithText("NPC 替我上班").performClick()
+        scenario!!.recreate()
+        waitForText("NPC 替我上班")
+        composeRule.onNode(hasSetTextAction()).assert(hasText(body))
+        composeRule.onNodeWithText("NPC 替我上班").assertIsOn().performClick()
+        composeRule.onNode(hasSetTextAction()).performTextReplacement("普通评论")
+        composeRule.onNodeWithContentDescription("发送评论").assertIsEnabled().performClick()
+        composeRule.waitUntil(5_000L) { commentWrites.size == 3 }
+        assertEquals(listOf(true, true, false), commentWrites.map { it.request.workMode })
+        assertEquals(listOf(body, body, "普通评论"), commentWrites.map { it.request.body })
+        assertTrue(commentWrites.all { it.method == method && it.repoPath == "fixture/upstream" && it.number == number })
+    }
+
     @Test
     fun sameAccountOnNewInstallationRestoresGrantWithoutInvitation() {
         fixture.grantedSessions += "account-session-a"
@@ -1315,6 +1418,7 @@ class AccountEligibilityStartupTest {
         composeRule.onNodeWithText("评论").performClick()
         waitForText("输入评论，@ 提及用户或 NPC")
         composeRule.onNodeWithText("输入评论，@ 提及用户或 NPC").performTextInput("附件选择前的草稿")
+        composeRule.onNodeWithText("NPC 替我上班").performClick()
         repeat(3) {
             val registrations = fixture.authenticatedRegistrations.size
             scenario!!.moveToState(Lifecycle.State.CREATED)
@@ -1323,6 +1427,7 @@ class AccountEligibilityStartupTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithText("附件选择前的草稿").assertIsDisplayed()
             composeRule.onNodeWithContentDescription("添加附件").assertIsDisplayed()
+            composeRule.onNodeWithText("NPC 替我上班").assertIsOn()
             assertEquals(AlphaEligibilityState.Eligible, app.updateRepository.alphaEligibility.value)
         }
     }
