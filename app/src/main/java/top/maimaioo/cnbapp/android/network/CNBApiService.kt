@@ -138,6 +138,16 @@ interface CNBApiService {
         @Path(value = "refWithPath", encoded = true) refWithPath: String
     ): okhttp3.ResponseBody
 
+    /** 二进制必须流式读取，不能使用 text/plain 或经过 UTF-8 转换。 */
+    @Streaming
+    @Headers("Accept: application/octet-stream")
+    @GET("{repo}/-/git/raw/{refWithPath}")
+    suspend fun getRawFileForPreview(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path(value = "refWithPath", encoded = true) refWithPath: String,
+        @Query("max_in_byte") maxBytes: Int,
+    ): okhttp3.ResponseBody
+
     @GET("{repo}/-/git/compare/{baseHead}")
     suspend fun compare(
         @Path(value = "repo", encoded = true) repo: String,

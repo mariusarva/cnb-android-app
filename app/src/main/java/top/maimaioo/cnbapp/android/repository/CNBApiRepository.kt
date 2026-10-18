@@ -259,7 +259,16 @@ class CNBApiRepository(
 
     suspend fun getFilePreview(repoPath: String, ref: String?, path: String): RepositoryFile =
         withContext(Dispatchers.IO) {
-            repositoryFilePreview(path, api.getContentsAtPath(repoPath, path, ref = ref))
+            val response = api.getContentsAtPath(repoPath, path, ref = ref)
+            require(response.size <= MAX_FILE_PREVIEW_BYTES) { "文件超过 20 MB，请在浏览器中查看" }
+            // CNB 的 contents 响应会省略图片等二进制内容；用同一 ref 的 raw 接口补读。
+            if (response.content == null || (response.content.isEmpty() && response.size > 0)) {
+                val selectedRef = ref?.takeIf(String::isNotBlank) ?: getDefaultBranch(repoPath)
+                    ?: error("无法确定文件所在分支")
+                api.getRawFileForPreview(repoPath, "$selectedRef/$path", MAX_FILE_PREVIEW_BYTES).use { body ->
+                    repositoryFilePreview(path, readFilePreviewBytes(body))
+                }
+            } else repositoryFilePreview(path, response)
         }
 
     /** 评论附件权限与 Issue/PR 管理写入开关独立，上传后仍须用户发送评论。 */

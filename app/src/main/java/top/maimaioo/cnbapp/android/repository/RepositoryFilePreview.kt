@@ -3,6 +3,8 @@ package top.maimaioo.cnbapp.android.repository
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.Locale
+import java.io.ByteArrayOutputStream
+import okhttp3.ResponseBody
 import top.maimaioo.cnbapp.android.data.model.ContentResponse
 import top.maimaioo.cnbapp.android.data.model.RepositoryFile
 
@@ -18,6 +20,25 @@ internal fun repositoryFilePreview(path: String, response: ContentResponse): Rep
         response.encoding.isNullOrBlank() || response.encoding.equals("utf-8", ignoreCase = true) -> content.toByteArray(Charsets.UTF_8)
         else -> error("暂不支持此文件编码")
     }
+    return repositoryFilePreview(path, bytes)
+}
+
+/** 即使服务端缺少/误报 Content-Length，也只读取上限内的数据。调用方负责关闭响应。 */
+internal fun readFilePreviewBytes(body: ResponseBody): ByteArray {
+    require(body.contentLength() <= MAX_FILE_PREVIEW_BYTES) { "文件超过 20 MB，请在浏览器中查看" }
+    val input = body.byteStream()
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(32 * 1024)
+    while (true) {
+        val count = input.read(buffer, 0, minOf(buffer.size, MAX_FILE_PREVIEW_BYTES + 1 - output.size()))
+        if (count < 0) break
+        require(output.size() + count <= MAX_FILE_PREVIEW_BYTES) { "文件超过 20 MB，请在浏览器中查看" }
+        output.write(buffer, 0, count)
+    }
+    return output.toByteArray()
+}
+
+internal fun repositoryFilePreview(path: String, bytes: ByteArray): RepositoryFile {
     require(bytes.size <= MAX_FILE_PREVIEW_BYTES) { "文件超过 20 MB，请在浏览器中查看" }
     val extension = path.substringAfterLast('.', "").lowercase(Locale.ROOT)
     val imageHeader = bytes.take(12).map { it.toInt() and 0xff }

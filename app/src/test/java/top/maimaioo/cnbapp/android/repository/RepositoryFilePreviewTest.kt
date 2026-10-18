@@ -3,6 +3,7 @@ package top.maimaioo.cnbapp.android.repository
 import java.util.Base64
 import org.junit.Assert.*
 import org.junit.Test
+import okhttp3.ResponseBody.Companion.toResponseBody
 import top.maimaioo.cnbapp.android.data.model.ContentResponse
 import top.maimaioo.cnbapp.android.data.model.RepositoryFile
 
@@ -27,6 +28,22 @@ class RepositoryFilePreviewTest {
     @Test(expected = IllegalArgumentException::class)
     fun oversizedFilesAreRejectedBeforeAllocatingDecodedImages() {
         repositoryFilePreview("large.png", ContentResponse(content = "", encoding = "base64", size = MAX_FILE_PREVIEW_BYTES + 1L))
+    }
+
+    @Test
+    fun rawStreamKeepsAllBytesAndClosesWithTheResponse() {
+        val bytes = byteArrayOf(0, 0xff.toByte(), 2)
+        bytes.toResponseBody().use { assertArrayEquals(bytes, readFilePreviewBytes(it)) }
+    }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun rawStreamStillEnforcesTheSizeLimitWhenLengthIsUnknown() {
+        val source = okio.Buffer().write(ByteArray(MAX_FILE_PREVIEW_BYTES + 1))
+        object : okhttp3.ResponseBody() {
+            override fun contentType(): okhttp3.MediaType? = null
+            override fun contentLength() = -1L
+            override fun source() = source
+        }.use { readFilePreviewBytes(it) }
     }
 
     private fun response(bytes: ByteArray) = ContentResponse(content = Base64.getEncoder().encodeToString(bytes), encoding = "base64")

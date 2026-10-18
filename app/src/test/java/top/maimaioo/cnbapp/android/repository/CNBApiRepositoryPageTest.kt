@@ -65,6 +65,32 @@ class CNBApiRepositoryPageTest {
     }
 
     @Test
+    fun binaryContentWithoutInlineDataFallsBackToRawAtTheSameRef(): Unit = runBlocking {
+        val requests = CopyOnWriteArrayList<okhttp3.Request>()
+        val bytes = byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0, 0xff.toByte())
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests += request
+            val body = if (request.url.encodedPath.contains("/git/contents/"))
+                """{"type":"blob","size":6,"encoding":"base64"}""".toResponseBody("application/json".toMediaType())
+            else bytes.toResponseBody("image/png".toMediaType())
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("fixture").body(body).build()
+        }.build()
+        val repo = CNBApiRepository(Retrofit.Builder().baseUrl("https://api.cnb.cool/").client(client)
+            .addConverterFactory(Json { ignoreUnknownKeys = true }.asConverterFactory("application/json".toMediaType()))
+            .build().create(CNBApiService::class.java))
+        val ref = "feat/图片 + mobile"
+        val preview = repo.getFilePreview("org/team/repo", ref, "docs/test image.png")
+            as top.maimaioo.cnbapp.android.data.model.RepositoryFile.Image
+        assertArrayEquals(bytes, preview.bytes)
+        assertEquals(ref, requests.first().url.queryParameter("ref"))
+        assertEquals("/org/team/repo/-/git/raw/$ref/docs/test image.png", requests.last().url.encodedPath.let {
+            java.net.URLDecoder.decode(it.replace("+", "%2B"), "UTF-8") })
+        assertEquals("application/octet-stream", requests.last().header("Accept"))
+        assertEquals("20971520", requests.last().url.queryParameter("max_in_byte"))
+    }
+
+    @Test
     fun emptyTreeDoesNotListItselfAsAChild(): Unit = runBlocking {
         val repo = repository { """{"type":"tree","name":"docs","path":"docs","entries":[]}""" }
         assertTrue(repo.getContents("org/repo", "main", "docs").isEmpty())
