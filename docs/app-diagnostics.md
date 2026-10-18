@@ -116,7 +116,7 @@ retrace matching-mapping.txt stacktrace.txt
 
 ```sh
 ANDROID_HOME=/private/tmp/cnb-account-sdk \
-CNB_APP_ID=cnb-android-app CNB_AUTH_SERVICE_BASE_URL=https://auth.example/ \
+CNB_APP_ID=cnb-android-app CNB_APP_SERVICE_BASE_URL=https://auth.example/ \
 ./gradlew clean assembleDebug assembleRelease lintDebug \
   -PCNB_VERSION_NAME=0.1.14-alpha.1 -PCNB_ALPHA_API_DIAGNOSTICS=true \
   --no-build-cache --no-daemon --console=plain

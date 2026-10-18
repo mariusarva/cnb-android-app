@@ -51,7 +51,7 @@ data class OAuthConfig(
             mode = OAuthMode.parse(BuildConfig.CNB_OAUTH_MODE),
             clientId = BuildConfig.CNB_OAUTH_CLIENT_ID,
             webBaseUrl = BuildConfig.CNB_WEB_BASE_URL,
-            authServiceBaseUrl = BuildConfig.CNB_AUTH_SERVICE_BASE_URL,
+            authServiceBaseUrl = BuildConfig.CNB_APP_SERVICE_BASE_URL,
         )
     }
 }

@@ -40,7 +40,8 @@ notes="${CNB_RELEASE_NOTES:-$default_notes}"
 
 command -v curl >/dev/null 2>&1 || { echo "curl is required" >&2; exit 1; }
 command -v jq >/dev/null 2>&1 || { echo "jq is required" >&2; exit 1; }
-: "${AUTHSERVICE_RELEASE_PUBLISH_TOKEN:?AUTHSERVICE_RELEASE_PUBLISH_TOKEN is required for version allocation}"
+. ./.cnb/resolve-app-service-url.sh
+. ./.cnb/resolve-app-service-token.sh
 : "${CNB_APP_ID:?CNB_APP_ID is required}"
 
 source_revision="${CNB_COMMIT:-${CNB_COMMIT_SHA:-}}"
@@ -58,8 +59,7 @@ case "$channel" in
   release) idempotency_key="release:v$release_line" ;;
 esac
 
-: "${CNB_AUTH_SERVICE_BASE_URL:?CNB_AUTH_SERVICE_BASE_URL is required}"
-api_base="$CNB_AUTH_SERVICE_BASE_URL"
+api_base="$CNB_APP_SERVICE_BASE_URL"
 api_base="${api_base%/}"
 request_file="$(mktemp "${TMPDIR:-/tmp}/cnb-version-request.XXXXXX")"
 response_file="$(mktemp "${TMPDIR:-/tmp}/cnb-version-response.XXXXXX")"
@@ -76,32 +76,32 @@ jq -n \
 allocation_status="$(curl --silent --show-error --output "$response_file" \
   --write-out '%{http_code}' \
   --request POST \
-  --header "Authorization: Bearer $AUTHSERVICE_RELEASE_PUBLISH_TOKEN" \
+  --header "Authorization: Bearer $APPSERVICE_RELEASE_PUBLISH_TOKEN" \
   --header 'Content-Type: application/json' \
   --data-binary "@$request_file" \
   "$api_base/internal/admin/apps/$CNB_APP_ID/version-allocations")" || {
-    echo "Auth-Service version allocation request failed" >&2
+    echo "App Service version allocation request failed" >&2
     exit 1
   }
 case "$allocation_status" in
   2*) ;;
-  *) echo "Auth-Service version allocation failed (HTTP $allocation_status)" >&2; exit 1 ;;
+  *) echo "App Service version allocation failed (HTTP $allocation_status)" >&2; exit 1 ;;
 esac
 
 allocation_id="$(jq -er '.allocation_id | strings | select(length >= 20 and length <= 64)' "$response_file")" || {
-  echo "Auth-Service returned an invalid allocation_id" >&2
+  echo "App Service returned an invalid allocation_id" >&2
   exit 1
 }
 allocated_release_line="$(jq -er '.release_line | strings' "$response_file")" || {
-  echo "Auth-Service response has no release_line" >&2
+  echo "App Service response has no release_line" >&2
   exit 1
 }
 allocated_channel="$(jq -er '.channel | strings' "$response_file")" || {
-  echo "Auth-Service response has no channel" >&2
+  echo "App Service response has no channel" >&2
   exit 1
 }
 version_name="$(jq -er '.version_name | strings | select(length > 0 and length <= 128)' "$response_file")" || {
-  echo "Auth-Service returned an invalid version_name" >&2
+  echo "App Service returned an invalid version_name" >&2
   exit 1
 }
 version_code="$(jq -er '
@@ -109,27 +109,27 @@ version_code="$(jq -er '
   | numbers
   | select(. == floor and . > 0 and . <= 2100000000)
 ' "$response_file")" || {
-  echo "Auth-Service returned an invalid version_code" >&2
+  echo "App Service returned an invalid version_code" >&2
   exit 1
 }
 [ "$allocated_release_line" = "$release_line" ] || {
-  echo "Auth-Service allocation release_line does not match the request" >&2
+  echo "App Service allocation release_line does not match the request" >&2
   exit 1
 }
 [ "$allocated_channel" = "$channel" ] || {
-  echo "Auth-Service allocation channel does not match the requested channel" >&2
+  echo "App Service allocation channel does not match the requested channel" >&2
   exit 1
 }
 case "$channel" in
   alpha)
     printf '%s' "$version_name" | grep -Eq "^${allocated_release_line}-alpha\.[1-9][0-9]*$" || {
-      echo "Auth-Service returned a non-standard Alpha version_name" >&2
+      echo "App Service returned a non-standard Alpha version_name" >&2
       exit 1
     }
     ;;
   release)
     [ "$version_name" = "$allocated_release_line" ] || {
-      echo "Auth-Service returned a non-standard Release version_name" >&2
+      echo "App Service returned a non-standard Release version_name" >&2
       exit 1
     }
     ;;

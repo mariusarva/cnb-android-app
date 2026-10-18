@@ -6,7 +6,7 @@ script_dir="$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)"
 test_root="$(mktemp -d "${TMPDIR:-/tmp}/cnb-release-test.XXXXXX")"
 trap 'rm -rf "$test_root"' EXIT HUP INT TERM
 mkdir -p "$test_root/.cnb" "$test_root/bin"
-cp "$script_dir/prepare-release.sh" "$script_dir/release-by-tag.sh" "$test_root/.cnb/"
+cp "$script_dir/prepare-release.sh" "$script_dir/release-by-tag.sh" "$script_dir/resolve-app-service-token.sh" "$script_dir/resolve-app-service-url.sh" "$test_root/.cnb/"
 
 # 所有 HTTP 请求只返回本地 fixture，意外端点直接失败。
 cat > "$test_root/bin/curl" <<'SH'
@@ -35,8 +35,9 @@ cd "$test_root"
 export PATH="$test_root/bin:$PATH"
 export CNB_RELEASE_TEST_DIR="$test_root"
 export CNB_APP_ID=cnb-android-app
+unset APPSERVICE_RELEASE_PUBLISH_TOKEN
 export AUTHSERVICE_RELEASE_PUBLISH_TOKEN=fixture-only
-export CNB_AUTH_SERVICE_BASE_URL=https://auth.example
+export APP_SERVICE_BASE_URL=https://auth.example
 export CNB_API_ENDPOINT=https://api.example
 export CNB_TOKEN=fixture-only
 export CNB_REPO_SLUG=example/repo

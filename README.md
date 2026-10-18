@@ -4,7 +4,7 @@
 
 ## ✨ 功能特性
 
-- 🔐 **CNB 授权登录**：支持 AuthService Broker 与 CNB public client 两种显式 OAuth 2.0 Device Authorization Grant 模式
+- 🔐 **CNB 授权登录**：支持 App Service Broker 与 CNB public client 两种显式 OAuth 2.0 Device Authorization Grant 模式
 - 🏠 **首页**：常用项目钉住、排序、项目卡片/紧凑布局、我的组织；支持账号首页配置同步（需服务端部署，见 [接入说明](docs/home-preferences-sync-client.md)）
 - 📦 **仓库**：列表搜索、可见性筛选、排序与刷新；详情标签按需分页，支持按分支、Tag 或提交浏览代码（[加载与验证说明](docs/repository-pages.md)）
 - 🗂 **Issue**：分配给我和我创建的 Issue（开启/已关闭）、仓库归属、详情与评论，状态、处理人、标签、优先级及起止日期展示（管理编辑待开放）
@@ -30,7 +30,7 @@ app/src/main/java/top/maimaioo/cnbapp/android/
 ├── MainActivity.kt             # 主 Activity，承载导航
 ├── auth/
 │   ├── OAuthManager.kt         # 两套 OAuth provider 的统一门面
-│   ├── BrokerOAuthProvider.kt   # AuthService Broker
+│   ├── BrokerOAuthProvider.kt   # App Service Broker
 │   ├── PublicClientOAuthProvider.kt # CNB public client 直连
 │   └── InstallationIdStore.kt  # 加密保存安装实例 ID
 ├── data/
@@ -54,19 +54,19 @@ app/src/main/java/top/maimaioo/cnbapp/android/
 
 应用支持两套互斥的 OAuth 2.0 Device Authorization Grant（RFC 8628）模式。模式由 `CNB_OAUTH_MODE` 显式选择，网络失败时不会自动切换。
 
-| 对比项 | AuthService Broker | CNB public client 直连 |
+| 对比项 | App Service Broker | CNB public client 直连 |
 |---|---|---|
-| secret 暴露面 | CNB 应用凭据只在 AuthService 服务端 | 不存在 CNB secret；公开 `client_id` 会进入 APK |
+| secret 暴露面 | CNB 应用凭据只在 App Service 服务端 | 不存在 CNB secret；公开 `client_id` 会进入 APK |
 | CNB 登记要求 | 可使用需要服务端认证的 confidential client | 必须明确登记 `token_endpoint_auth_method=none` |
 | 授权状态 | `device_code` 留在 Broker，Android 只拿一次性 `poll_token` | Android 在内存中短暂持有 CNB `device_code` |
-| 离线/弱网 | 需要访问 AuthService；轮询由 Broker 继续对接 CNB | Android 直接访问 CNB，少一层服务但更依赖 CNB 网络 |
-| 服务端依赖 | 依赖 AuthService、Redis、CNB 服务端配置 | 不依赖 AuthService OAuth API |
+| 离线/弱网 | 需要访问 App Service；轮询由 Broker 继续对接 CNB | Android 直接访问 CNB，少一层服务但更依赖 CNB 网络 |
+| 服务端依赖 | 依赖 App Service、SQLite 和 CNB 服务端配置 | 不依赖 App Service OAuth API |
 | token 交付 | Broker 成功 poll 后一次性交付 token | CNB token endpoint 直接交付 token |
-| 限流与撤销 | AuthService 可按 IP、安装实例和应用统一限流，统一 refresh/revoke | 由 CNB endpoint 直接限流和撤销，安装实例不进入 OAuth 请求 |
+| 限流与撤销 | App Service 可按 IP、安装实例和应用统一限流，统一 refresh/revoke | 由 CNB endpoint 直接限流和撤销，安装实例不进入 OAuth 请求 |
 | 伪造 APK 风险 | 公开 header 仍可伪造；真正的设备证明需后续 Keystore/Play Integrity | 公开 `client_id` 本来就可复制，且 device flow 由伪造 APK 直接承担 |
 | 迁移成本 | 需要部署并维护 Broker API | 接入简单，但 CNB 登记变为 none 后才能启用 |
 
-两种模式取得 token 后，普通 CNB Open API 仍由 Android 直接访问 `https://api.cnb.cool`；AuthService 不代理普通 API。Broker 并非单纯“更安全”，核心差异是 `device_code` 是否经过 Broker，以及服务端能否统一限流、撤销和未来的安装实例绑定。
+两种模式取得 token 后，普通 CNB Open API 仍由 Android 直接访问 `https://api.cnb.cool`；App Service 不代理普通 API。Broker 并非单纯“更安全”，核心差异是 `device_code` 是否经过 Broker，以及服务端能否统一限流、撤销和未来的安装实例绑定。
 
 默认模式是 `broker`，因为当前 CNB 应用已验证需要服务端凭据。模式是构建期参数，参数优先级高于同名环境变量；构建出的 APK 只包含被选中的 provider 配置，不在运行时自动切换。
 
@@ -76,8 +76,7 @@ Broker 本地构建：
 ./gradlew assembleDebug \
   -PCNB_APP_ID=cnb-android-app \
   -PCNB_OAUTH_MODE=broker \
-  -PCNB_AUTH_SERVICE_BASE_URL=https://auth.maimaioo.top \
-  -PCNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top
+  -PCNB_APP_SERVICE_BASE_URL=https://app-service.example/
 ```
 
 只有在 CNB 书面确认该应用登记为 public client/`none` 后，才使用 public client 构建。public client 构建统一使用 `CNB_OAUTH_MODE=public_client`：
@@ -87,21 +86,25 @@ Broker 本地构建：
   -PCNB_APP_ID=cnb-android-app \
   -PCNB_OAUTH_MODE=public_client \
   -PCNB_OAUTH_CLIENT_ID=公开的client_id \
-  -PCNB_UPDATE_API_BASE_URL=https://auth.maimaioo.top
+  -PCNB_APP_SERVICE_BASE_URL=https://app-service.example/
 ```
 
 也可以使用环境变量构建：
 
 ```bash
-CNB_APP_ID=cnb-android-app CNB_OAUTH_MODE=broker ./gradlew assembleDebug
-CNB_APP_ID=cnb-android-app CNB_OAUTH_MODE=public_client CNB_OAUTH_CLIENT_ID=公开的client_id ./gradlew assembleDebug
+CNB_APP_ID=cnb-android-app CNB_OAUTH_MODE=broker CNB_APP_SERVICE_BASE_URL=https://app-service.example/ ./gradlew assembleDebug
+CNB_APP_ID=cnb-android-app CNB_OAUTH_MODE=public_client CNB_OAUTH_CLIENT_ID=公开的client_id CNB_APP_SERVICE_BASE_URL=https://app-service.example/ ./gradlew assembleDebug
 ```
 
 `CNB_APP_ID`、`-PCNB_OAUTH_MODE` 和 `-PCNB_OAUTH_CLIENT_ID` 不是 secret；但命令行参数可能出现在本机进程列表或 CI 日志中，CI 优先使用受控环境变量注入。Broker 模式即使构建环境中残留了 `CNB_OAUTH_CLIENT_ID`，Gradle 也会强制将 APK 中的值置空。
 
 public client 模式的 `client_id` 是公开标识，不是 secret；它可以进入 APK，但 Android 永远不发送或猜测任何 CNB secret。Broker 模式的 `CNB_OAUTH_CLIENT_ID` 会被强制置空，Android 不配置、不发送 CNB client_id。任何 CNB secret、Redis 凭据、签名私钥和上传凭据都不能进入 APK、源码、Gradle 配置文件或日志；CI 的 Alpha CD 和 Tag Release CD 所需签名私钥只能通过受控 secret 变量临时注入。
 
-CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP_ID`、`OAUTH_MODE`、`OAUTH_CLIENT_ID`、`AUTH_SERVICE_BASE_URL` 和 `UPDATE_API_BASE_URL`。当前 Android App ID 值仍为 `cnb-android-app`，由流水线注入为 `CNB_APP_ID`，不会在 Android 源码中硬编码。多平台共享配置时可并存 `IOS_APP_ID`、`MACOS_APP_ID` 等字段，Android 只读取 `ANDROID_APP_ID`；区分平台的是配置变量名，不改变 Android App ID 的实际值。Broker 模式必须单独提供 `AUTH_SERVICE_BASE_URL`，它是授权 Broker 地址，不会再默认复用更新服务地址；`BROKER_BASE_URL` 也作为兼容别名支持。public client 模式不需要 Broker 地址。`OAUTH_MODE` 是唯一模式开关，允许值为 `broker` 或 `public_client`；`OAUTH_CLIENT_ID` 只在 `public_client` 模式读取。CD 需要私密变量 `AUTHSERVICE_RELEASE_PUBLISH_TOKEN`（Auth-Service 版本号分配及 Release 元数据写入凭据）。`UPDATE_DOWNLOAD_HOSTS` 可选，用于增加 APK 下载的精确 HTTPS 主机 allowlist；流水线始终包含 CNB 附件主机 `cnb.cool` 和下载存储主机 `asset.cnb.cool`。当前 Alpha 基线 `0.1.15` 由 `.cnb.yml` 同时用于版本分配和 CNB Release 标签。`CNB_TOKEN` 和 `CNB_REPO_SLUG` 用于 CNB Release 查询。各打包 stage 必须先按 `CNB_ENV_STAGE=<stage 名>` + `. ./.cnb/resolve-build-env.sh` 的方式 source 它。**不要在 `.` 后面直接写 `<stage>`**：Debian 的 `/bin/sh` 是 dash，POSIX 不保证 `.` 内建命令支持位置参数，dash 会把 `. ./.cnb/resolve-build-env.sh <stage>` 里的 `<stage>` 静默丢掉（bash 支持，所以本机用 bash 复现不出来），导致签名注入分支整体跳过、流水线在 verify 阶段报 `CNB_SIGNING_CERT_SHA256 is required`。赋值传参不依赖 `.` 的位置参数语义，在 dash 与 bash 下行为一致。最终 APK 由 `.cnb/verify-apk.sh` 检查：Broker 不含 client_id，public client 含公开 client_id，且 App ID 已注入。
+CNB 流水线的受控配置仓库可提供 `ANDROID_APP_ID`（推荐）或 `APP_ID`、`OAUTH_MODE`、`OAUTH_CLIENT_ID`、`APP_SERVICE_BASE_URL`。当前 Android App ID 值仍为 `cnb-android-app`，由流水线注入为 `CNB_APP_ID`，不会在 Android 源码中硬编码。多平台共享配置时可并存 `IOS_APP_ID`、`MACOS_APP_ID` 等字段，Android 只读取 `ANDROID_APP_ID`；区分平台的是配置变量名，不改变 Android App ID 的实际值。
+
+登录、账号会话、首页同步和更新共用 `APP_SERVICE_BASE_URL`，不必再单独配置 `UPDATE_API_BASE_URL`。本地 Gradle 对应 `-PCNB_APP_SERVICE_BASE_URL` 或同名环境变量，也可直接读取 `APP_SERVICE_BASE_URL` 环境变量。新版 APK 和发布脚本只读取统一服务地址，BuildConfig 使用 `CNB_APP_SERVICE_BASE_URL`。旧 `AUTH_SERVICE_BASE_URL`、`BROKER_BASE_URL`、`UPDATE_API_BASE_URL` 及其别名不再作为输入；缺少统一地址会停止构建，不回退任何旧地址。构建与 APK 发布校验均拒绝已停用的旧服务域名。public client 模式不使用 Broker OAuth API。
+
+`OAUTH_MODE` 是唯一模式开关，允许值为 `broker` 或 `public_client`；`OAUTH_CLIENT_ID` 只在 `public_client` 模式读取。CD 需要私密变量 `APPSERVICE_RELEASE_PUBLISH_TOKEN`（App Service 版本号分配及 Release 元数据写入凭据）。`UPDATE_DOWNLOAD_HOSTS` 可选，用于增加 APK 下载的精确 HTTPS 主机 allowlist；流水线始终包含 CNB 附件主机 `cnb.cool` 和下载存储主机 `asset.cnb.cool`。当前 Alpha 基线 `0.1.15` 由 `.cnb.yml` 同时用于版本分配和 CNB Release 标签。`CNB_TOKEN` 和 `CNB_REPO_SLUG` 用于 CNB Release 查询。各打包 stage 必须先按 `CNB_ENV_STAGE=<stage 名>` + `. ./.cnb/resolve-build-env.sh` 的方式 source 它。**不要在 `.` 后面直接写 `<stage>`**：Debian 的 `/bin/sh` 是 dash，POSIX 不保证 `.` 内建命令支持位置参数，dash 会把 `. ./.cnb/resolve-build-env.sh <stage>` 里的 `<stage>` 静默丢掉（bash 支持，所以本机用 bash 复现不出来），导致签名注入分支整体跳过、流水线在 verify 阶段报 `CNB_SIGNING_CERT_SHA256 is required`。赋值传参不依赖 `.` 的位置参数语义，在 dash 与 bash 下行为一致。最终 APK 由 `.cnb/verify-apk.sh` 检查：Broker 不含 client_id，public client 含公开 client_id，且 App ID 已注入。
 
 Alpha CD 和 Tag Release CD 为了支持同包名覆盖安装，必须使用同一套固定签名。以下 5 个变量应放在受控密钥仓库中，由 CNB `imports` 注入；不要把真实值写入 Android 仓库：
 
@@ -138,7 +141,7 @@ keytool -list -v -keystore cnb-stable-signing.jks
 
 如果设备已经安装过其他签名的 `top.maimaioo.cnbapp.android`，即使新旧 APK 都是 Debug，也必须先卸载一次旧版本；之后所有 CD APK 使用上述同一 keystore 即可覆盖安装。若能找回设备当前版本使用的旧私钥，则应优先把旧 keystore 配置为上述固定签名，这样可以避免这次一次性卸载。
 
-共享配置仓库 `env.cnbapp.yml` 示例（只展示变量名和占位值；真实签名变量必须存放在受控密钥仓库，不放入 Android 源码仓库）：
+共享配置引用位置为 [env.cnbapp.yml](https://cnb.cool/wuyin.keji/cnbapp/api-token-key/-/blob/main/env.cnbapp.yml)，Alpha 和正式 Release 流水线共用该文件。以下示例只展示变量名和占位值；真实签名变量必须存放在受控密钥仓库，不放入 Android 源码仓库：
 
 ```yaml
 # Android 客户端
@@ -146,8 +149,7 @@ ANDROID_APP_ID: cnb-android-app
 # IOS_APP_ID: IOS-cnb-ios-app
 # MACOS_APP_ID: MACOS-cnb-macos-app
 OAUTH_MODE: broker
-AUTH_SERVICE_BASE_URL: https://auth.maimaioo.top
-UPDATE_API_BASE_URL: https://auth.maimaioo.top
+APP_SERVICE_BASE_URL: https://app-service.example/
 
 # 只有构建 public_client 版本时才配置公开 client_id；Broker 版本不要配置它。
 # OAUTH_MODE: public_client
@@ -164,18 +166,20 @@ UPDATE_API_BASE_URL: https://auth.maimaioo.top
 # 更新发布参数
 # 可选：增加额外的 APK 下载精确 HTTPS 主机；CNB 必需主机始终保留。
 # UPDATE_DOWNLOAD_HOSTS: downloads.example.com
-# AUTHSERVICE_RELEASE_PUBLISH_TOKEN: <Auth-Service 发布凭据，存为 secret>
+# APPSERVICE_RELEASE_PUBLISH_TOKEN: <App Service 发布凭据，存为 secret>
 
 # 允许本仓库引用；按你的共享仓库权限规则调整。
 allow_slugs:
-  - wuyin.keji/Project/**
+  - wuyin.keji/cnbapp/cnb-android-app
 allow_events:
   - "*"
 allow_images:
   - "*"
 ```
 
-Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLIENT_SECRET`、`client_secret`、TOTP、Broker 固定 token 或其他服务端凭据。`AUTHSERVICE_RELEASE_PUBLISH_TOKEN` 和 Android 签名私钥必须作为受控 secret 注入，不能写入源码或普通配置文件。如果同一个配置仓库还服务于 AuthService，应该为 Android 单独提供只含上述客户端配置和所需签名 secret 的受控 env 文件；AuthService 的 CNB client_id/client_secret 只留在 Auth-Service 的服务端部署环境，不通过本仓库的 `imports` 注入。
+发布凭据主用 `APPSERVICE_RELEASE_PUBLISH_TOKEN`，兼容旧名 `AUTHSERVICE_RELEASE_PUBLISH_TOKEN`。新名或旧名单独配置均可；两者同时配置时必须完全相同，否则版本分配和元数据发布会在发送请求前失败，日志只显示变量名。迁移时沿用原凭据值，保留旧键供历史流水线使用。共享服务地址只配置 `APP_SERVICE_BASE_URL`，新版停止使用旧服务域名，也没有自动回退。推送本次代码前应先在受控配置文件中填入已接入 HTTPS 的新地址；旧提交若仍需重建，旧键可单独保留供历史流水线使用，新代码会忽略它们。已安装的旧版 APK 仍使用编译时地址，因此旧域名应继续直接连接原服务以提供过渡更新；这不表示新版仍支持旧域名。既有 HTTP/JSON/SSE 接口不变。
+
+Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLIENT_SECRET`、`client_secret`、TOTP、Broker 固定 token 或其他服务端凭据。`APPSERVICE_RELEASE_PUBLISH_TOKEN` 和 Android 签名私钥必须作为受控 secret 注入，不能写入源码或普通配置文件。如果同一个配置仓库还服务于 App Service，应该为 Android 单独提供只含上述客户端配置和所需签名 secret 的受控 env 文件；App Service 的 CNB client_id/client_secret 只留在 App Service 的服务端部署环境，不通过本仓库的 `imports` 注入。
 
 若 CI 日志出现模式或配置错误，按顺序排查：
 
@@ -183,7 +187,7 @@ Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLI
 2. **密钥文件是否授权给本仓库引用** —— `env.cnbapp.yml` 没有声明 `allow_slugs` 时，只有密钥仓库的管理员/负责人触发的流水线才有权引用，其他成员触发会静默拿不到变量。建议在密钥文件里显式声明：
    ```yaml
    allow_slugs:
-     - wuyin.keji/Project/**
+     - wuyin.keji/cnbapp/cnb-android-app
    allow_events:
      - push
      - tag_push
@@ -200,9 +204,9 @@ Android 仓库引用的配置文件不得包含 `CNB_CLIENT_SECRET`、`OAUTH_CLI
 2. Broker 流程：
    - 首次使用生成并以 Android 加密存储保存 16-128 字符的随机 `installation_id`；
    - `POST /v1/oauth/cnb/device-authorizations`，发送 JSON `{}`、`X-App-ID: cnb-android-app` 和 `X-Installation-ID`；
-   - 只在内存中保存 AuthService 返回的 `id`、`poll_token`、`user_code`、验证地址和过期信息，不解析或持久化 CNB `device_code`；
+   - 只在内存中保存 App Service 返回的 `id`、`poll_token`、`user_code`、验证地址和过期信息，不解析或持久化 CNB `device_code`；
    - 按 `interval`/`Retry-After` 轮询 `/{id}/poll`，发送 `Authorization: Bearer <poll_token>`；`202` 继续，`200` 一次性取得 token，`403/404/410` 清理会话；
-   - refresh/revoke 只调用 AuthService 的 JSON endpoint，退出登录先清除本地凭据。
+   - refresh/revoke 只调用 App Service 的 JSON endpoint，退出登录先清除本地凭据。
 3. public client 流程：
    - `POST /oauth2/device/auth`、`POST /oauth2/token`、`POST /oauth2/revoke` 只发送公开 `client_id`；
    - `device_code` 只在内存中保留到本次轮询结束，不写入日志、诊断界面或持久化存储；
@@ -252,7 +256,7 @@ NPC 头像缓存在固定的 `filesDir/coil_image_cache` 目录，沿用 48 MiB 
 
 参考实现：CNB 官方 CLI 使用同一类设备授权流程，见 `cnb/skills/cnb-api-generate` 的 `client/lib/login.ts` 与 `client/utils/device-auth.ts`。这只能说明协议形态，不能证明本应用的 `client_id` 已登记为 public/`none`；Android 只有在 CNB 明确确认登记后才允许构建 public client 版本。
 
-OAuth 认证边界：默认 Android 访问 AuthService Broker；只有明确配置 `public_client` 时才直接访问 CNB OAuth。两种模式都使用“申请设备授权 → 打开浏览器 → 轮询令牌 → 加密保存令牌”，且都不需要 Android 回调地址。AuthService 的 CNB secret 只允许由服务端持有。
+OAuth 认证边界：默认 Android 访问 App Service Broker；只有明确配置 `public_client` 时才直接访问 CNB OAuth。两种模式都使用“申请设备授权 → 打开浏览器 → 轮询令牌 → 加密保存令牌”，且都不需要 Android 回调地址。App Service 的 CNB secret 只允许由服务端持有。
 
 微信 SDK 相关源码暂留作后续开发，但未完成服务端身份交换与 CNB 账号绑定；当前应用不注册微信回调 Activity、不显示微信登录入口，也不将微信登录作为可用功能。若后续恢复该能力，微信开放平台登记的 Android 包名应为 `top.maimaioo.cnbapp.android`，并需重新核验发布签名。
 
@@ -260,7 +264,7 @@ Debug 构建包含独立的演示截图页面，页面标有“Debug 功能预�
 
 ### 2. 应用更新服务
 
-更新页位于“我的 → 设置 → 应用更新”，可选 Release 和 Alpha。Alpha 启动顺序为“CNB 登录 → Auth-Service 账号会话 → 安装登记确认账号资格 → 主界面”。服务端确认无资格时才显示邀请码认领；网络、会话恢复或服务暂不支持时显示恢复入口。Release 登记和检查保持匿名。客户端下载前继续校验 HTTPS 下载主机、MIME 类型、文件大小、SHA-256、包名、versionCode 和签名证书，之后交给 Android 系统安装器确认。
+更新页位于“我的 → 设置 → 应用更新”，可选 Release 和 Alpha。Alpha 启动顺序为“CNB 登录 → App Service 账号会话 → 安装登记确认账号资格 → 主界面”。服务端确认无资格时才显示邀请码认领；网络、会话恢复或服务暂不支持时显示恢复入口。Release 登记和检查保持匿名。客户端下载前继续校验 HTTPS 下载主机、MIME 类型、文件大小、SHA-256、包名、versionCode 和签名证书，之后交给 Android 系统安装器确认。
 
 账号资格实现依据共同协议 `cnb-android-app-account-eligibility-contract.md` v1，需具备该协议的后端才能真实联调。OAuth poll 在嵌套 CNB `token` 的同层交付 `account_session`，refresh 在顶层交付；客户端先保存 CNB 凭据与轮换的 refresh token，再处理账号会话结果。两类凭据使用独立加密存储，所有刷新共用协调器。缺少会话字段不能视为账号无资格。
 
@@ -273,7 +277,7 @@ POST /v1/apps/{app_id}/installations
 Content-Type: application/json
 X-App-ID: cnb-android-app
 X-Installation-ID: <本机安装实例 ID>
-Authorization: Bearer <Auth-Service 账号会话，仅 Alpha 登记或认领时使用>
+Authorization: Bearer <App Service 账号会话，仅 Alpha 登记或认领时使用>
 
 {
   "package_name": "top.maimaioo.cnbapp.android",
@@ -293,25 +297,25 @@ X-App-ID: cnb-android-app
 X-Installation-ID: <本机安装实例 ID>
 ```
 
-Alpha 检查添加 `Authorization: Bearer <Auth-Service 账号会话>`；匿名 Release 省略该 header。更新检查不发送邀请码或 CNB token，APK 下载也不携带账号会话。账号资格由有效会话下安装登记的 `eligible_channels` 确认，与是否有新版本或 Alpha 发布记录无关。
+Alpha 检查添加 `Authorization: Bearer <App Service 账号会话>`；匿名 Release 省略该 header。更新检查不发送邀请码或 CNB token，APK 下载也不携带账号会话。账号资格由有效会话下安装登记的 `eligible_channels` 确认，与是否有新版本或 Alpha 发布记录无关。
 
-检查响应继续包含通道、是否有更新、是否必须更新、更新版本和更新说明，以及 APK 的下载地址、大小、MIME 类型、SHA-256 和签名证书指纹。账号会话只发给签发它的 Auth-Service 源，禁止随重定向传递；服务异常和限流不会自动切换通道。实现与验证状态见 [账号资格交付记录](docs/account-eligibility-handoff.md)。
+检查响应继续包含通道、是否有更新、是否必须更新、更新版本和更新说明，以及 APK 的下载地址、大小、MIME 类型、SHA-256 和签名证书指纹。账号会话只发给签发它的 App Service 源，禁止随重定向传递；服务异常和限流不会自动切换通道。实现与验证状态见 [账号资格交付记录](docs/account-eligibility-handoff.md)。
 
-流水线版本规则：除 `main` 外的分支 push 在 Android App 或构建配置文件变更时发布 Alpha；只有指向 `main` 历史中提交的稳定 `vX.Y.Z` tag 才发布正式版本。CNB 的 `tag_push` 规则按 tag 名匹配，不携带创建 tag 时所在分支的信息，因此流水线会在构建前验证 tag 格式和提交是否可从 `main` 到达。当前 Alpha 基线 `0.1.15` 由 `.cnb.yml` 同时用于 Auth-Service 版本分配和 CNB Release 标签。构建前流水线将 release line、通道、Git commit SHA 和幂等键提交给 Auth-Service；服务端返回并负责生成 `versionName` 与全局单调的 `versionCode`。Alpha 版本名为 `0.1.15-alpha.<序号>`，正式版按最终 Tag 确定，可直接以更高版本（例如 `0.2.0`）收尾，无需中途新开 Alpha Tag（需部署支持版本周期收尾的 Auth-Service）。同一 commit 重试会复用原 allocation。CNB 新分支首次 push 无法计算文件差异，可能忽略 `ifModify` 筛选并执行 Alpha 流水线。
+流水线版本规则：除 `main` 外的分支 push 在 Android App 或构建配置文件变更时发布 Alpha；只有指向 `main` 历史中提交的稳定 `vX.Y.Z` tag 才发布正式版本。CNB 的 `tag_push` 规则按 tag 名匹配，不携带创建 tag 时所在分支的信息，因此流水线会在构建前验证 tag 格式和提交是否可从 `main` 到达。当前 Alpha 基线 `0.1.15` 由 `.cnb.yml` 同时用于 App Service 版本分配和 CNB Release 标签。构建前流水线将 release line、通道、Git commit SHA 和幂等键提交给 App Service；服务端返回并负责生成 `versionName` 与全局单调的 `versionCode`。Alpha 版本名为 `0.1.15-alpha.<序号>`，正式版按最终 Tag 确定，可直接以更高版本（例如 `0.2.0`）收尾，无需中途新开 Alpha Tag（需部署支持版本周期收尾的 App Service）。同一 commit 重试会复用原 allocation。CNB 新分支首次 push 无法计算文件差异，可能忽略 `ifModify` 筛选并执行 Alpha 流水线。
 
 App 流水线当前约定的内部接口为：
 
 ```http
 POST /internal/admin/apps/{app_id}/version-allocations
-Authorization: Bearer <AUTHSERVICE_RELEASE_PUBLISH_TOKEN>
+Authorization: Bearer <APPSERVICE_RELEASE_PUBLISH_TOKEN>
 Content-Type: application/json
 
 {"release_line":"0.1.15","channel":"alpha","source_revision":"<commit-sha>","idempotency_key":"alpha:0.1.15:<commit-sha>"}
 ```
 
-Auth-Service 返回的 `allocation_id`、`version_name` 和 `version_code` 会用于构建，并在发布元数据时连同 release line、commit SHA、APK 下载信息、更新说明和证书指纹一并提交。Auth-Service 的 `release_id` 是内部逻辑 ID；CNB Release ID 只用于查询附件。Alpha 构建复用同一个 `v0.1.15-alpha` CNB Release，附件永久保留，Release 描述按 `版本号 + 更新内容` 逐条累积；正式版每个 `vX.Y.Z` tag 建立独立 Release。CNB Release 列表由 `CNB_TOKEN` 按 tag 查询，不需要手工维护 Release ID。
+App Service 返回的 `allocation_id`、`version_name` 和 `version_code` 会用于构建，并在发布元数据时连同 release line、commit SHA、APK 下载信息、更新说明和证书指纹一并提交。App Service 的 `release_id` 是内部逻辑 ID；CNB Release ID 只用于查询附件。Alpha 构建复用同一个 `v0.1.15-alpha` CNB Release，附件永久保留，Release 描述按 `版本号 + 更新内容` 逐条累积；正式版每个 `vX.Y.Z` tag 建立独立 Release。CNB Release 列表由 `CNB_TOKEN` 按 tag 查询，不需要手工维护 Release ID。
 
-正式 Release 的更新内容默认读取 CNB 内置变量 [`CNB_TAG_MESSAGE`](https://docs.cnb.cool/zh/build/build-in-env.html#cnb_tag_message)，即附注 Tag 的消息，保留换行、列表和其他 Markdown，显示在 Release 正文的“更新内容”下，并通过同一份 `.cnb/release-notes.txt` 发布给 Auth-Service，供 App 更新页展示。优先级为显式 `CNB_RELEASE_NOTES` 覆盖 → `CNB_TAG_MESSAGE` → 已有的 `CNB_TAG_RELEASE_DESC` → `CNB_COMMIT_MESSAGE_TITLE`；全部为空时终止发布。创建正式 Tag 时应将完整更新说明写入消息，例如 `git tag -a vX.Y.Z -F /path/to/release-notes.md`。Alpha 继续默认使用提交标题并累积说明。
+正式 Release 的更新内容默认读取 CNB 内置变量 [`CNB_TAG_MESSAGE`](https://docs.cnb.cool/zh/build/build-in-env.html#cnb_tag_message)，即附注 Tag 的消息，保留换行、列表和其他 Markdown，显示在 Release 正文的“更新内容”下，并通过同一份 `.cnb/release-notes.txt` 发布给 App Service，供 App 更新页展示。优先级为显式 `CNB_RELEASE_NOTES` 覆盖 → `CNB_TAG_MESSAGE` → 已有的 `CNB_TAG_RELEASE_DESC` → `CNB_COMMIT_MESSAGE_TITLE`；全部为空时终止发布。创建正式 Tag 时应将完整更新说明写入消息，例如 `git tag -a vX.Y.Z -F /path/to/release-notes.md`。Alpha 继续默认使用提交标题并累积说明。
 
 正式 Release 正文依次展示 `CNB Android App v<实际版本号>`、声明“本软件为第三方开发的非官方客户端，与 CNB 官方无关。”和“更新内容”。版本号使用经过 Tag 校验的版本分配结果，无需在 Tag 消息中手写；标题和声明只用于 Release 正文，App 更新说明继续只包含更新内容。
 
@@ -334,7 +338,7 @@ Auth-Service 返回的 `allocation_id`、`version_name` 和 `version_code` 会�
 
 - Pull Request：仅运行单元测试，不生成 APK；CNB 使用预合并 Commit 验证合并结果。
 - `main` 推送：合并后的主分支运行 CI 单元测试，不自动发布 Debug 或 Release 软件。
-- `main` 以外分支推送：仅在 `app/**` 或 Gradle 构建配置变更时运行单元测试，向 Auth-Service 申请版本，使用受控固定签名构建 Alpha APK，更新 Alpha Release 并上传附件，再发布校验后的更新元数据。
+- `main` 以外分支推送：在 `app/**`、Gradle、流水线配置或发布脚本变更时运行脚本回归和单元测试，向 App Service 申请版本，使用受控固定签名构建 Alpha APK，更新 Alpha Release 并上传附件，再发布校验后的更新元数据。
 - 推送 `vX.Y.Z` Tag：运行单元测试，使用相同固定签名构建正式 Release APK，创建对应 CNB Release、永久上传附件并发布更新元数据。
 - `$: vscode`：使用 `default-code-env` 作为 CNB 云原生开发环境，并提供 VS Code 与 Docker 服务。
 

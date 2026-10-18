@@ -1,3 +1,5 @@
+import java.net.URI
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -94,34 +96,32 @@ val cnbBuildCommit = providers.gradleProperty("CNB_BUILD_COMMIT")
     .orElse("local")
     .get().takeIf { it.matches(Regex("[0-9a-fA-F]{7,64}")) } ?: "local"
 
-val rawCnbUpdateApiBaseUrl = providers.gradleProperty("CNB_UPDATE_API_BASE_URL")
-    .orElse(providers.environmentVariable("CNB_UPDATE_API_BASE_URL"))
-    .getOrElse("https://auth.maimaioo.top/")
-
-val rawCnbAuthServiceBaseUrl = providers.gradleProperty("CNB_AUTH_SERVICE_BASE_URL")
-    .orElse(providers.environmentVariable("CNB_AUTH_SERVICE_BASE_URL"))
+// 新版只接受统一服务地址，不读取旧授权/更新变量，也不回退旧域名。
+val rawCnbAppServiceBaseUrl = providers.gradleProperty("CNB_APP_SERVICE_BASE_URL")
+    .orElse(providers.environmentVariable("CNB_APP_SERVICE_BASE_URL"))
+    .orElse(providers.environmentVariable("APP_SERVICE_BASE_URL"))
     .orNull
     ?.trim()
     ?.takeIf { it.isNotBlank() }
-
-fun String.asHttpsBaseUrl(name: String): String {
-    val value = trim()
-    require(value.startsWith("https://") && value.length > "https://".length) {
-        "$name must use HTTPS"
-    }
-    return value.trimEnd('/') + "/"
+    ?: if (skipBuildConfigValidation) "https://build-cache.invalid/" else throw GradleException(
+        "必须注入 CNB_APP_SERVICE_BASE_URL（共享配置 APP_SERVICE_BASE_URL），新版不再读取旧地址变量",
+    )
+val cnbAppServiceUri = runCatching { URI(rawCnbAppServiceBaseUrl) }.getOrElse {
+    throw GradleException("CNB_APP_SERVICE_BASE_URL 不是有效的 HTTPS 基础地址", it)
 }
-
-val cnbUpdateApiBaseUrl = rawCnbUpdateApiBaseUrl.asHttpsBaseUrl("CNB_UPDATE_API_BASE_URL")
-val cnbAuthServiceBaseUrl = when {
-    rawCnbAuthServiceBaseUrl != null ->
-        rawCnbAuthServiceBaseUrl.asHttpsBaseUrl("CNB_AUTH_SERVICE_BASE_URL")
-    cnbOAuthMode == "broker" && !skipBuildConfigValidation ->
-        throw GradleException(
-            "Broker 模式必须注入 CNB_AUTH_SERVICE_BASE_URL（共享配置仓库中的 AUTH_SERVICE_BASE_URL）",
-        )
-    else -> cnbUpdateApiBaseUrl
+require(cnbAppServiceUri.scheme == "https" &&
+    !cnbAppServiceUri.host.isNullOrBlank() && cnbAppServiceUri.rawUserInfo == null &&
+    cnbAppServiceUri.rawQuery == null && cnbAppServiceUri.rawFragment == null
+) {
+    "CNB_APP_SERVICE_BASE_URL 必须是不含凭据、查询或片段的 HTTPS 基础地址"
 }
+require(cnbAppServiceUri.host.lowercase().trimEnd('.') != "auth.maimaioo.top") {
+    "CNB_APP_SERVICE_BASE_URL 使用了已停用的旧域名，请改用新服务域名"
+}
+require(skipBuildConfigValidation || cnbAppServiceUri.host.lowercase() != "build-cache.invalid") {
+    "CNB_APP_SERVICE_BASE_URL 不能使用依赖预热占位地址"
+}
+val cnbAppServiceBaseUrl = rawCnbAppServiceBaseUrl.trimEnd('/') + "/"
 
 // CI 的 Debug 和 Release 共用受控密钥仓库注入的固定签名，保证同包名 APK 可以覆盖安装。
 // 本地开发未配置这些变量时，Debug 使用 Android 默认 debug keystore，Release 保持未签名；
@@ -248,8 +248,7 @@ android {
         buildConfigField("String", "WECHAT_APP_ID", "\"${project.findProperty("WECHAT_APP_ID") ?: "YOUR_WECHAT_APP_ID"}\"")
         buildConfigField("String", "CNB_API_BASE_URL", "\"https://api.cnb.cool/\"")
         buildConfigField("String", "CNB_WEB_BASE_URL", "\"https://cnb.cool\"")
-        buildConfigField("String", "CNB_AUTH_SERVICE_BASE_URL", cnbAuthServiceBaseUrl.asBuildConfigString())
-        buildConfigField("String", "CNB_UPDATE_API_BASE_URL", cnbUpdateApiBaseUrl.asBuildConfigString())
+        buildConfigField("String", "CNB_APP_SERVICE_BASE_URL", cnbAppServiceBaseUrl.asBuildConfigString())
         buildConfigField(
             "boolean",
             "CNB_ALPHA_API_DIAGNOSTICS",
