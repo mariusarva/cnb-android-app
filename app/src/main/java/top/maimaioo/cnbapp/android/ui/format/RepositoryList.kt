@@ -37,7 +37,7 @@ fun filterRepositories(
         RepositorySort.NAME -> filtered.sortedWith(byName)
         RepositorySort.STARS -> filtered.sortedWith(compareByDescending<Repo> { it.star_count }.then(byName))
         RepositorySort.RECENT -> filtered.sortedWith(compareByDescending<Repo> {
-            parseCnbTimestamp(it.last_activity ?: it.updated_at ?: it.created_at)?.time ?: Long.MIN_VALUE
+            parseCnbTimestamp(it.displayUpdatedAt)?.time ?: Long.MIN_VALUE
         }.then(byName))
     }
 }

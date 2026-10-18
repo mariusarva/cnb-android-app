@@ -932,13 +932,14 @@ internal fun mergeRepos(primary: List<Repo>, secondary: List<Repo>): List<Repo> 
             ?: repo.path.ifBlank { repo.name }
         if (key.isNotBlank()) {
             val existing = result[key]
-            result[key] = if (existing != null && existing.forkedFromRepo?.path.isNullOrBlank() &&
-                !repo.forkedFromRepo?.path.isNullOrBlank()
-            ) {
-                existing.copy(forkedFromRepo = repo.forkedFromRepo)
-            } else {
-                existing ?: repo
-            }
+            val preferred = existing ?: repo
+            val latestCodeUpdate = listOfNotNull(existing?.lastUpdatedAt, repo.lastUpdatedAt)
+                .mapNotNull { value -> top.maimaioo.cnbapp.android.utils.parseCnbTimestamp(value)?.let { value to it.time } }
+                .maxByOrNull { it.second }?.first
+            result[key] = preferred.copy(
+                forkedFromRepo = preferred.forkedFromRepo?.takeIf { !it.path.isBlank() } ?: repo.forkedFromRepo,
+                lastUpdatedAt = latestCodeUpdate,
+            )
         }
     }
     return result.values.toList()

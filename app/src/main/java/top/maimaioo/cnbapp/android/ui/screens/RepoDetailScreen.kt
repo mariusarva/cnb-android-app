@@ -293,7 +293,7 @@ private fun RepositoryInformation(repo: Repo, loading: Boolean, error: String?, 
                     }
                     repo.license?.takeIf(String::isNotBlank)?.let { Text("许可证：$it") }
                     formatBuildTimestamp(repo.created_at, timeZone)?.let { Text("创建于 $it", style = MaterialTheme.typography.bodySmall) }
-                    formatBuildTimestamp(repo.last_activity ?: repo.updated_at, timeZone)?.let { Text("更新于 $it", style = MaterialTheme.typography.bodySmall) }
+                    formatBuildTimestamp(repo.displayUpdatedAt, timeZone)?.let { Text("更新于 $it", style = MaterialTheme.typography.bodySmall) }
                 }
             }
         }

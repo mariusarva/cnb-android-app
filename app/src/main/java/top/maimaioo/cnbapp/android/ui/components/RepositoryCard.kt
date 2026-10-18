@@ -41,7 +41,7 @@ fun RepoCard(repo: Repo, isPinned: Boolean? = null, pinEnabled: Boolean = true,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 }
             }
-            formatBuildTimestamp(repo.last_activity ?: repo.updated_at, timeZone)?.let {
+            formatBuildTimestamp(repo.displayUpdatedAt, timeZone)?.let {
                 Text("更新于 $it", style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
