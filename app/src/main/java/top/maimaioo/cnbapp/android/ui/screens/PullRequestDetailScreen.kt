@@ -1,5 +1,6 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import top.maimaioo.cnbapp.android.ui.components.MarkdownContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -214,6 +215,7 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
                 1 -> PRCommits(commits)
                 2 -> PRFiles(files)
                 PR_COMMENTS_TAB_INDEX -> PRComments(
+                    repoPath = repoPath,
                     comments = comments,
                     npcEntries = npcState.entries,
                     loading = commentsLoading,
@@ -237,6 +239,7 @@ private const val PR_COMMENTS_TAB_INDEX = 3
 
 @Composable
 private fun PRComments(
+    repoPath: String,
     comments: List<Note>,
     npcEntries: List<NpcRepositoryEntry>,
     loading: Boolean,
@@ -294,7 +297,7 @@ private fun PRComments(
         }
 
         items(comments, key = { it.commentIdentity() }) { note ->
-            CommentCard(note, timeZone, npcEntries, onOpenBuild)
+            CommentCard(note, timeZone, npcEntries, repoPath, onOpenBuild)
         }
     }
 }
@@ -331,7 +334,7 @@ private fun PROverview(
                         val description = p.description ?: p.body
                         if (!description.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(12.dp))
-                            Text(description, fontSize = 14.sp)
+                            MarkdownContent(description, repoPath = p.repo?.path)
                         }
                         Spacer(modifier = Modifier.height(12.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {

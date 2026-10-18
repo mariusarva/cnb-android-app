@@ -34,6 +34,7 @@ fun CommentCard(
     note: Note,
     timeZone: TimeZone = TimeZone.getDefault(),
     npcEntries: List<NpcRepositoryEntry> = emptyList(),
+    repoPath: String? = null,
     onOpenBuild: ((CnbBuildTarget) -> Unit)? = null,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -44,7 +45,7 @@ fun CommentCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
-            Text(note.body.orEmpty(), fontSize = 14.sp)
+            MarkdownContent(note.body.orEmpty(), repoPath = repoPath)
             note.npcStatuses.forEach { group ->
                 Spacer(Modifier.height(8.dp))
                 NpcCommentStatus(group, npcEntries, onOpenBuild)

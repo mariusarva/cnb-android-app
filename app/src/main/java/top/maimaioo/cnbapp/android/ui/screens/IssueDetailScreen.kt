@@ -1,5 +1,6 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import top.maimaioo.cnbapp.android.ui.components.MarkdownContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -214,7 +215,7 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
                             val description = i.description ?: i.body
                             if (!description.isNullOrBlank()) {
                                 Spacer(modifier = Modifier.height(12.dp))
-                                Text(description, fontSize = 14.sp)
+                                MarkdownContent(description, repoPath = repoPath)
                             }
                         }
                     }
@@ -271,7 +272,7 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
             }
 
             items(comments, key = { it.commentIdentity() }) { note ->
-                CommentCard(note, timeZone, npcState.entries) { target ->
+                CommentCard(note, timeZone, npcState.entries, repoPath) { target ->
                     navController.navigate(Routes.buildDetail(target.repoPath, target.sn)) {
                         launchSingleTop = true
                     }

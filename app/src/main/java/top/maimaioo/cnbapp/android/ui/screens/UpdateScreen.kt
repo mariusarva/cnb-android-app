@@ -1,5 +1,6 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import top.maimaioo.cnbapp.android.ui.components.MarkdownContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -164,7 +165,7 @@ fun UpdateScreen(
                             Spacer(modifier = Modifier.height(8.dp))
                             Text("更新内容", style = MaterialTheme.typography.titleSmall)
                             Spacer(modifier = Modifier.height(4.dp))
-                            Text(update.releaseNotes)
+                            MarkdownContent(update.releaseNotes)
                         }
 
                         Spacer(modifier = Modifier.height(12.dp))
