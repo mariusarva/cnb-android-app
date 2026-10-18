@@ -257,6 +257,11 @@ class CNBApiRepository(
             }
         }
 
+    suspend fun getFilePreview(repoPath: String, ref: String?, path: String): RepositoryFile =
+        withContext(Dispatchers.IO) {
+            repositoryFilePreview(path, api.getContentsAtPath(repoPath, path, ref = ref))
+        }
+
     suspend fun getIssues(repoPath: String, state: String? = null, page: Int = 1, pageSize: Int = 20, forceRefresh: Boolean = false): List<Issue> =
         withContext(Dispatchers.IO) {
             loadRepositoryPage(issuePages, RepositoryPageKey(repoPath, page, pageSize, state), forceRefresh) {
@@ -934,7 +939,9 @@ internal fun pullRequestRepositoryPaths(repos: List<Repo>): List<String> {
         .toList()
 }
 
-internal fun decodeBase64Utf8(value: String): String {
+internal fun decodeBase64Utf8(value: String): String = decodeBase64Bytes(value).toString(Charsets.UTF_8)
+
+internal fun decodeBase64Bytes(value: String): ByteArray {
     val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     val normalized = value.filterNot(Char::isWhitespace)
     val bytes = ByteArray((normalized.length * 3) / 4 + 3)
@@ -959,7 +966,7 @@ internal fun decodeBase64Utf8(value: String): String {
         }
     }
 
-    return bytes.copyOf(byteCount).toString(Charsets.UTF_8)
+    return bytes.copyOf(byteCount)
 }
 
 /** 局部接口失败可降级，但取消必须传递到所有在途请求。 */

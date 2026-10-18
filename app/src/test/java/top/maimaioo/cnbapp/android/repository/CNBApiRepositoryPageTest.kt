@@ -49,6 +49,22 @@ class CNBApiRepositoryPageTest {
     }
 
     @Test
+    fun imageRequestsKeepBranchNamesAndRawBytes(): Unit = runBlocking {
+        val requests = CopyOnWriteArrayList<HttpUrl>()
+        val repo = repository {
+            requests += it
+            """{"type":"blob","content":"iVBORwD/","encoding":"base64"}"""
+        }
+        for (ref in listOf("feat/图片 + mobile", "release/stable")) {
+            val preview = repo.getFilePreview("org/team/repo", ref, "docs/test image.png")
+                as top.maimaioo.cnbapp.android.data.model.RepositoryFile.Image
+            assertArrayEquals(byteArrayOf(0x89.toByte(), 0x50, 0x4e, 0x47, 0, 0xff.toByte()), preview.bytes)
+        }
+        assertEquals(listOf("feat/图片 + mobile", "release/stable"), requests.map { it.queryParameter("ref") })
+        assertTrue(requests.all { it.encodedPath.endsWith("/docs/test%20image.png") })
+    }
+
+    @Test
     fun emptyTreeDoesNotListItselfAsAChild(): Unit = runBlocking {
         val repo = repository { """{"type":"tree","name":"docs","path":"docs","entries":[]}""" }
         assertTrue(repo.getContents("org/repo", "main", "docs").isEmpty())
