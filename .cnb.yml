@@ -1,6 +1,6 @@
 # Android CI/CD. Non-main branch pushes publish Alpha when Android app/build files change; main-reachable vX.Y.Z tags publish Release.
 # APKs go to Release; matching R8 mappings go to commit/build attachments with ttl=0.
-# The shared CNB env file must provide app/OAuth/signing config and
+# The shared CNB env file must provide APP_SERVICE_BASE_URL, app/OAuth/signing config and
 # APPSERVICE_RELEASE_PUBLISH_TOKEN (legacy AUTHSERVICE_RELEASE_PUBLISH_TOKEN)
 # for trusted CD events. UPDATE_DOWNLOAD_HOSTS
 # can add exact APK download hosts to the required cnb.cool and asset.cnb.cool hosts.
@@ -47,6 +47,7 @@ main:
           script: |
             sh ./.cnb/tests/prepare-release-test.sh || exit $?
             sh ./.cnb/tests/app-service-publish-test.sh || exit $?
+            sh ./.cnb/tests/build-env-test.sh || exit $?
             CNB_SKIP_BUILD_CONFIG_VALIDATION=true
             CNB_SKIP_OAUTH_CLIENT_ID_CHECK=true
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
@@ -89,6 +90,7 @@ main:
           script: |
             sh ./.cnb/tests/prepare-release-test.sh || exit $?
             sh ./.cnb/tests/app-service-publish-test.sh || exit $?
+            sh ./.cnb/tests/build-env-test.sh || exit $?
             CNB_SKIP_BUILD_CONFIG_VALIDATION=true
             CNB_SKIP_OAUTH_CLIENT_ID_CHECK=true
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
@@ -154,6 +156,7 @@ $:
           script: |
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
             sh ./.cnb/tests/app-service-publish-test.sh || exit $?
+            sh ./.cnb/tests/build-env-test.sh || exit $?
             CNB_ENV_STAGE=alpha-unit-tests
             . ./.cnb/resolve-build-env.sh
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace
@@ -273,6 +276,7 @@ $:
             cd "${CNB_BUILD_WORKSPACE:-/workspace}"
             sh ./.cnb/tests/prepare-release-test.sh || exit $?
             sh ./.cnb/tests/app-service-publish-test.sh || exit $?
+            sh ./.cnb/tests/build-env-test.sh || exit $?
             CNB_ENV_STAGE=release-unit-tests
             . ./.cnb/resolve-build-env.sh
             ./.cnb/run-with-log-upload.sh ./gradlew testDebugUnitTest --no-daemon --stacktrace

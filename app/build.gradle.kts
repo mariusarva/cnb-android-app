@@ -94,11 +94,19 @@ val cnbBuildCommit = providers.gradleProperty("CNB_BUILD_COMMIT")
     .orElse("local")
     .get().takeIf { it.matches(Regex("[0-9a-fA-F]{7,64}")) } ?: "local"
 
-val rawCnbUpdateApiBaseUrl = providers.gradleProperty("CNB_UPDATE_API_BASE_URL")
+// 统一配置优先供登录、同步和更新使用；旧构建参数继续兼容。
+val rawCnbAppServiceBaseUrl = providers.gradleProperty("CNB_APP_SERVICE_BASE_URL")
+    .orElse(providers.environmentVariable("CNB_APP_SERVICE_BASE_URL"))
+    .orElse(providers.environmentVariable("APP_SERVICE_BASE_URL"))
+    .orNull
+    ?.trim()
+    ?.takeIf { it.isNotBlank() }
+
+val rawCnbUpdateApiBaseUrl = rawCnbAppServiceBaseUrl ?: providers.gradleProperty("CNB_UPDATE_API_BASE_URL")
     .orElse(providers.environmentVariable("CNB_UPDATE_API_BASE_URL"))
     .getOrElse("https://auth.maimaioo.top/")
 
-val rawCnbAuthServiceBaseUrl = providers.gradleProperty("CNB_AUTH_SERVICE_BASE_URL")
+val rawCnbAuthServiceBaseUrl = rawCnbAppServiceBaseUrl ?: providers.gradleProperty("CNB_AUTH_SERVICE_BASE_URL")
     .orElse(providers.environmentVariable("CNB_AUTH_SERVICE_BASE_URL"))
     .orNull
     ?.trim()
@@ -118,7 +126,7 @@ val cnbAuthServiceBaseUrl = when {
         rawCnbAuthServiceBaseUrl.asHttpsBaseUrl("CNB_AUTH_SERVICE_BASE_URL")
     cnbOAuthMode == "broker" && !skipBuildConfigValidation ->
         throw GradleException(
-            "Broker 模式必须注入 CNB_AUTH_SERVICE_BASE_URL（共享配置仓库中的 AUTH_SERVICE_BASE_URL）",
+            "Broker 模式必须注入 CNB_APP_SERVICE_BASE_URL（共享配置 APP_SERVICE_BASE_URL；兼容 CNB_AUTH_SERVICE_BASE_URL）",
         )
     else -> cnbUpdateApiBaseUrl
 }

@@ -158,7 +158,7 @@
 
 ## App Service 对接兼容
 
-- 后端产品名称使用 App Service。`CNB_AUTH_SERVICE_BASE_URL`、共享配置 `AUTH_SERVICE_BASE_URL`、地址值和既有 HTTP/JSON/SSE 协议继续沿用，不随产品改名替换。
+- 后端产品名称使用 App Service。共享配置统一使用 `APP_SERVICE_BASE_URL`，本地 Gradle 使用 `CNB_APP_SERVICE_BASE_URL`；登录、账号会话、首页同步、更新及 CI 发布共用该地址。统一地址优先于旧配置，映射到现有内部 `CNB_AUTH_SERVICE_BASE_URL` / `CNB_UPDATE_API_BASE_URL` 字段。缺少统一地址时兼容旧授权/更新变量及别名，并保留原有校验；不要全局替换内部协议名称或自动迁移域名，既有 HTTP/JSON/SSE 协议保持兼容。
 - 发布凭据主用 `APPSERVICE_RELEASE_PUBLISH_TOKEN`，兼容旧名 `AUTHSERVICE_RELEASE_PUBLISH_TOKEN`。版本分配与元数据发布共用 `.cnb/resolve-app-service-token.sh`，新旧有效值冲突时必须在发送请求前失败，错误只显示变量名。
 - 发布凭据只供受控 CI 使用，不写入 BuildConfig、APK、源码或日志；改配置键名时沿用原值，真实密钥配置和轮换另行处理。
-- 修改发布脚本或凭据解析时运行 `.cnb/tests/prepare-release-test.sh` 和 `.cnb/tests/app-service-publish-test.sh`。离线 fixture 验证不能写成真实服务发布或真机验证。
+- 修改发布脚本、凭据或服务地址解析时运行 `.cnb/tests/prepare-release-test.sh`、`.cnb/tests/app-service-publish-test.sh` 和 `.cnb/tests/build-env-test.sh`。离线 fixture 验证不能写成真实服务发布或真机验证。

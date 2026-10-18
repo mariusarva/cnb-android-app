@@ -4,7 +4,7 @@
 #
 # 背景：共享配置仓库 env.cnbapp.yml 通过 imports 注入的变量可以是
 # ANDROID_APP_ID（多平台共享配置的推荐命名）或 APP_ID、
-# OAUTH_MODE、OAUTH_CLIENT_ID 与 UPDATE_API_BASE_URL；Gradle 侧约定读 CNB_*。
+# OAUTH_MODE、OAUTH_CLIENT_ID 与 APP_SERVICE_BASE_URL；Gradle 侧约定读 CNB_*。
 # 这里做一次显式映射，并保证：
 #   - 解析脚本自己必须真的被 source 到（不要再用 `VAR=$(fn ...)` 子 shell，
 #     子 shell 里 export 不会传回父 shell —— 之前 cd-debug-build 就是这么被坑的）
@@ -144,28 +144,45 @@ case "$CNB_OAUTH_MODE" in
     ;;
 esac
 
-CNB_UPDATE_API_BASE_URL="$(_CNB_resolve_var \
-  UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
-  echo "$CNB_ENV_STAGE: 未找到 UPDATE_API_BASE_URL" >&2
-  echo "$CNB_ENV_STAGE: 已尝试 UPDATE_API_BASE_URL / CNB_UPDATE_API_BASE_URL / APP_UPDATE_API_BASE_URL" >&2
-  echo "$CNB_ENV_STAGE: 当前可见变量名：" >&2
-  _CNB_dump_env_names
-  exit 1
-}
-
-CNB_AUTH_SERVICE_BASE_URL="$(_CNB_resolve_var \
-  AUTH_SERVICE_BASE_URL BROKER_BASE_URL \
-  CNB_AUTH_SERVICE_BASE_URL CNB_BROKER_BASE_URL \
-  APP_AUTH_SERVICE_BASE_URL APP_BROKER_BASE_URL)" || {
-  if [ "$CNB_OAUTH_MODE" = "broker" ]; then
-    echo "$CNB_ENV_STAGE: Broker 模式未找到 AUTH_SERVICE_BASE_URL" >&2
-    echo "$CNB_ENV_STAGE: 已尝试 AUTH_SERVICE_BASE_URL / BROKER_BASE_URL 及其 CNB_/APP_ 别名" >&2
+# 新配置只需一个 App Service 地址；现有内部字段继续供 APK 和发布脚本使用。
+# 新变量优先，避免迁移期间残留的旧变量把登录、同步和更新拆到不同服务。
+CNB_APP_SERVICE_BASE_URL="$(_CNB_resolve_var \
+  APP_SERVICE_BASE_URL CNB_APP_SERVICE_BASE_URL)" || CNB_APP_SERVICE_BASE_URL=""
+if [ -n "$CNB_APP_SERVICE_BASE_URL" ]; then
+  case "$CNB_APP_SERVICE_BASE_URL" in
+    https://?*) ;;
+    *)
+      echo "$CNB_ENV_STAGE: APP_SERVICE_BASE_URL 必须使用 HTTPS" >&2
+      exit 1
+      ;;
+  esac
+  CNB_APP_SERVICE_BASE_URL="${CNB_APP_SERVICE_BASE_URL%/}/"
+  CNB_AUTH_SERVICE_BASE_URL="$CNB_APP_SERVICE_BASE_URL"
+  CNB_UPDATE_API_BASE_URL="$CNB_APP_SERVICE_BASE_URL"
+else
+  CNB_UPDATE_API_BASE_URL="$(_CNB_resolve_var \
+    UPDATE_API_BASE_URL CNB_UPDATE_API_BASE_URL APP_UPDATE_API_BASE_URL)" || {
+    echo "$CNB_ENV_STAGE: 未找到 APP_SERVICE_BASE_URL（兼容 UPDATE_API_BASE_URL）" >&2
+    echo "$CNB_ENV_STAGE: 已尝试 UPDATE_API_BASE_URL / CNB_UPDATE_API_BASE_URL / APP_UPDATE_API_BASE_URL" >&2
     echo "$CNB_ENV_STAGE: 当前可见变量名：" >&2
     _CNB_dump_env_names
     exit 1
-  fi
-  CNB_AUTH_SERVICE_BASE_URL="$CNB_UPDATE_API_BASE_URL"
-}
+  }
+
+  CNB_AUTH_SERVICE_BASE_URL="$(_CNB_resolve_var \
+    AUTH_SERVICE_BASE_URL BROKER_BASE_URL \
+    CNB_AUTH_SERVICE_BASE_URL CNB_BROKER_BASE_URL \
+    APP_AUTH_SERVICE_BASE_URL APP_BROKER_BASE_URL)" || {
+    if [ "$CNB_OAUTH_MODE" = "broker" ]; then
+      echo "$CNB_ENV_STAGE: Broker 模式未找到 APP_SERVICE_BASE_URL（兼容 AUTH_SERVICE_BASE_URL）" >&2
+      echo "$CNB_ENV_STAGE: 已尝试 AUTH_SERVICE_BASE_URL / BROKER_BASE_URL 及其 CNB_/APP_ 别名" >&2
+      echo "$CNB_ENV_STAGE: 当前可见变量名：" >&2
+      _CNB_dump_env_names
+      exit 1
+    fi
+    CNB_AUTH_SERVICE_BASE_URL="$CNB_UPDATE_API_BASE_URL"
+  }
+fi
 
 case "$CNB_UPDATE_API_BASE_URL" in
   https://?*) ;;
@@ -418,6 +435,7 @@ export CNB_ENV_STAGE
 export CNB_OAUTH_MODE
 export CNB_OAUTH_CLIENT_ID
 export CNB_APP_ID
+export CNB_APP_SERVICE_BASE_URL
 export CNB_UPDATE_API_BASE_URL
 export CNB_UPDATE_DOWNLOAD_HOSTS
 export CNB_AUTH_SERVICE_BASE_URL
