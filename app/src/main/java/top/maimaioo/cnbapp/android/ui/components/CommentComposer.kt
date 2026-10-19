@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -38,6 +39,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -53,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import top.maimaioo.cnbapp.android.ui.mentions.CommentMentionCandidate
@@ -85,6 +88,8 @@ fun CommentComposer(
     userLookupLoading: Boolean = false,
     userLookupError: String? = null,
     attachmentTarget: CommentAttachmentTarget? = null,
+    workMode: Boolean = false,
+    onWorkModeChange: ((Boolean) -> Unit)? = null,
 ) {
     val attachmentModel = if (attachmentTarget != null) {
         val app = LocalContext.current.applicationContext as CNBApplication
@@ -306,6 +311,29 @@ fun CommentComposer(
                         }
                     }
                     HorizontalDivider()
+                }
+            }
+            if (onWorkModeChange != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .toggleable(
+                            value = workMode,
+                            enabled = enabled && !sending,
+                            role = Role.Switch,
+                            onValueChange = onWorkModeChange,
+                        )
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("NPC 替我上班", style = MaterialTheme.typography.labelLarge)
+                        if (workMode) Text(
+                            "允许本条评论中的 NPC 写代码、推送和创建 PR，需仓库开发者权限",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(checked = workMode, onCheckedChange = null, enabled = enabled && !sending)
                 }
             }
             if (attachmentModel != null) CommentAttachmentBar(

@@ -61,10 +61,7 @@ fun commentMentionCandidates(entries: List<NpcRepositoryEntry>): List<CommentMen
         dynamic.find { it.handle.equals(default.handle, ignoreCase = true) }
             ?: if (default.handle.equals("CodeBuddy", ignoreCase = true) && codeBuddyRepository != null) {
                 default.copy(
-                    targetHandle = codeBuddyRepository.targetHandle.takeIf { codeBuddyRepository.roles.isNotEmpty() }
-                        ?: default.targetHandle,
-                    roles = codeBuddyRepository.roles,
-                    defaultRole = codeBuddyRepository.defaultRole,
+                    // 系统 CodeBuddy 只复用头像；仓库的模型参数保留在 npc/CodeBuddy 入口。
                     avatarUrl = codeBuddyRoleAvatar ?: codeBuddyRepository.avatarUrl,
                     avatarUsername = codeBuddyRepository.avatarUsername.takeIf { codeBuddyRoleAvatar == null },
                     avatarGroupPath = codeBuddyRepository.avatarGroupPath ?: default.avatarGroupPath,
