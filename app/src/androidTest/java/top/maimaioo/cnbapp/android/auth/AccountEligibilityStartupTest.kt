@@ -1281,7 +1281,7 @@ class AccountEligibilityStartupTest {
     private data class CommentWrite(val method: String, val repoPath: String, val number: Int, val request: CreateCommentRequest)
 
     @Test
-    fun issueNpcWorkModeSurvivesRecreationAndFailureAndResetsAfterSending() {
+    fun issueNpcWorkModeKeepsTheSelectionAfterSendingAndRefreshing() {
         crossRepoPullEnabled = true
         fixture.grantedSessions += "account-session-a"
         authorize("a")
@@ -1294,7 +1294,7 @@ class AccountEligibilityStartupTest {
     }
 
     @Test
-    fun pullNpcWorkModeSurvivesTabChangesAndFailureAndResetsAfterSending() {
+    fun pullNpcWorkModeKeepsTheSelectionAfterSendingAndRefreshing() {
         openCrossRepoPull()
         composeRule.onNodeWithText("评论").performClick()
         verifyNpcCommentSubmission("createPullComment", 2, switchTabs = true)
@@ -1339,20 +1339,55 @@ class AccountEligibilityStartupTest {
             composeRule.onNode(hasSetTextAction()).fetchSemanticsNode()
                 .config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text.isEmpty()
         }
-        composeRule.onNodeWithText("NPC 替我上班").assertIsOff()
+        composeRule.onNodeWithText("NPC 替我上班").assertIsOn()
+        val refreshDescription = if (switchTabs) "刷新评论" else "刷新 Issue"
+        composeRule.onNodeWithContentDescription(refreshDescription).assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("NPC 替我上班").assertIsOn()
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        scenario!!.recreate()
+        waitForText("NPC 替我上班")
+        composeRule.onNodeWithText("NPC 替我上班").assertIsOn()
+        if (switchTabs) {
+            composeRule.onNodeWithText("概览").performClick()
+            composeRule.onNodeWithText("评论").performClick()
+            composeRule.onNodeWithText("NPC 替我上班").assertIsOn()
+        }
         // 已确认的旧响应不能在重建后清掉下一份相同草稿。
         composeRule.onNode(hasSetTextAction()).performTextInput(body)
-        composeRule.onNodeWithText("NPC 替我上班").performClick()
         scenario!!.recreate()
         waitForText("NPC 替我上班")
         composeRule.onNode(hasSetTextAction()).assert(hasText(body))
+        composeRule.onNodeWithContentDescription("发送评论").assertIsEnabled().performClick()
+        composeRule.waitUntil(5_000L) {
+            composeRule.onNode(hasSetTextAction()).fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text.isEmpty()
+        }
         composeRule.onNodeWithText("NPC 替我上班").assertIsOn().performClick()
         composeRule.onNode(hasSetTextAction()).performTextReplacement("普通评论")
         composeRule.onNodeWithContentDescription("发送评论").assertIsEnabled().performClick()
-        composeRule.waitUntil(5_000L) { commentWrites.size == 3 }
-        assertEquals(listOf(true, true, false), commentWrites.map { it.request.workMode })
-        assertEquals(listOf(body, body, "普通评论"), commentWrites.map { it.request.body })
+        composeRule.waitUntil(5_000L) { commentWrites.size == 4 }
+        assertEquals(listOf(true, true, true, false), commentWrites.map { it.request.workMode })
+        assertEquals(listOf(body, body, body, "普通评论"), commentWrites.map { it.request.body })
         assertTrue(commentWrites.all { it.method == method && it.repoPath == "fixture/upstream" && it.number == number })
+        composeRule.waitUntil(5_000L) {
+            composeRule.onNode(hasSetTextAction()).fetchSemanticsNode()
+                .config[androidx.compose.ui.semantics.SemanticsProperties.EditableText].text.isEmpty()
+        }
+        composeRule.onNodeWithText("NPC 替我上班").assertIsOff()
+        composeRule.onNodeWithContentDescription(refreshDescription).assertIsEnabled().performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("NPC 替我上班").assertIsOff()
+        // 离开详情后重新进入，新的评论草稿仍默认关闭工作模式。
+        composeRule.onNodeWithText("NPC 替我上班").performClick()
+        composeRule.onNodeWithContentDescription("返回").performClick()
+        val detailTitle = if (switchTabs) "跨仓 PR 回归" else "开启 Issue 回归"
+        waitForText(detailTitle)
+        composeRule.onNodeWithText(detailTitle).performClick()
+        if (switchTabs) composeRule.onNodeWithText("评论").performClick()
+        waitForText("NPC 替我上班")
+        composeRule.onNodeWithText("NPC 替我上班").assertIsOff()
     }
 
     @Test

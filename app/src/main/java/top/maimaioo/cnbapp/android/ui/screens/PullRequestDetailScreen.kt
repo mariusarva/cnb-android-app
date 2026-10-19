@@ -110,7 +110,6 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
     var commentWorkMode by rememberSaveable(repoPath, number) { mutableStateOf(false) }
     SubmittedCommentDraftEffect(repoPath, number, submittedComment, commentText, commentWorkMode) {
         commentText = TextFieldValue()
-        commentWorkMode = false
     }
     val tabs = listOf("概览", "提交", "文件", "评论")
 

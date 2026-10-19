@@ -117,7 +117,6 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
     var commentWorkMode by rememberSaveable(repoPath, number) { mutableStateOf(false) }
     SubmittedCommentDraftEffect(repoPath, number, submittedComment, commentText, commentWorkMode) {
         commentText = TextFieldValue()
-        commentWorkMode = false
     }
     LaunchedEffect(hasChanges) {
         if (hasChanges) navController.previousBackStackEntry?.savedStateHandle?.set("issue-list-dirty", true)
