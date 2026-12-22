@@ -1,5 +1,6 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -7,6 +8,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Circle
@@ -16,6 +18,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -26,6 +29,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation.NavController
 import kotlinx.coroutines.flow.distinctUntilChanged
+import top.maimaioo.cnbapp.android.ui.components.CnbIconAction
 import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.maimaioo.cnbapp.android.ui.components.PullRequestRow
 import top.maimaioo.cnbapp.android.data.model.Issue
@@ -233,22 +237,19 @@ private fun IssueListContent(mainViewModel: MainViewModel, navController: NavCon
                     label = { Text("关闭", maxLines = 1) },
                 )
             }
-            IconButton(
-                onClick = mainViewModel::refreshIssues,
-                enabled = !issuesRefreshing,
-            ) {
-                if (issuesRefreshing) {
+            if (issuesRefreshing) {
+                Box(Modifier.size(34.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                } else {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新 Issue")
                 }
+            } else {
+                CnbIconAction(Icons.Filled.Refresh, "刷新 Issue", onClick = mainViewModel::refreshIssues, size = 34.dp)
             }
         }
 
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (issuesError != null && issues.isEmpty()) {
                 item {
@@ -395,19 +396,20 @@ private fun PullRequestListContent(
                     label = { Text("关闭", maxLines = 1) },
                 )
             }
-            IconButton(
+            CnbIconAction(
+                icon = Icons.Filled.Refresh,
+                contentDescription = "刷新 PR",
                 onClick = { viewModel.refresh(currentUsername) },
                 enabled = currentUsername.isNotBlank() && !loading && !loadingMore,
-            ) {
-                Icon(Icons.Filled.Refresh, contentDescription = "刷新 PR")
-            }
+                size = 34.dp,
+            )
         }
 
         LazyColumn(
             modifier = Modifier.weight(1f),
             state = listState,
             contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (failures.isNotEmpty()) {
                 item(key = "pull-request-failures") {
@@ -579,32 +581,35 @@ fun IssueRow(issue: Issue, showRepository: Boolean = true, onClick: () -> Unit =
         cornerRadius = 16.dp,
         onClick = onClick,
     ) {
-        Row(modifier = Modifier.padding(14.dp)) {
-            Icon(
-                imageVector = Icons.Filled.Circle,
-                contentDescription = null,
+        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+            Box(
                 modifier = Modifier
                     .padding(top = 4.dp)
-                    .size(12.dp),
-                tint = if (issue.state == "open") Color(0xFF00A862) else Color.Gray,
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(if (issue.state == "open") Color(0xFF00A862) else Color.Gray),
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(issue.title, fontWeight = FontWeight.Medium)
-                Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = issue.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                )
                 val repository = issue.repo?.path?.takeIf(String::isNotBlank)
                     ?: issue.repo?.name.orEmpty()
                 if (showRepository && repository.isNotBlank()) {
                     Text(
                         text = repository,
-                        fontSize = 12.sp,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    Spacer(modifier = Modifier.height(2.dp))
                 }
                 Text(
                     text = "#${issue.number} · ${issue.state} · ${issue.comments} 评论",
-                    fontSize = 12.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

@@ -97,36 +97,38 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(start = 16.dp, top = 6.dp, end = 16.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "最近构建",
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                         updatedAt?.let {
                             Text(
                                 text = "数据更新于 ${formatBuildUpdateTime(it)}",
-                                fontSize = 11.sp,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
                     }
-                    CnbIconAction(Icons.Filled.Refresh, "刷新构建", onClick = { mainViewModel.refreshBuilds() }, enabled = !loading)
+                    CnbIconAction(Icons.Filled.Refresh, "刷新构建", onClick = { mainViewModel.refreshBuilds() },
+                        enabled = !loading, size = 34.dp)
                     CnbIconAction(Icons.Filled.DeleteSweep, "清理构建缓存", onClick = {
                         mainViewModel.clearBuildCache()
                         coroutineScope.launch {
                             snackbarHostState.showSnackbar("缓存已清理，正在重新加载")
                         }
-                    })
+                    }, size = 34.dp)
                 }
             }
             error?.let { message ->
@@ -178,11 +180,11 @@ internal fun BuildLoadingErrorCard(
     onRetry: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f), RoundedCornerShape(20.dp)),
-        cornerRadius = 20.dp,
+        modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f), RoundedCornerShape(16.dp)),
+        cornerRadius = 16.dp,
         colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Filled.ErrorOutline,
@@ -299,30 +301,31 @@ fun BuildCard(
 ) {
     CnbSolidCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 20.dp,
+        cornerRadius = 16.dp,
         onClick = onClick,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(
-                    modifier = Modifier.size(28.dp).clip(CircleShape).background(cnbTintSurface(0.07f)),
+                    modifier = Modifier.size(24.dp).clip(CircleShape).background(cnbTintSurface(0.07f)),
                     contentAlignment = Alignment.Center,
                 ) { BuildStatusDot(build.status) }
                 Text(
                     text = build.displayTitle,
                     modifier = Modifier.weight(1f),
-                    fontWeight = FontWeight.Medium,
-                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 2,
                 )
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowForward,
                     contentDescription = "查看构建详情",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                 )
             }
             Text(
@@ -331,7 +334,7 @@ fun BuildCard(
                     build.sn.takeIf(String::isNotBlank),
                     build.displayBranch,
                 ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
             )
@@ -340,7 +343,7 @@ fun BuildCard(
                 ?.let { commitTitle ->
                     Text(
                         text = commitTitle,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         maxLines = 2,
                     )
                 }
@@ -358,7 +361,7 @@ fun BuildCard(
                         Text(
                             text = "${timestampLabel.orEmpty()} ${formatBuildTimestamp(timestamp, timeZone).orEmpty()}",
                             modifier = Modifier.weight(1f),
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
                         )
@@ -368,7 +371,7 @@ fun BuildCard(
                     if (build.displayDuration > 0) {
                         Text(
                             text = "耗时 ${formatBuildDuration(build.displayDuration)}",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

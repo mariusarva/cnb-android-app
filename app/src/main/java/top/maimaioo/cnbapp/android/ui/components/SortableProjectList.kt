@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -108,13 +109,20 @@ internal fun SortableProjectList(
         item("pinned-heading") {
             Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                if (onRefresh != null) CnbIconAction(Icons.Default.Refresh, "刷新", onClick = onRefresh)
+                Text(
+                    title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onRefresh != null) CnbIconAction(Icons.Default.Refresh, "刷新", onClick = onRefresh, size = 32.dp)
                 if (repos.isNotEmpty()) CnbIconAction(
                     icon = if (sorting) Icons.Default.Check else Icons.Default.SwapVert,
                     contentDescription = if (sorting) "完成" else "排序",
                     onClick = { sorting = !sorting },
                     tint = if (sorting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    size = 32.dp,
                 )
             }
         }

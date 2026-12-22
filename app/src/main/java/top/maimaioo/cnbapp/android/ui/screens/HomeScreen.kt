@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -100,18 +101,19 @@ internal fun HomeContent(
         onRefresh = onRefresh, contentBottomPadding = 96.dp,
         after = {
             if (pinned.isEmpty()) item("home-empty") {
-                Text(accountMessage ?: "暂无钉住的仓库", style = MaterialTheme.typography.bodyMedium,
+                Text(accountMessage ?: "暂无钉住的仓库", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 8.dp))
             }
             item("organizations") {
                 Column(Modifier.testTag("home-organizations").padding(top = 12.dp)) {
                     HorizontalDivider()
-                    Row(Modifier.fillMaxWidth().clickable(onClick = onOrganizations).padding(vertical = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CnbIconTile(Icons.Default.Groups, size = 36.dp)
-                        Text("我的组织", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                        Text("更多", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                        Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, contentDescription = null, modifier = Modifier.size(14.dp),
+                    Row(Modifier.fillMaxWidth().clickable(onClick = onOrganizations).padding(vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CnbIconTile(Icons.Default.Groups, size = 32.dp)
+                        Text("我的组织", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                        Text("更多", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall)
+                        Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, contentDescription = null, modifier = Modifier.size(12.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -124,9 +126,10 @@ internal fun HomeContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clickable { onOpenRepo(repo) }.padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CnbIconTile(Icons.Default.FolderOpen, size = 36.dp)
+                    CnbIconTile(Icons.Default.FolderOpen, size = 32.dp)
                     Column(Modifier.weight(1f)) {
                         Text(repo.name.ifBlank { repo.path.substringAfterLast('/') }, style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(repo.path.substringBeforeLast('/', ""), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -183,8 +186,8 @@ internal fun HomeContent(
         if (layout == HomeLayout.CARDS) {
             CnbSolidCard(
                 modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 20.dp,
-                contentPadding = PaddingValues(14.dp),
+                cornerRadius = 16.dp,
+                contentPadding = PaddingValues(12.dp),
             ) {
                 content()
             }
@@ -202,7 +205,7 @@ private fun HomeSummaryRow(
     icon: ImageVector, label: String, enabled: Boolean = false, trailing: String? = null,
     contentColor: Color? = null, onClick: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 44.dp).clickable(enabled = enabled, onClick = onClick).padding(vertical = 8.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(enabled = enabled, onClick = onClick).padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp), tint = contentColor ?: MaterialTheme.colorScheme.onSurfaceVariant)
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,

@@ -1,12 +1,16 @@
 package top.maimaioo.cnbapp.android.ui.components
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Circle
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -35,47 +39,51 @@ fun PullRequestRow(
         else -> "未知状态"
     }
 
-    Card(
+    CnbSolidCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
+        cornerRadius = 16.dp,
         onClick = onClick,
     ) {
-        Row(modifier = Modifier.padding(12.dp)) {
-            Icon(
-                imageVector = Icons.Filled.Circle,
-                contentDescription = null,
+        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
+            Box(
                 modifier = Modifier
                     .padding(top = 4.dp)
-                    .size(12.dp),
-                tint = when {
-                    isOpen -> Color(0xFF00A862)
-                    isMerged -> MaterialTheme.colorScheme.tertiary
-                    else -> Color.Gray
-                },
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(
+                        when {
+                            isOpen -> Color(0xFF00A862)
+                            isMerged -> MaterialTheme.colorScheme.tertiary
+                            else -> Color.Gray
+                        }
+                    ),
             )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(pullRequest.title, fontWeight = FontWeight.Medium)
-                Spacer(modifier = Modifier.height(4.dp))
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = pullRequest.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                )
                 if (showRepository) Text(
                     text = item.repoPath,
-                    fontSize = 12.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "#${pullRequest.number} · $stateLabel · ${pullRequest.source_branch ?: pullRequest.head?.ref.orEmpty()} → ${pullRequest.target_branch ?: pullRequest.base?.ref.orEmpty()}",
-                    fontSize = 12.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 val updatedAt = formatBuildTimestamp(pullRequest.updated_at ?: pullRequest.created_at, timeZone)
                 val author = pullRequest.author?.username.orEmpty()
                 if (!updatedAt.isNullOrBlank() || author.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(2.dp))
                     Text(
                         text = listOfNotNull(author.takeIf(String::isNotBlank)?.let { "@$it" }, updatedAt)
                             .joinToString(" · "),
-                        fontSize = 12.sp,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }

@@ -96,13 +96,13 @@ internal fun ProfileContent(
                     loading -> "正在加载资料"
                     else -> "已登录"
                 },
-            fontSize = 22.sp,
-            fontWeight = FontWeight.Bold
+            fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold
         )
 
         Text(
             text = user?.username?.let { "@$it" } ?: if (isLoggedIn) "账号资料暂不可用" else "@-",
-            fontSize = 14.sp,
+            fontSize = 13.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
@@ -150,20 +150,21 @@ internal fun ProfileContent(
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = user?.bio.orEmpty(),
-                fontSize = 13.sp
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
-        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
         // 统计
         if (user != null) {
             val repoCount = user?.repoCount?.takeIf { it > 0 }
                 ?: user?.repositoryCount
                 ?: 0
-            CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+            CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly
                 ) {
                     StatItem("关注", user?.followingCount ?: 0)
@@ -173,30 +174,32 @@ internal fun ProfileContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
-        CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp, onClick = onOpenSettings) {
+        CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp, onClick = onOpenSettings) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                CnbIconTile(Icons.Filled.Settings, size = 36.dp)
-                Text("设置", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                CnbIconTile(Icons.Filled.Settings, size = 30.dp)
+                Text("设置", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, contentDescription = null,
-                    modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
         Spacer(modifier = Modifier.height(12.dp))
 
         // 关于
-        CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("CNB 第三方非官方客户端", fontWeight = FontWeight.Medium)
+        CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("CNB 第三方非官方客户端", style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 Text(
                     text = "本软件为第三方开发的非官方客户端，与 CNB 官方无关。\n版本 ${BuildConfig.VERSION_NAME} · 使用 CNB Open API",
-                    fontSize = 13.sp,
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
