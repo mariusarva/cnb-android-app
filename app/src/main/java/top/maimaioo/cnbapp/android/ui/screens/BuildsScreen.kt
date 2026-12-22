@@ -121,14 +121,19 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
                             )
                         }
                     }
-                    CnbIconAction(Icons.Filled.Refresh, "刷新构建", onClick = { mainViewModel.refreshBuilds() },
-                        enabled = !loading, size = 34.dp)
-                    CnbIconAction(Icons.Filled.DeleteSweep, "清理构建缓存", onClick = {
-                        mainViewModel.clearBuildCache()
-                        coroutineScope.launch {
-                            snackbarHostState.showSnackbar("缓存已清理，正在重新加载")
-                        }
-                    }, size = 34.dp)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CnbIconAction(Icons.Filled.Refresh, "刷新构建", onClick = { mainViewModel.refreshBuilds() },
+                            enabled = !loading, size = 34.dp)
+                        CnbIconAction(Icons.Filled.DeleteSweep, "清理构建缓存", onClick = {
+                            mainViewModel.clearBuildCache()
+                            coroutineScope.launch {
+                                snackbarHostState.showSnackbar("缓存已清理，正在重新加载")
+                            }
+                        }, size = 34.dp)
+                    }
                 }
             }
             error?.let { message ->

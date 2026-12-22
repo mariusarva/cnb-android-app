@@ -19,7 +19,6 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -73,7 +72,6 @@ private fun SettingSupport(text: String) {
 fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewModel) {
     val layout by workbench.layout.collectAsState()
     val pinned by workbench.pinned.collectAsState()
-    val sync by workbench.syncStatus.collectAsState()
     HomeSettingsPage("设置", navController) { modifier ->
         Column(modifier.verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
             CnbSectionHeader("首页")
@@ -100,12 +98,6 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Icon(Icons.Default.ChevronRight, contentDescription = null)
                     } }, modifier = Modifier.clickable { navController.navigate(Routes.HOME_PROJECTS) })
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
-                ListItem(headlineContent = { SettingHeadline("多设备同步") },
-                    supportingContent = { SettingSupport(sync.phase.label) },
-                    leadingContent = { CnbIconTile(Icons.Default.Sync, size = 30.dp) },
-                    trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
-                    modifier = Modifier.clickable { navController.navigate(Routes.HOME_SYNC) })
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
                 ListItem(headlineContent = { SettingHeadline("界面与主题") },
                     supportingContent = { SettingSupport("主题模式、种子色") },
