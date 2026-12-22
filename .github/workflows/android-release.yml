@@ -1,0 +1,59 @@
+name: android-release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Install Android SDK packages
+        run: |
+          SDKM="$(command -v sdkmanager || true)"
+          if [ -z "$SDKM" ]; then SDKM="$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | head -1)"; fi
+          echo "sdkmanager=$SDKM"
+          yes | "$SDKM" --sdk_root="${ANDROID_HOME}" --licenses >/dev/null 2>&1 || true
+          "$SDKM" --sdk_root="${ANDROID_HOME}" "platforms;android-37.2" "build-tools;37.0.0" "platform-tools"
+          ls "$ANDROID_HOME/platforms" | tail -5
+          ls "$ANDROID_HOME/build-tools" | tail -5
+      - name: Decode signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.CNB_ANDROID_KEYSTORE_B64 }}
+        run: |
+          test -n "$KEYSTORE_B64"
+          echo "$KEYSTORE_B64" | base64 -d > /tmp/cnb-release.p12
+          ls -l /tmp/cnb-release.p12
+      - name: Build release APK
+        env:
+          CNB_APP_ID: cnb-android-app
+          CNB_OAUTH_MODE: broker
+          CNB_APP_SERVICE_BASE_URL: https://cnbapp.maimaioo.top/
+          CNB_VERSION_NAME: "1.0.0"
+          CNB_VERSION_CODE: "1000000"
+          CNB_BUILD_COMMIT: ${{ github.sha }}
+          CNB_SIGNING_KEYSTORE_PATH: /tmp/cnb-release.p12
+          CNB_SIGNING_STORE_PASSWORD: ${{ secrets.CNB_ANDROID_KEYSTORE_PASSWORD }}
+          CNB_SIGNING_KEY_ALIAS: cnb-android-app
+          CNB_SIGNING_KEY_PASSWORD: ${{ secrets.CNB_ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          ./gradlew assembleRelease -PCNB_APP_ID=cnb-android-app -PCNB_OAUTH_MODE=broker -PCNB_APP_SERVICE_BASE_URL=https://cnbapp.maimaioo.top/ -PCNB_VERSION_NAME=1.0.0 -PCNB_VERSION_CODE=1000000 -PCNB_SIGNING_KEYSTORE_PATH=/tmp/cnb-release.p12 -PCNB_SIGNING_KEY_ALIAS=cnb-android-app -PCNB_BUILD_COMMIT=${{ github.sha }} --no-daemon --stacktrace
+          ls -l app/build/outputs/apk/release/
+          cp app/build/outputs/apk/release/*.apk /tmp/cnb-android-app-1.0.0-release.apk
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -f /tmp/cnb-android-app-1.0.0-release.apk
+          if gh release view v1.0.0 >/dev/null 2>&1; then
+            gh release upload v1.0.0 /tmp/cnb-android-app-1.0.0-release.apk --clobber
+          else
+            gh release create v1.0.0 /tmp/cnb-android-app-1.0.0-release.apk --title "CNB 助手 1.0.0" --notes "CNB 助手 1.0.0（新签名密钥）— 从 CNB 源同步代码的 GitHub Actions 构建" --target "$GITHUB_SHA"
+          fi
