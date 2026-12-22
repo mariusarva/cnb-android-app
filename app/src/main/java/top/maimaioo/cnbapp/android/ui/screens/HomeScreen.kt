@@ -183,6 +183,107 @@ internal fun HomeContent(
                 }
             }
         }
+        val compactContent: @Composable ColumnScope.() -> Unit = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).clickable { onOpenRepo(repo) }.padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CnbIconTile(Icons.Default.FolderOpen, size = 32.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text(repo.name.ifBlank { repo.path.substringAfterLast('/') }, style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(repo.path.substringBeforeLast('/', ""), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (handle != null) handle() else RepositoryPinButton(repo, true) { onUnpin(pinnedRepo) }
+            }
+            when {
+                repo.isSecretRepository -> Text("密钥仓库 · 请在网页查看", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 2.dp))
+                state?.error != null -> Row(Modifier.fillMaxWidth().clickable(enabled = true) { onRetry(pinnedRepo) }.padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(15.dp),
+                        tint = MaterialTheme.colorScheme.onSurface)
+                    Text(state.error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                }
+                state == null || state.loading -> Row(Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Icon(Icons.Default.History, contentDescription = null, modifier = Modifier.size(15.dp),
+                        tint = MaterialTheme.colorScheme.onSurface)
+                    Text("正在加载项目状态…", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                }
+                else -> {
+                    val build = state.build.value
+                    val buildResult = homeBuildResult(build?.status)
+                    val buildColor = when {
+                        state.build.loading || state.build.error != null -> MaterialTheme.colorScheme.onSurface
+                        buildResult == HomeBuildResult.SUCCESS -> if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFF81C784) else Color(0xFF2E7D32)
+                        buildResult == HomeBuildResult.FAILURE -> MaterialTheme.colorScheme.error
+                        else -> MaterialTheme.colorScheme.onSurface
+                    }
+                    Row(Modifier.fillMaxWidth().clickable(
+                            enabled = state.build.error != null || build?.sn?.isNotBlank() == true,
+                        ) { if (state.build.error != null) onRetry(pinnedRepo) else if (build != null) onBuild(repo, build) }
+                        .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(
+                            when {
+                                build == null || isActiveBuildStatus(build.status) -> Icons.Default.History
+                                buildResult == HomeBuildResult.SUCCESS -> Icons.Default.CheckCircleOutline
+                                else -> Icons.Default.ErrorOutline
+                            },
+                            contentDescription = null, modifier = Modifier.size(15.dp), tint = buildColor,
+                        )
+                        Text(
+                            when {
+                                state.build.loading -> "正在加载构建…"
+                                state.build.error != null -> state.build.error
+                                build == null -> "暂无构建"
+                                else -> homeBuildLabel(build.status)
+                            },
+                            style = MaterialTheme.typography.bodySmall, color = buildColor,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                        )
+                        build?.displayTime?.let { formatHomeBuildTime(it) }?.let { time ->
+                            Text(time, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Icon(Icons.Default.Adjust, contentDescription = null, modifier = Modifier.size(15.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            when {
+                                state.issues.loading -> "正在加载 Issue…"
+                                state.issues.error != null -> state.issues.error
+                                else -> homeIssueLabel(state.issues.value.orEmpty())
+                            },
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).clickable(enabled = !state.issues.loading) {
+                                if (state.issues.error != null) onRetry(pinnedRepo) else onIssues(repo)
+                            },
+                        )
+                        Text("·", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            when {
+                                state.pulls.loading -> "正在加载 PR…"
+                                state.pulls.error != null -> state.pulls.error
+                                else -> homePullLabel(state.pulls.value.orEmpty())
+                            },
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).clickable(enabled = !state.pulls.loading) {
+                                if (state.pulls.error != null) onRetry(pinnedRepo) else onPulls(repo)
+                            },
+                        )
+                    }
+                }
+            }
+        }
         if (layout == HomeLayout.CARDS) {
             CnbSolidCard(
                 modifier = Modifier.fillMaxWidth(),
@@ -193,7 +294,7 @@ internal fun HomeContent(
             }
         } else {
             Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
-                content()
+                compactContent()
                 HorizontalDivider(Modifier.padding(top = 2.dp))
             }
         }
