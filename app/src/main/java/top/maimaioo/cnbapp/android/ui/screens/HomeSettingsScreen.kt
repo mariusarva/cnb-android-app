@@ -40,7 +40,7 @@ import top.maimaioo.cnbapp.android.ui.components.SortableProjectList
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchCatalogViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
-import top.yukonga.miuix.kmp.glass.GlassCard
+import top.maimaioo.cnbapp.android.ui.components.CnbGlassCard
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.RadioButton
@@ -66,7 +66,7 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
         Column(modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             Text("首页", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            GlassCard(
+            CnbGlassCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 cornerRadius = 16.dp,
                 insideMargin = PaddingValues(vertical = 4.dp),
@@ -98,7 +98,7 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
             }
             Text("应用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp))
-            GlassCard(
+            CnbGlassCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 cornerRadius = 16.dp,
                 insideMargin = PaddingValues(vertical = 4.dp),

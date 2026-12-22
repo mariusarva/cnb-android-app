@@ -32,6 +32,13 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import top.maimaioo.cnbapp.android.ui.components.CnbGlassDropdownMenu
+import top.maimaioo.cnbapp.android.ui.components.LocalMiuixBackdrop
+import top.maimaioo.cnbapp.android.ui.components.isGlassSupported
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
 
 /** 当前账号可见仓库：本地搜索和筛选，显式刷新目录。 */
 @Composable
@@ -48,6 +55,8 @@ fun ReposScreen(navController: NavController, authViewModel: AuthViewModel, work
     var visibility by rememberSaveable { mutableStateOf(RepositoryVisibility.ALL) }
     var sort by rememberSaveable { mutableStateOf(RepositorySort.RECENT) }
     var sortMenu by remember { mutableStateOf(false) }
+    var sortAnchor by remember { mutableStateOf(Rect.Zero) }
+    val glassBackdrop = LocalMiuixBackdrop.current
     val repos = remember(allRepos, query, visibility, sort) { filterRepositories(allRepos, query, visibility, sort) }
     val listState = rememberLazyListState()
 
@@ -80,10 +89,30 @@ fun ReposScreen(navController: NavController, authViewModel: AuthViewModel, work
             Text("显示 ${repos.size} / ${allRepos.size} 个仓库", style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
             Box {
-                TextButton(onClick = { sortMenu = true }) { Text(sort.label) }
-                DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
-                    RepositorySort.entries.forEach { order ->
-                        DropdownMenuItem(text = { Text(order.label) }, onClick = { sort = order; sortMenu = false })
+                TextButton(
+                    onClick = { sortMenu = true },
+                    modifier = Modifier.onGloballyPositioned { sortAnchor = it.boundsInWindow() },
+                ) { Text(sort.label) }
+                if (isGlassSupported && glassBackdrop != null) {
+                    CnbGlassDropdownMenu(
+                        show = sortMenu,
+                        onDismissRequest = { sortMenu = false },
+                        anchorBounds = sortAnchor,
+                        backdrop = glassBackdrop,
+                    ) {
+                        RepositorySort.entries.forEach { order ->
+                            GlassPopupItem(
+                                text = order.label,
+                                onClick = { sort = order; sortMenu = false },
+                                selected = sort == order,
+                            )
+                        }
+                    }
+                } else {
+                    DropdownMenu(expanded = sortMenu, onDismissRequest = { sortMenu = false }) {
+                        RepositorySort.entries.forEach { order ->
+                            DropdownMenuItem(text = { Text(order.label) }, onClick = { sort = order; sortMenu = false })
+                        }
                     }
                 }
             }

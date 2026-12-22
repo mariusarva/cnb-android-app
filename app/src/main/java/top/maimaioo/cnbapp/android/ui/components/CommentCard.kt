@@ -102,32 +102,45 @@ private fun NpcCommentStatus(
         }
     }
     if (showDetails) {
-        AlertDialog(
-            onDismissRequest = { showDetails = false },
-            title = { Text(name) },
-            text = {
-                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (group.statuses.isEmpty()) Text("服务端尚未返回执行状态")
-                    group.statuses.forEach { status ->
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            NpcStateLabel(status.state)
-                            if (status.context.isNotBlank()) Text(status.context, fontWeight = FontWeight.Medium)
-                            if (status.description.isNotBlank()) Text(status.description)
-                            parseCnbBuildTarget(status.targetUrl)?.let { target ->
-                                TextButton(
-                                    enabled = onOpenBuild != null,
-                                    onClick = {
-                                        showDetails = false
-                                        onOpenBuild?.invoke(target)
-                                    },
-                                ) { Text("查看构建") }
-                            }
+        val detailBody: @Composable () -> Unit = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (group.statuses.isEmpty()) Text("服务端尚未返回执行状态")
+                group.statuses.forEach { status ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        NpcStateLabel(status.state)
+                        if (status.context.isNotBlank()) Text(status.context, fontWeight = FontWeight.Medium)
+                        if (status.description.isNotBlank()) Text(status.description)
+                        parseCnbBuildTarget(status.targetUrl)?.let { target ->
+                            TextButton(
+                                enabled = onOpenBuild != null,
+                                onClick = {
+                                    showDetails = false
+                                    onOpenBuild?.invoke(target)
+                                },
+                            ) { Text("查看构建") }
                         }
                     }
                 }
-            },
-            confirmButton = { TextButton(onClick = { showDetails = false }) { Text("关闭") } },
-        )
+            }
+        }
+        val glassBackdrop = LocalMiuixBackdrop.current
+        if (isGlassSupported && glassBackdrop != null) {
+            CnbGlassDialog(
+                backdrop = glassBackdrop,
+                onDismissRequest = { showDetails = false },
+                title = name,
+            ) {
+                detailBody()
+                TextButton(onClick = { showDetails = false }) { Text("关闭") }
+            }
+        } else {
+            AlertDialog(
+                onDismissRequest = { showDetails = false },
+                title = { Text(name) },
+                text = { detailBody() },
+                confirmButton = { TextButton(onClick = { showDetails = false }) { Text("关闭") } },
+            )
+        }
     }
 }
 

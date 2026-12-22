@@ -30,6 +30,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.maimaioo.cnbapp.android.ui.components.CnbGlassNavigationBar
+import top.maimaioo.cnbapp.android.ui.components.LocalMiuixBackdrop
+import top.maimaioo.cnbapp.android.ui.components.LocalMiuixLayerBackdrop
+import top.maimaioo.cnbapp.android.ui.components.cnbLayerBackdrop
+import top.maimaioo.cnbapp.android.ui.components.isGlassSupported
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 
 /** 底部导航 Tab 定义 */
 private data class BottomTab(
@@ -63,6 +69,8 @@ fun MainScreen(
     var selectedTab by rememberSaveable { mutableStateOf(tabs[0].route) }
     val tabStates = rememberSaveableStateHolder()
     val scrollBehavior = MiuixScrollBehavior()
+    val glassBackdrop = LocalMiuixBackdrop.current
+    val layerBackdrop = LocalMiuixLayerBackdrop.current
     // 详情仍由导航栈逐级返回；主标签先回首页，首页交给系统退出。
     BackHandler(enabled = selectedTab != "home") { selectedTab = "home" }
     LaunchedEffect(selectedTab) { AppDiagnostics.record("navigation", "main_tab=$selectedTab") }
@@ -75,24 +83,44 @@ fun MainScreen(
             )
         },
         bottomBar = {
-            // 悬浮底栏：5 个 tab 的图标/文案/选中逻辑保持不变。
-            FloatingNavigationBar(
-                color = MiuixTheme.colorScheme.surfaceContainer,
-                cornerRadius = 28.dp,
-                showDivider = false,
-            ) {
-                tabs.forEach { tab ->
-                    FloatingNavigationBarItem(
-                        selected = selectedTab == tab.route,
-                        onClick = { selectedTab = tab.route },
-                        icon = if (selectedTab == tab.route) tab.selectedIcon else tab.unselectedIcon,
-                        label = tab.label,
-                    )
+            // 悬浮底栏：API 33+ 用 GlassNavigationBar 真玻璃采样 backdrop；低版本保留 FloatingNavigationBar。
+            if (isGlassSupported && glassBackdrop != null) {
+                CnbGlassNavigationBar(
+                    items = tabs.map { tab ->
+                        GlassNavigationItem(
+                            icon = if (selectedTab == tab.route) tab.selectedIcon else tab.unselectedIcon,
+                            label = tab.label,
+                            contentDescription = tab.label,
+                        )
+                    },
+                    selectedIndex = tabs.indexOfFirst { it.route == selectedTab }.coerceAtLeast(0),
+                    onSelect = { index -> tabs.getOrNull(index)?.let { selectedTab = it.route } },
+                    backdrop = glassBackdrop,
+                )
+            } else {
+                FloatingNavigationBar(
+                    color = MiuixTheme.colorScheme.surfaceContainer,
+                    cornerRadius = 28.dp,
+                    showDivider = false,
+                ) {
+                    tabs.forEach { tab ->
+                        FloatingNavigationBarItem(
+                            selected = selectedTab == tab.route,
+                            onClick = { selectedTab = tab.route },
+                            icon = if (selectedTab == tab.route) tab.selectedIcon else tab.unselectedIcon,
+                            label = tab.label,
+                        )
+                    }
                 }
             }
         }
     ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding).nestedScroll(scrollBehavior.nestedScrollConnection)) {
+        Box(
+            modifier = Modifier
+                .padding(innerPadding)
+                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .cnbLayerBackdrop(layerBackdrop),
+        ) {
             tabStates.SaveableStateProvider(selectedTab) {
                 when (selectedTab) {
                     "home" -> HomeScreen(navController, authViewModel, workbench)

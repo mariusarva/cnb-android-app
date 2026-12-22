@@ -12,14 +12,13 @@ import top.maimaioo.cnbapp.android.data.model.Repo
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.format.visibilityLabel
-import top.yukonga.miuix.kmp.glass.GlassCard
 
 /** 首页、全部仓库与组织仓库共用卡片，统一完整路径及可见性展示。 */
 @Composable
 fun RepoCard(repo: Repo, isPinned: Boolean? = null, pinEnabled: Boolean = true,
     onPinChange: (Boolean) -> Unit = {}, onClick: () -> Unit = {}) {
     val timeZone = rememberDeviceTimeZone()
-    GlassCard(modifier = Modifier.fillMaxWidth(), onClick = onClick) {
+    CnbGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp, onClick = onClick) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text(repo.path, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary,
