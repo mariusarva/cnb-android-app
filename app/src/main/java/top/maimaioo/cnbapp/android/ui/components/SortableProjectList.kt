@@ -41,6 +41,7 @@ internal fun SortableProjectList(
     before: LazyListScope.() -> Unit = {},
     after: LazyListScope.() -> Unit = {},
     onDraggingChanged: (Boolean) -> Unit = {},
+    onRefresh: (() -> Unit)? = null,
     project: @Composable (Repo, (@Composable () -> Unit)?) -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -102,6 +103,7 @@ internal fun SortableProjectList(
         item("pinned-heading") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                if (onRefresh != null) TextButton(onClick = onRefresh) { Text("刷新") }
                 if (repos.isNotEmpty()) TextButton(onClick = { sorting = !sorting }) { Text(if (sorting) "完成" else "排序") }
             }
         }

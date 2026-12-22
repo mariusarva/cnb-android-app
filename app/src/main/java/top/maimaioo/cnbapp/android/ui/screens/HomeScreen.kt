@@ -71,6 +71,7 @@ fun HomeScreen(navController: NavController, authViewModel: AuthViewModel, workb
         accountMessage = if (accountReady) null else if (profileLoading) "正在加载账号资料…" else "账号资料暂不可用，请在“我的”页重试加载",
         onOrder = workbench::reorder,
         onDraggingChanged = workbench::setSorting,
+        onRefresh = workbench::refresh,
         onUnpin = { workbench.setPinned(it, false) },
         onOpenRepo = { navController.navigate(Routes.repoDetail(it.path, it.isSecretRepository)) },
         onBuild = { repo, build -> navController.navigate(Routes.buildDetail(repo.path, build.sn)) },
@@ -89,8 +90,10 @@ internal fun HomeContent(
     onBuild: (Repo, Build) -> Unit, onIssues: (Repo) -> Unit, onPulls: (Repo) -> Unit, onRetry: (Repo) -> Unit,
     onOrganizations: () -> Unit,
     onDraggingChanged: (Boolean) -> Unit = {},
+    onRefresh: () -> Unit = {},
 ) {
     SortableProjectList(repos = pinned, title = "常用项目", onOrder = onOrder, bottomAlignedFooter = true, onDraggingChanged = onDraggingChanged,
+        onRefresh = onRefresh,
         after = {
             if (pinned.isEmpty()) item("home-empty") {
                 Text(accountMessage ?: "暂无钉住的仓库", style = MaterialTheme.typography.bodyMedium,
