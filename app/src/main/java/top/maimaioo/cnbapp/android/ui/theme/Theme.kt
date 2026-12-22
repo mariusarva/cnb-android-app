@@ -10,6 +10,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeController
@@ -116,7 +118,14 @@ fun CNBTheme(
             )
         }
         MaterialTheme(colorScheme = materialScheme) {
-            CompositionLocalProvider(LocalContentColor provides materialScheme.onSurface) {
+            val baseDensity = LocalDensity.current
+            CompositionLocalProvider(
+                LocalContentColor provides materialScheme.onSurface,
+                LocalDensity provides Density(
+                    density = baseDensity.density,
+                    fontScale = baseDensity.fontScale * 1.15f,
+                ),
+            ) {
                 content()
             }
         }

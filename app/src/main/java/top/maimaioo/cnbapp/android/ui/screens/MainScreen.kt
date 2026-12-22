@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.maimaioo.cnbapp.android.ui.components.CnbAmbientGlow
 import top.maimaioo.cnbapp.android.ui.components.CnbGlassNavigationBar
 import top.maimaioo.cnbapp.android.ui.components.LocalMiuixBackdrop
 import top.maimaioo.cnbapp.android.ui.components.LocalMiuixLayerBackdrop
@@ -117,6 +118,7 @@ fun MainScreen(
                             "profile" -> ProfileScreen(navController, authViewModel)
                         }
                     }
+                    CnbAmbientGlow(Modifier.matchParentSize())
                 }
             }
             // 底栏悬浮在录制子树之外；宽度随可见项数收敛，最多 480dp。
@@ -138,6 +140,7 @@ fun MainScreen(
                     onSelect = { index -> tabs.getOrNull(index)?.let { selectedTab = it.route } },
                     backdrop = glassBackdrop,
                     modifier = barModifier,
+                    alpha = 0.6f,
                 )
             } else {
                 FloatingNavigationBar(

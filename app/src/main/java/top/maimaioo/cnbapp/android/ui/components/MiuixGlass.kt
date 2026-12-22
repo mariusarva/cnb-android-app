@@ -39,6 +39,7 @@ fun CnbGlassNavigationBar(
     onSelect: (Int) -> Unit,
     backdrop: Backdrop,
     modifier: Modifier = Modifier,
+    alpha: Float = 0.6f,
 ) {
     GlassNavigationBar(
         items = items,
@@ -47,5 +48,6 @@ fun CnbGlassNavigationBar(
         backdrop = backdrop,
         modifier = modifier,
         defaultWindowInsetsPadding = false,
+        alpha = alpha,
     )
 }
