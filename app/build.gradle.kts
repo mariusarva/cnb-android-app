@@ -337,6 +337,9 @@ dependencies {
     // Miuix（Compose Multiplatform）UI：与 androidx compose 1.13.1 同代
     implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
     implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc06")
+    // 玻璃质感 + 模糊底层（与 miuix-ui 同版本 rc06）
+    implementation("top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc06")
+    implementation("top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc06")
     constraints {
         implementation("androidx.compose.material3:material3-window-size-class:1.5.0")
     }

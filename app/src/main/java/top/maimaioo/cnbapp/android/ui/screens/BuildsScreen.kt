@@ -53,6 +53,7 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.buildLoadFailureReason
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.glass.GlassCard
 import androidx.compose.foundation.border
 
 /**
@@ -301,10 +302,9 @@ fun BuildCard(
     timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
     onClick: () -> Unit = {},
 ) {
-    Card(
+    GlassCard(
         modifier = Modifier.fillMaxWidth(),
         cornerRadius = 8.dp,
-        colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
         onClick = onClick,
     ) {
         Column(

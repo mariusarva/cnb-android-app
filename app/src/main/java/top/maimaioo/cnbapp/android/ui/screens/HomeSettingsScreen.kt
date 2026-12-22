@@ -40,8 +40,7 @@ import top.maimaioo.cnbapp.android.ui.components.SortableProjectList
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchCatalogViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.glass.GlassCard
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.RadioButton
@@ -67,10 +66,9 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
         Column(modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             Text("首页", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            Card(
+            GlassCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 cornerRadius = 16.dp,
-                colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
                 insideMargin = PaddingValues(vertical = 4.dp),
             ) {
                 ListItem(headlineContent = { Text("首页布局") },
@@ -100,10 +98,9 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
             }
             Text("应用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp))
-            Card(
+            GlassCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 cornerRadius = 16.dp,
-                colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
                 insideMargin = PaddingValues(vertical = 4.dp),
             ) {
                 ListItem(headlineContent = { Text("应用更新") },

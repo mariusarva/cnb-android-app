@@ -24,8 +24,10 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
-import top.yukonga.miuix.kmp.basic.NavigationBar
-import top.yukonga.miuix.kmp.basic.NavigationBarItem
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
+import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 
@@ -73,9 +75,14 @@ fun MainScreen(
             )
         },
         bottomBar = {
-            NavigationBar(showDivider = true) {
+            // 悬浮底栏：5 个 tab 的图标/文案/选中逻辑保持不变。
+            FloatingNavigationBar(
+                color = MiuixTheme.colorScheme.surfaceContainer,
+                cornerRadius = 28.dp,
+                showDivider = false,
+            ) {
                 tabs.forEach { tab ->
-                    NavigationBarItem(
+                    FloatingNavigationBarItem(
                         selected = selectedTab == tab.route,
                         onClick = { selectedTab = tab.route },
                         icon = if (selectedTab == tab.route) tab.selectedIcon else tab.unselectedIcon,
