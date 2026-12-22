@@ -53,7 +53,7 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.buildLoadFailureReason
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.maimaioo.cnbapp.android.ui.components.CnbGlassCard
+import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import androidx.compose.foundation.border
 
 /**
@@ -94,7 +94,7 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -302,9 +302,9 @@ fun BuildCard(
     timeZone: java.util.TimeZone = java.util.TimeZone.getDefault(),
     onClick: () -> Unit = {},
 ) {
-    CnbGlassCard(
+    CnbSolidCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 8.dp,
+        cornerRadius = 20.dp,
         onClick = onClick,
     ) {
         Column(

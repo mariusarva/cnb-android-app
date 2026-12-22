@@ -24,9 +24,6 @@ import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.ui.format.DiffLineKind
 import top.maimaioo.cnbapp.android.ui.format.parseUnifiedDiff
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.maimaioo.cnbapp.android.ui.components.CnbGlassFullScreenSurface
-import top.maimaioo.cnbapp.android.ui.components.LocalMiuixBackdrop
-import top.maimaioo.cnbapp.android.ui.components.isGlassSupported
 
 /** 展示已加载的文件 patch；展开、滚动和返回均不再发起网络请求。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -39,7 +36,6 @@ fun FileDiffDialog(file: ChangedFile, onDismiss: () -> Unit) {
     val deleted = colors.error
     val digits = remember(lines) { lines.maxOfOrNull { maxOf(it.oldNumber ?: 0, it.newNumber ?: 0) }
         ?.toString()?.length?.coerceAtLeast(3) ?: 3 }
-    val glassBackdrop = LocalMiuixBackdrop.current
     val dialogContent: @Composable () -> Unit = {
         Scaffold(
             topBar = {
@@ -114,12 +110,6 @@ fun FileDiffDialog(file: ChangedFile, onDismiss: () -> Unit) {
         }
     }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        if (isGlassSupported && glassBackdrop != null) {
-            CnbGlassFullScreenSurface(backdrop = glassBackdrop, modifier = Modifier.fillMaxSize()) {
-                dialogContent()
-            }
-        } else {
-            dialogContent()
-        }
+        dialogContent()
     }
 }

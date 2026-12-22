@@ -123,24 +123,12 @@ private fun NpcCommentStatus(
                 }
             }
         }
-        val glassBackdrop = LocalMiuixBackdrop.current
-        if (isGlassSupported && glassBackdrop != null) {
-            CnbGlassDialog(
-                backdrop = glassBackdrop,
-                onDismissRequest = { showDetails = false },
-                title = name,
-            ) {
-                detailBody()
-                TextButton(onClick = { showDetails = false }) { Text("关闭") }
-            }
-        } else {
-            AlertDialog(
-                onDismissRequest = { showDetails = false },
-                title = { Text(name) },
-                text = { detailBody() },
-                confirmButton = { TextButton(onClick = { showDetails = false }) { Text("关闭") } },
-            )
-        }
+        AlertDialog(
+            onDismissRequest = { showDetails = false },
+            title = { Text(name) },
+            text = { detailBody() },
+            confirmButton = { TextButton(onClick = { showDetails = false }) { Text("关闭") } },
+        )
     }
 }
 

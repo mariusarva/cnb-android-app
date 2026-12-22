@@ -40,7 +40,7 @@ import top.maimaioo.cnbapp.android.ui.components.SortableProjectList
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchCatalogViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
-import top.maimaioo.cnbapp.android.ui.components.CnbGlassCard
+import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.RadioButton
@@ -66,10 +66,10 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
         Column(modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             Text("首页", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            CnbGlassCard(
+            CnbSolidCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                cornerRadius = 16.dp,
-                insideMargin = PaddingValues(vertical = 4.dp),
+                cornerRadius = 20.dp,
+                contentPadding = PaddingValues(vertical = 4.dp),
             ) {
                 ListItem(headlineContent = { Text("首页布局") },
                     leadingContent = { Icon(Icons.Default.ViewAgenda, contentDescription = null) },
@@ -98,10 +98,10 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
             }
             Text("应用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp))
-            CnbGlassCard(
+            CnbSolidCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                cornerRadius = 16.dp,
-                insideMargin = PaddingValues(vertical = 4.dp),
+                cornerRadius = 20.dp,
+                contentPadding = PaddingValues(vertical = 4.dp),
             ) {
                 ListItem(headlineContent = { Text("应用更新") },
                     supportingContent = { Text("检查 Release 或 Alpha 更新") },

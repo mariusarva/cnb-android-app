@@ -10,10 +10,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.navigation.compose.NavHost
-import top.maimaioo.cnbapp.android.ui.components.LocalMiuixBackdrop
-import top.maimaioo.cnbapp.android.ui.components.LocalMiuixLayerBackdrop
-import top.maimaioo.cnbapp.android.ui.components.rememberCnbLayerBackdrop
-import top.yukonga.miuix.kmp.blur.Backdrop
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
@@ -74,9 +70,6 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
     val accountScope: AccountViewModelScope = viewModel()
     val isLoggedIn by authViewModel.isLoggedIn.collectAsState()
     val accountGeneration by authViewModel.accountGeneration.collectAsState()
-    // Miuix Backdrop 管线：仅 API 33+ 创建，低版本为 null 全部回退旧组件。
-    val layerBackdrop = rememberCnbLayerBackdrop()
-    val glassBackdrop: Backdrop? = layerBackdrop
     val eligibility by app.updateRepository.alphaEligibility.collectAsState()
     val eligibleAccountGeneration by app.updateRepository.eligibleAccountGeneration.collectAsState()
     val targetRoute = resolveAuthDestination(
@@ -101,11 +94,7 @@ fun CNBAuthGraph(authViewModel: AuthViewModel) {
     // 账号切换时销毁旧导航与业务 ViewModel；同一账号资格变化由路由守卫即时拦截。
     key(accountGeneration) {
         val accountOwner = remember(accountScope, accountGeneration) { accountScope.ownerFor(accountGeneration) }
-        CompositionLocalProvider(
-            LocalViewModelStoreOwner provides accountOwner,
-            LocalMiuixLayerBackdrop provides layerBackdrop,
-            LocalMiuixBackdrop provides glassBackdrop,
-        ) {
+        CompositionLocalProvider(LocalViewModelStoreOwner provides accountOwner) {
             CNBAccountGraph(authViewModel, updateViewModel, targetRoute)
         }
     }

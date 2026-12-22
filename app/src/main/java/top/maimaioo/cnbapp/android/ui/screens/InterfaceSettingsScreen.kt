@@ -17,6 +17,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import top.maimaioo.cnbapp.android.ui.theme.BottomBarState
 import top.maimaioo.cnbapp.android.ui.theme.KeyColors
 import top.maimaioo.cnbapp.android.ui.theme.ThemeState
 import top.yukonga.miuix.kmp.basic.Card
@@ -47,7 +49,15 @@ private val themeModes = listOf(
     "莫奈深色" to ThemeState.MODE_MONET_DARK,
 )
 
-/** 界面与主题：主题模式（9 档）、种子色（跟随壁纸 + 7 色）。 */
+private val bottomBarLabels = listOf(
+    "home" to "首页",
+    "repos" to "仓库",
+    "issues" to "协作",
+    "builds" to "构建",
+    "profile" to "我的",
+)
+
+/** 界面与主题：主题模式（9 档）、种子色（跟随壁纸 + 7 色）、底栏可见项。 */
 @Composable
 fun InterfaceSettingsScreen(navController: NavController) {
     val context = LocalContext.current
@@ -141,6 +151,28 @@ fun InterfaceSettingsScreen(navController: NavController) {
                             Text("${seed.zh}  ${seed.en}", style = MaterialTheme.typography.bodyLarge)
                         }
                         RadioButton(selected = seedIndex == value, onClick = null)
+                    }
+                }
+            }
+
+            SmallTitle("底栏")
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                insideMargin = PaddingValues(vertical = 4.dp),
+                colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
+            ) {
+                bottomBarLabels.forEach { (route, label) ->
+                    val visible = BottomBarState.isVisible(route)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(label, style = MaterialTheme.typography.bodyLarge)
+                        Switch(
+                            checked = visible,
+                            onCheckedChange = { checked -> BottomBarState.setVisible(context, route, checked) },
+                        )
                     }
                 }
             }

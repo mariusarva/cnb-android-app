@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import kotlinx.coroutines.delay
@@ -45,6 +46,7 @@ internal fun SortableProjectList(
     after: LazyListScope.() -> Unit = {},
     onDraggingChanged: (Boolean) -> Unit = {},
     onRefresh: (() -> Unit)? = null,
+    contentBottomPadding: Dp = 0.dp,
     project: @Composable (Repo, (@Composable () -> Unit)?) -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -100,7 +102,7 @@ internal fun SortableProjectList(
     }
 
     LazyColumn(modifier = modifier.fillMaxSize().testTag("pinned-project-list"), state = listState,
-        contentPadding = PaddingValues(16.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + contentBottomPadding),
         verticalArrangement = if (bottomAlignedFooter) BottomAlignedFooterArrangement else Arrangement.spacedBy(12.dp)) {
         before()
         item("pinned-heading") {

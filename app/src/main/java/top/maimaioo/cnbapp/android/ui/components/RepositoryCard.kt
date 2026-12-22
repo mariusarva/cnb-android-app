@@ -18,7 +18,7 @@ import top.maimaioo.cnbapp.android.ui.format.visibilityLabel
 fun RepoCard(repo: Repo, isPinned: Boolean? = null, pinEnabled: Boolean = true,
     onPinChange: (Boolean) -> Unit = {}, onClick: () -> Unit = {}) {
     val timeZone = rememberDeviceTimeZone()
-    CnbGlassCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp, onClick = onClick) {
+    CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp, onClick = onClick) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text(repo.path, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.primary,

@@ -36,6 +36,7 @@ import top.maimaioo.cnbapp.android.repository.HomeProjectState
 import top.maimaioo.cnbapp.android.repository.homeIssueLabel
 import top.maimaioo.cnbapp.android.repository.homePullLabel
 import top.maimaioo.cnbapp.android.repository.isActiveBuildStatus
+import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.maimaioo.cnbapp.android.ui.components.RepositoryPinButton
 import top.maimaioo.cnbapp.android.ui.components.SortableProjectList
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
@@ -95,7 +96,7 @@ internal fun HomeContent(
     onRefresh: () -> Unit = {},
 ) {
     SortableProjectList(repos = pinned, title = "常用项目", onOrder = onOrder, bottomAlignedFooter = true, onDraggingChanged = onDraggingChanged,
-        onRefresh = onRefresh,
+        onRefresh = onRefresh, contentBottomPadding = 96.dp,
         after = {
             if (pinned.isEmpty()) item("home-empty") {
                 Text(accountMessage ?: "暂无钉住的仓库", style = MaterialTheme.typography.bodyMedium,
@@ -179,14 +180,12 @@ internal fun HomeContent(
             }
         }
         if (layout == HomeLayout.CARDS) {
-            Card(
-                modifier = Modifier.fillMaxWidth().border(
-                    1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp),
-                ),
-                cornerRadius = 16.dp,
-                colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
+            CnbSolidCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 20.dp,
+                contentPadding = PaddingValues(14.dp),
             ) {
-                Column(Modifier.padding(14.dp), content = content)
+                content()
             }
         } else {
             Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
