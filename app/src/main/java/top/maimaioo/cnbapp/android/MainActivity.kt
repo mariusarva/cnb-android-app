@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import top.maimaioo.cnbapp.android.ui.navigation.CNBAuthGraph
 import top.maimaioo.cnbapp.android.ui.theme.CNBTheme
+import top.maimaioo.cnbapp.android.ui.theme.ThemeState
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModelFactory
 
@@ -23,6 +24,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeState.load(applicationContext)
         setContent {
             CNBTheme {
                 CNBAuthGraph(authViewModel)

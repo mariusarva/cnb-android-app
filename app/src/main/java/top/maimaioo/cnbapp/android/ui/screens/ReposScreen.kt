@@ -27,6 +27,9 @@ import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.MainViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
 
 /** 当前账号可见仓库：本地搜索和筛选，显式刷新目录。 */
 @Composable
@@ -47,11 +50,12 @@ fun ReposScreen(navController: NavController, authViewModel: AuthViewModel, work
     val listState = rememberLazyListState()
 
     Column(modifier = Modifier.fillMaxSize()) {
-        OutlinedTextField(
+        TextField(
             value = query,
             onValueChange = { query = it },
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            placeholder = { Text("搜索名称、路径或描述") },
+            label = "搜索名称、路径或描述",
+            useLabelAsPlaceholder = true,
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             trailingIcon = {
                 if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {

@@ -15,6 +15,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.navigation.NavController
@@ -63,14 +68,17 @@ fun MainScreen(
     // 离开主界面进入详情时保留所在 Tab，返回后恢复原列表而不是重新选中首页。
     var selectedTab by rememberSaveable { mutableStateOf(tabs[0].route) }
     val tabStates = rememberSaveableStateHolder()
+    val scrollBehavior = MiuixScrollBehavior()
     val user by authViewModel.currentUser.collectAsState()
     // 详情仍由导航栈逐级返回；主标签先回首页，首页交给系统退出。
     BackHandler(enabled = selectedTab != "home") { selectedTab = "home" }
     LaunchedEffect(selectedTab) { AppDiagnostics.record("navigation", "main_tab=$selectedTab") }
     MiuixScaffold(
         topBar = {
-            SmallTopAppBar(
+            TopAppBar(
                 title = tabs.firstOrNull { it.route == selectedTab }?.label ?: "CNB",
+                largeTitle = tabs.firstOrNull { it.route == selectedTab }?.label ?: "CNB",
+                scrollBehavior = scrollBehavior,
                 actions = {
                     if (selectedTab == "home") {
                         IconButton(onClick = { workbench.refresh() }) {
@@ -102,7 +110,7 @@ fun MainScreen(
             }
         }
     ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
+        Box(modifier = Modifier.padding(innerPadding).nestedScroll(scrollBehavior.nestedScrollConnection)) {
             tabStates.SaveableStateProvider(selectedTab) {
                 when (selectedTab) {
                     "home" -> HomeScreen(navController, authViewModel, workbench)

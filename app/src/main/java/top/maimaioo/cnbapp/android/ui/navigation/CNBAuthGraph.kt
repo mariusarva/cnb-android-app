@@ -25,6 +25,7 @@ import top.maimaioo.cnbapp.android.ui.screens.PullRequestDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.RepoDetailScreen
 import top.maimaioo.cnbapp.android.ui.screens.GroupReposScreen
 import top.maimaioo.cnbapp.android.ui.screens.HomeSettingsScreen
+import top.maimaioo.cnbapp.android.ui.screens.InterfaceSettingsScreen
 import top.maimaioo.cnbapp.android.ui.screens.HomeLayoutScreen
 import top.maimaioo.cnbapp.android.ui.screens.HomeProjectsScreen
 import top.maimaioo.cnbapp.android.ui.screens.MyGroupsScreen
@@ -215,6 +216,9 @@ private fun CNBAccountGraph(
         }
         composable(Routes.SETTINGS) {
             AccountBusinessContent(targetRoute, gate) { HomeSettingsScreen(navController, workbench) }
+        }
+        composable(Routes.INTERFACE_SETTINGS) {
+            AccountBusinessContent(targetRoute, gate) { InterfaceSettingsScreen(navController) }
         }
         composable(Routes.DIAGNOSTICS) {
             AccountBusinessContent(targetRoute, gate) {

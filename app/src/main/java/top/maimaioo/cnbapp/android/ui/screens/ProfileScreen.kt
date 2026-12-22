@@ -23,6 +23,12 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.components.CnbAvatar
 import top.maimaioo.cnbapp.android.ui.components.cnbUserAvatarUrl
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
 
 /**
  * 我的 Tab：个人资料、设置、退出登录。
@@ -170,7 +176,7 @@ internal fun ProfileContent(
         )
 
         // 关于
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface)) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text("CNB 第三方非官方客户端", fontWeight = FontWeight.Medium)
                 Text(
@@ -191,7 +197,7 @@ internal fun ProfileContent(
                     .fillMaxWidth()
                     .heightIn(min = 50.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.errorContainer,
+                    color = MaterialTheme.colorScheme.errorContainer,
                     contentColor = MaterialTheme.colorScheme.onErrorContainer
                 )
             ) {

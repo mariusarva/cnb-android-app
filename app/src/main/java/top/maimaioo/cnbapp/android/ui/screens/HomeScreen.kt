@@ -41,6 +41,9 @@ import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 
 /** 首页围绕手动钉住的常用项目，两种布局共用数据、顺序与访问边界。 */
 @Composable
@@ -172,7 +175,7 @@ internal fun HomeContent(
             }
         }
         if (layout == HomeLayout.CARDS) {
-            OutlinedCard(Modifier.fillMaxWidth(), colors = CardDefaults.outlinedCardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface)) {
                 Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), content = content)
             }
         } else {

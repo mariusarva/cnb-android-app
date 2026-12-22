@@ -27,6 +27,8 @@ import top.maimaioo.cnbapp.android.data.model.npcStatuses
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
 import top.maimaioo.cnbapp.android.utils.CnbBuildTarget
 import top.maimaioo.cnbapp.android.utils.parseCnbBuildTarget
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 
 /** Issue 与 PR 共用评论卡片；NPC 状态完全来自该评论的 statuses.npc。 */
 @Composable
@@ -37,7 +39,7 @@ fun CommentCard(
     repoPath: String? = null,
     onOpenBuild: ((CnbBuildTarget) -> Unit)? = null,
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface)) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
                 text = "@${note.author?.username.orEmpty()} · ${formatBuildTimestamp(note.created_at, timeZone).orEmpty()}",

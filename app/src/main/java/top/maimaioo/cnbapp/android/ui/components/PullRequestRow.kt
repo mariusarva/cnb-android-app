@@ -13,6 +13,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListItem
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 
 /** 个人协作列表和仓库 PR 列表共用状态、作者及更新时间展示。 */
 @Composable
@@ -34,9 +36,9 @@ fun PullRequestRow(
     }
 
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
+        onClick = onClick,
     ) {
         Row(modifier = Modifier.padding(12.dp)) {
             Icon(

@@ -9,6 +9,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -35,6 +36,11 @@ import top.maimaioo.cnbapp.android.ui.components.SortableProjectList
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchCatalogViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.RadioButton
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -71,6 +77,11 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
                 leadingContent = { Icon(Icons.Default.Sync, contentDescription = null) },
                 trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
                 modifier = Modifier.clickable { navController.navigate(Routes.HOME_SYNC) })
+            ListItem(headlineContent = { Text("界面与主题") },
+                supportingContent = { Text("主题模式、种子色") },
+                leadingContent = { Icon(Icons.Default.Palette, contentDescription = null) },
+                trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+                modifier = Modifier.clickable { navController.navigate(Routes.INTERFACE_SETTINGS) })
             Text("应用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp))
             ListItem(headlineContent = { Text("应用更新") },
@@ -165,8 +176,9 @@ fun HomeProjectsScreen(navController: NavController, workbench: WorkbenchViewMod
                 if (pinned.isEmpty()) item("no-pins") { Text("暂无钉住的仓库", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 item("available-heading") { Text("可选仓库", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp)) }
                 item("search") {
-                    OutlinedTextField(query, { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                        placeholder = { Text("搜索仓库") }, leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) })
+                    TextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                        label = "搜索仓库", useLabelAsPlaceholder = true,
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) })
                 }
                 if (available.loading) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 available.error?.let { message -> item("error") { RepositoryFeedback(message, !available.loading) { catalog.loadRepos(true) } } }

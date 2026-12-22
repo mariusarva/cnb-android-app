@@ -42,6 +42,10 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestScope
 import top.maimaioo.cnbapp.android.ui.viewmodel.pullRequestFailureReason
 import top.maimaioo.cnbapp.android.repository.PullRequestPeriod
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 
 internal fun filterIssueLists(
     assignedOpen: List<Issue>,
@@ -570,9 +574,9 @@ private fun PullRequestFailuresDialog(
 @Composable
 fun IssueRow(issue: Issue, showRepository: Boolean = true, onClick: () -> Unit = {}) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
+        onClick = onClick,
     ) {
         Row(modifier = Modifier.padding(12.dp)) {
             Icon(

@@ -12,6 +12,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import top.maimaioo.cnbapp.android.ui.viewmodel.CommentAttachmentItem
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 
 @Composable
 internal fun CommentAttachmentBar(items: List<CommentAttachmentItem>, enabled: Boolean,

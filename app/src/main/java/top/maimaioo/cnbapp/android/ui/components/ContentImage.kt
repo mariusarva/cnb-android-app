@@ -20,6 +20,7 @@ import coil.request.ImageRequest
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 
 /** 正文与仓库文件共用图片加载、失败重试及双指缩放预览。 */
 @Composable

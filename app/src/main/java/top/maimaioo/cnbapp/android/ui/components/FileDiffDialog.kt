@@ -23,6 +23,7 @@ import androidx.compose.ui.window.DialogProperties
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.ui.format.DiffLineKind
 import top.maimaioo.cnbapp.android.ui.format.parseUnifiedDiff
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 
 /** 展示已加载的文件 patch；展开、滚动和返回均不再发起网络请求。 */
 @OptIn(ExperimentalMaterial3Api::class)

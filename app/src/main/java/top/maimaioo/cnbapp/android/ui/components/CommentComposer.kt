@@ -31,15 +31,9 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -68,6 +62,12 @@ import top.maimaioo.cnbapp.android.ui.mentions.insertCommentMention
 import top.maimaioo.cnbapp.android.ui.mentions.isValidCommentUsername
 import top.maimaioo.cnbapp.android.ui.mentions.isNpcNamespaceMentionQuery
 import top.maimaioo.cnbapp.android.ui.mentions.replaceCommentMentionQuery
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 
 /** Issue 与 PR 共用的评论输入框，保留输入法组合态并支持光标处的用户和 NPC 提及。 */
 @Composable
@@ -345,14 +345,15 @@ fun CommentComposer(
                 modifier = Modifier.fillMaxWidth().padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                OutlinedTextField(
+                TextField(
                     value = value,
                     onValueChange = onValueChange,
                     modifier = Modifier.weight(1f)
                         .focusRequester(focusRequester)
                         .onFocusChanged { focused = it.isFocused },
                     enabled = enabled && !sending,
-                    placeholder = { Text("输入评论，@ 提及用户或 NPC") },
+                    label = "输入评论，@ 提及用户或 NPC",
+                    useLabelAsPlaceholder = true,
                     maxLines = 4,
                 )
                 Spacer(modifier = Modifier.width(8.dp))

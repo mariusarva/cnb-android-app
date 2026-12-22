@@ -22,6 +22,9 @@ import androidx.compose.ui.unit.dp
 import top.maimaioo.cnbapp.android.data.model.Branch
 import top.maimaioo.cnbapp.android.data.model.Tag
 import top.maimaioo.cnbapp.android.ui.viewmodel.RepositoryPageState
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.TextField
 
 /** 提交列表与代码页共用的分支入口；当前版本始终可见。 */
 @Composable
@@ -65,8 +68,8 @@ fun RepositoryRefSheet(branches: RepositoryPageState<Branch>, tags: RepositoryPa
                 Tab(selected = !selectingTags, onClick = { showTags = false }, text = { Text("分支") })
                 Tab(selected = selectingTags, onClick = { showTags = true }, text = { Text("标签") })
             }
-            OutlinedTextField(value = query, onValueChange = { query = it }, singleLine = true,
-                placeholder = { Text(if (selectingTags) "搜索标签" else "搜索分支") },
+            TextField(value = query, onValueChange = { query = it }, singleLine = true,
+                label = if (selectingTags) "搜索标签" else "搜索分支", useLabelAsPlaceholder = true,
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).testTag("$testTagPrefix-search"))
             LazyColumn(state = listState, modifier = Modifier.weight(1f).testTag("$testTagPrefix-list")) {

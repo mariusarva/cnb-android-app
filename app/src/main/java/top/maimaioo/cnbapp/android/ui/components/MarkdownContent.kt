@@ -23,6 +23,7 @@ import org.commonmark.node.Paragraph as MarkdownParagraphNode
 import top.maimaioo.cnbapp.android.ui.markdown.*
 import top.maimaioo.cnbapp.android.utils.resolveContentLink
 import top.maimaioo.cnbapp.android.utils.resolveContentImageLink
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 
 /** Issue/PR 正文、评论与 Release 更新说明的统一原生 Markdown 展示。 */
 @Composable
