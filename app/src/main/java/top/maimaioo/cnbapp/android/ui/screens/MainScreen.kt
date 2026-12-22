@@ -73,7 +73,7 @@ fun MainScreen(
             )
         },
         bottomBar = {
-            NavigationBar {
+            NavigationBar(showDivider = true) {
                 tabs.forEach { tab ->
                     NavigationBarItem(
                         selected = selectedTab == tab.route,

@@ -1,7 +1,9 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.CheckCircleOutline
@@ -136,7 +138,6 @@ internal fun HomeContent(
                 state?.error != null -> HomeSummaryRow(Icons.Default.History, state.error, true) { onRetry(pinnedRepo) }
                 state == null || state.loading -> HomeSummaryRow(Icons.Default.History, "正在加载项目状态…") {}
                 else -> {
-                    if (layout == HomeLayout.CARDS) HorizontalDivider(Modifier.padding(top = 6.dp, bottom = 4.dp))
                     val build = state.build.value
                     val buildResult = homeBuildResult(build?.status)
                     HomeSummaryRow(
@@ -178,8 +179,14 @@ internal fun HomeContent(
             }
         }
         if (layout == HomeLayout.CARDS) {
-            Card(Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), content = content)
+            Card(
+                modifier = Modifier.fillMaxWidth().border(
+                    1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp),
+                ),
+                cornerRadius = 16.dp,
+                colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
+            ) {
+                Column(Modifier.padding(14.dp), content = content)
             }
         } else {
             Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {

@@ -44,6 +44,9 @@ fun CNBTheme(
         primaryVariant = accent,
         onPrimary = onAccent,
         onPrimaryVariant = accent,
+        background = Color(0xFFF5F5F5),
+        surface = Color(0xFFFFFFFF),
+        surfaceVariant = Color(0xFFEFEFEF),
     )
     val darkColors = if (grayBlack) {
         miuixDarkColorScheme().copy(
@@ -51,9 +54,9 @@ fun CNBTheme(
             primaryVariant = accent,
             onPrimary = onAccent,
             onPrimaryVariant = accent,
-            background = Color(0xFF1C1C1E),
-            surface = Color(0xFF2C2C2E),
-            surfaceVariant = Color(0xFF3A3A3C),
+            background = Color(0xFF121212),
+            surface = Color(0xFF1E1E1E),
+            surfaceVariant = Color(0xFF2A2A2A),
         )
     } else {
         miuixDarkColorScheme().copy(

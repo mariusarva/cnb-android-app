@@ -1,5 +1,6 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -15,6 +16,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
@@ -53,13 +55,17 @@ fun ReposScreen(navController: NavController, authViewModel: AuthViewModel, work
         TextField(
             value = query,
             onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+                .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp)),
             label = "搜索名称、路径或描述",
             useLabelAsPlaceholder = true,
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            cornerRadius = 24.dp,
             trailingIcon = {
-                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
-                    Icon(Icons.Default.Clear, contentDescription = "清空搜索")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                        Icon(Icons.Default.Clear, contentDescription = "清空搜索")
+                    }
+                    Icon(Icons.Default.Search, contentDescription = "搜索", modifier = Modifier.padding(end = 12.dp))
                 }
             },
             singleLine = true,

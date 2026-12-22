@@ -1,8 +1,10 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -10,6 +12,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Refresh
@@ -37,6 +40,8 @@ import top.maimaioo.cnbapp.android.ui.components.SortableProjectList
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchCatalogViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.RadioButton
@@ -59,43 +64,61 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
     val pinned by workbench.pinned.collectAsState()
     val sync by workbench.syncStatus.collectAsState()
     HomeSettingsPage("设置", navController) { modifier ->
-        Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Column(modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
             Text("首页", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            ListItem(headlineContent = { Text("首页布局") },
-                leadingContent = { Icon(Icons.Default.ViewAgenda, contentDescription = null) },
-                trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(layout.label, style = MaterialTheme.typography.bodySmall)
-                    Icon(Icons.Default.ChevronRight, contentDescription = null)
-                } }, modifier = Modifier.clickable { navController.navigate(Routes.HOME_LAYOUT) })
-            ListItem(headlineContent = { Text("首页常用项目") }, supportingContent = { Text("选择项目与调整顺序") },
-                leadingContent = { Icon(Icons.Default.PushPin, contentDescription = null) },
-                trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${pinned.size} 个", style = MaterialTheme.typography.bodySmall)
-                    Icon(Icons.Default.ChevronRight, contentDescription = null)
-                } }, modifier = Modifier.clickable { navController.navigate(Routes.HOME_PROJECTS) })
-            ListItem(headlineContent = { Text("多设备同步") }, supportingContent = { Text(sync.phase.label) },
-                leadingContent = { Icon(Icons.Default.Sync, contentDescription = null) },
-                trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable { navController.navigate(Routes.HOME_SYNC) })
-            ListItem(headlineContent = { Text("界面与主题") },
-                supportingContent = { Text("主题模式、种子色") },
-                leadingContent = { Icon(Icons.Default.Palette, contentDescription = null) },
-                trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable { navController.navigate(Routes.INTERFACE_SETTINGS) })
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                cornerRadius = 16.dp,
+                colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
+                insideMargin = PaddingValues(vertical = 4.dp),
+            ) {
+                ListItem(headlineContent = { Text("首页布局") },
+                    leadingContent = { Icon(Icons.Default.ViewAgenda, contentDescription = null) },
+                    trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(layout.label, style = MaterialTheme.typography.bodySmall)
+                        Icon(Icons.Default.ChevronRight, contentDescription = null)
+                    } }, modifier = Modifier.clickable { navController.navigate(Routes.HOME_LAYOUT) })
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
+                ListItem(headlineContent = { Text("首页常用项目") }, supportingContent = { Text("选择项目与调整顺序") },
+                    leadingContent = { Icon(Icons.Default.PushPin, contentDescription = null) },
+                    trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${pinned.size} 个", style = MaterialTheme.typography.bodySmall)
+                        Icon(Icons.Default.ChevronRight, contentDescription = null)
+                    } }, modifier = Modifier.clickable { navController.navigate(Routes.HOME_PROJECTS) })
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
+                ListItem(headlineContent = { Text("多设备同步") }, supportingContent = { Text(sync.phase.label) },
+                    leadingContent = { Icon(Icons.Default.Sync, contentDescription = null) },
+                    trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+                    modifier = Modifier.clickable { navController.navigate(Routes.HOME_SYNC) })
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
+                ListItem(headlineContent = { Text("界面与主题") },
+                    supportingContent = { Text("主题模式、种子色") },
+                    leadingContent = { Icon(Icons.Default.Palette, contentDescription = null) },
+                    trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+                    modifier = Modifier.clickable { navController.navigate(Routes.INTERFACE_SETTINGS) })
+            }
             Text("应用", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp))
-            ListItem(headlineContent = { Text("应用更新") },
-                supportingContent = { Text("检查 Release 或 Alpha 更新") },
-                leadingContent = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
-                trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
-                modifier = Modifier.clickable { navController.navigate(Routes.UPDATE) })
-            if (AppDiagnostics.enabled) {
-                ListItem(headlineContent = { Text("诊断日志") },
-                    supportingContent = { Text("查看、筛选并导出日志") },
-                    leadingContent = { Icon(Icons.Default.BugReport, contentDescription = null) },
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                cornerRadius = 16.dp,
+                colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
+                insideMargin = PaddingValues(vertical = 4.dp),
+            ) {
+                ListItem(headlineContent = { Text("应用更新") },
+                    supportingContent = { Text("检查 Release 或 Alpha 更新") },
+                    leadingContent = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
                     trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
-                    modifier = Modifier.clickable { navController.navigate(Routes.DIAGNOSTICS) })
+                    modifier = Modifier.clickable { navController.navigate(Routes.UPDATE) })
+                if (AppDiagnostics.enabled) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
+                    ListItem(headlineContent = { Text("诊断日志") },
+                        supportingContent = { Text("查看、筛选并导出日志") },
+                        leadingContent = { Icon(Icons.Default.BugReport, contentDescription = null) },
+                        trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+                        modifier = Modifier.clickable { navController.navigate(Routes.DIAGNOSTICS) })
+                }
             }
         }
     }
@@ -191,9 +214,20 @@ fun HomeProjectsScreen(navController: NavController, workbench: WorkbenchViewMod
                 if (pinned.isEmpty()) item("no-pins") { Text("暂无钉住的仓库", color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 item("available-heading") { Text("可选仓库", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp)) }
                 item("search") {
-                    TextField(value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                    TextField(value = query, onValueChange = { query = it },
+                        modifier = Modifier.fillMaxWidth()
+                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp)),
+                        singleLine = true,
                         label = "搜索仓库", useLabelAsPlaceholder = true,
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) })
+                        cornerRadius = 24.dp,
+                        trailingIcon = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+                                    Icon(Icons.Default.Clear, contentDescription = "清空搜索")
+                                }
+                                Icon(Icons.Default.Search, contentDescription = "搜索", modifier = Modifier.padding(end = 12.dp))
+                            }
+                        })
                 }
                 if (available.loading) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 available.error?.let { message -> item("error") { RepositoryFeedback(message, !available.loading) { catalog.loadRepos(true) } } }

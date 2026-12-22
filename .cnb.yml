@@ -18,7 +18,8 @@
           image: $ANDROID_BUILD_IMAGE
           script: |
             chmod +x ./gradlew
-            ./gradlew assembleRelease -PCNB_APP_ID=cnb-android-app -PCNB_OAUTH_MODE=broker -PCNB_APP_SERVICE_BASE_URL=https://cnb.cool/ -PCNB_VERSION_NAME=1.0.0 -PCNB_VERSION_CODE=1000000 --no-daemon --stacktrace
+            mkdir -p .cnb/signing && base64 -d .cnb/signing/keystore.b64 > /tmp/cnb-release.p12
+            ./gradlew assembleRelease -PCNB_APP_ID=cnb-android-app -PCNB_OAUTH_MODE=broker -PCNB_APP_SERVICE_BASE_URL=https://cnb.cool/ -PCNB_VERSION_NAME=1.0.0 -PCNB_VERSION_CODE=1000000 -PCNB_SIGNING_KEYSTORE_PATH=/tmp/cnb-release.p12 -PCNB_SIGNING_STORE_PASSWORD=__CNB_SIGNING_PASSWORD__ -PCNB_SIGNING_KEY_ALIAS=cnb-android-app -PCNB_SIGNING_KEY_PASSWORD=__CNB_SIGNING_PASSWORD__ --no-daemon --stacktrace
             ls -l app/build/outputs/apk/release/
         - name: upload-apk
           image: cnbcool/attachments:latest
