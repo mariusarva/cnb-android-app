@@ -106,13 +106,16 @@ internal fun SortableProjectList(
         verticalArrangement = if (bottomAlignedFooter) BottomAlignedFooterArrangement else Arrangement.spacedBy(12.dp)) {
         before()
         item("pinned-heading") {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                if (onRefresh != null) IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, contentDescription = "刷新") }
-                if (repos.isNotEmpty()) IconButton(onClick = { sorting = !sorting }) {
-                    Icon(if (sorting) Icons.Default.Check else Icons.Default.SwapVert,
-                        contentDescription = if (sorting) "完成" else "排序")
-                }
+                if (onRefresh != null) CnbIconAction(Icons.Default.Refresh, "刷新", onClick = onRefresh)
+                if (repos.isNotEmpty()) CnbIconAction(
+                    icon = if (sorting) Icons.Default.Check else Icons.Default.SwapVert,
+                    contentDescription = if (sorting) "完成" else "排序",
+                    onClick = { sorting = !sorting },
+                    tint = if (sorting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
         }
         items(order, key = Repo::path) { repo ->

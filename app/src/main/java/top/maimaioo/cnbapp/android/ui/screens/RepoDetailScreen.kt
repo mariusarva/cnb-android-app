@@ -43,7 +43,11 @@ import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.*
+import top.maimaioo.cnbapp.android.ui.components.CnbBadge
+import top.maimaioo.cnbapp.android.ui.components.CnbPill
+import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.maimaioo.cnbapp.android.ui.components.PullRequestRow
+import top.maimaioo.cnbapp.android.ui.components.cnbTintSurface
 import top.maimaioo.cnbapp.android.ui.components.RepositoryFeedback
 import top.maimaioo.cnbapp.android.ui.components.RepositoryRefSelector
 import top.maimaioo.cnbapp.android.ui.components.RepositoryRefSheet
@@ -181,8 +185,8 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
                     when (selectedTab) {
                         RepositoryTab.CODE -> CodeBrowserContent(repoPath, codeViewModel, exit)
                         RepositoryTab.COMMITS -> RepositoryPagedList(commits, "暂无提交", Commit::id, viewModel::loadMore, viewModel::retry) { commit ->
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+                                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(commit.displayTitle, fontWeight = FontWeight.Medium)
                                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                         Column(modifier = Modifier.weight(1f).testTag("commit-summary:${commit.id}"),
@@ -254,9 +258,9 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
 
 @Composable
 private fun RepositoryFilters(second: Boolean, firstLabel: String, secondLabel: String, onChange: (Boolean) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        FilterChip(selected = !second, onClick = { onChange(false) }, label = { Text(firstLabel) })
-        FilterChip(selected = second, onClick = { onChange(true) }, label = { Text(secondLabel) })
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CnbPill(text = firstLabel, selected = !second, onClick = { onChange(false) })
+        CnbPill(text = secondLabel, selected = second, onClick = { onChange(true) })
     }
 }
 
@@ -264,8 +268,8 @@ private fun RepositoryFilters(second: Boolean, firstLabel: String, secondLabel: 
 private fun <T> RepositoryPagedList(state: RepositoryPageState<T>, emptyText: String, identity: (T) -> String,
     onMore: () -> Unit, onRetry: () -> Unit, content: @Composable (T) -> Unit) {
     LazyColumn(modifier = Modifier.fillMaxSize().testTag("repository-page-list"), state = rememberLazyListState(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (state.loading) item("loading") {
             LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         }
@@ -287,19 +291,25 @@ private fun <T> RepositoryPagedList(state: RepositoryPageState<T>, emptyText: St
 private fun RepositoryInformation(repo: Repo, loading: Boolean, error: String?, canRetry: Boolean,
     onRetry: () -> Unit, onCode: () -> Unit, onUpstream: (String) -> Unit, modifier: Modifier = Modifier) {
     val timeZone = rememberDeviceTimeZone()
-    LazyColumn(modifier = modifier, state = rememberLazyListState(), contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    LazyColumn(modifier = modifier, state = rememberLazyListState(),
+        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (loading) item("loading") { LinearProgressIndicator(modifier = Modifier.fillMaxWidth()) }
         error?.let { item("error") { RepositoryFeedback(it, !loading && canRetry, onRetry) } }
         item("repo") {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(repo.name.ifBlank { repo.path.substringAfterLast('/') }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                     Text(repo.path, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     val labels = listOfNotNull(repo.visibilityLabel(), "已归档".takeIf { repo.archived }, repo.language?.takeIf(String::isNotBlank))
                     if (labels.isNotEmpty()) Text(labels.joinToString(" · "))
                     repo.description?.takeIf(String::isNotBlank)?.let { Text(it) }
-                    Text("★ ${repo.star_count}    ⑂ ${repo.fork_count}")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CnbBadge("★ ${repo.star_count}", containerColor = cnbTintSurface(0.07f),
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                        CnbBadge("⑂ ${repo.fork_count}", containerColor = cnbTintSurface(0.07f),
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                     repo.default_branch?.takeIf(String::isNotBlank)?.let {
                         Text("默认分支：$it", modifier = Modifier.clickable(onClick = onCode), color = MaterialTheme.colorScheme.primary)
                     }

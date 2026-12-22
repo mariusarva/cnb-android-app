@@ -53,7 +53,10 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.buildLoadFailureReason
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.maimaioo.cnbapp.android.ui.components.CnbIconAction
 import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
+import top.maimaioo.cnbapp.android.ui.components.cnbTintSurface
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.border
 
 /**
@@ -117,22 +120,13 @@ fun BuildsScreen(navController: NavController, authViewModel: AuthViewModel) {
                             )
                         }
                     }
-                    IconButton(
-                        onClick = { mainViewModel.refreshBuilds() },
-                        enabled = !loading,
-                    ) {
-                        Icon(Icons.Filled.Refresh, contentDescription = "刷新构建")
-                    }
-                    IconButton(
-                        onClick = {
-                            mainViewModel.clearBuildCache()
-                            coroutineScope.launch {
-                                snackbarHostState.showSnackbar("缓存已清理，正在重新加载")
-                            }
-                        },
-                    ) {
-                        Icon(Icons.Filled.DeleteSweep, contentDescription = "清理构建缓存")
-                    }
+                    CnbIconAction(Icons.Filled.Refresh, "刷新构建", onClick = { mainViewModel.refreshBuilds() }, enabled = !loading)
+                    CnbIconAction(Icons.Filled.DeleteSweep, "清理构建缓存", onClick = {
+                        mainViewModel.clearBuildCache()
+                        coroutineScope.launch {
+                            snackbarHostState.showSnackbar("缓存已清理，正在重新加载")
+                        }
+                    })
                 }
             }
             error?.let { message ->
@@ -184,10 +178,11 @@ internal fun BuildLoadingErrorCard(
     onRetry: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f), RoundedCornerShape(16.dp)),
+        modifier = Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f), RoundedCornerShape(20.dp)),
+        cornerRadius = 20.dp,
         colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     imageVector = Icons.Filled.ErrorOutline,
@@ -308,12 +303,14 @@ fun BuildCard(
         onClick = onClick,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BuildStatusDot(build.status)
-                Spacer(modifier = Modifier.width(10.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(
+                    modifier = Modifier.size(28.dp).clip(CircleShape).background(cnbTintSurface(0.07f)),
+                    contentAlignment = Alignment.Center,
+                ) { BuildStatusDot(build.status) }
                 Text(
                     text = build.displayTitle,
                     modifier = Modifier.weight(1f),
@@ -324,7 +321,8 @@ fun BuildCard(
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowForward,
                     contentDescription = "查看构建详情",
-                    modifier = Modifier.padding(start = 8.dp).size(18.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
                 )
             }
             Text(

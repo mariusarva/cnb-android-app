@@ -48,6 +48,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Build
+import top.maimaioo.cnbapp.android.ui.components.CnbBadge
+import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
+import top.maimaioo.cnbapp.android.ui.components.cnbTintSurface
 import top.maimaioo.cnbapp.android.ui.format.formatBuildDuration
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
 import top.maimaioo.cnbapp.android.ui.format.BuildLogSeverity
@@ -114,8 +117,8 @@ fun BuildDetailScreen(repoPath: String, sn: String, navController: NavController
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 item {
                     if (loading) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
@@ -229,22 +232,21 @@ internal fun BuildDetailContent(
 
 @Composable
 private fun BuildDetailSummaryCard(build: Build, repoPath: String, sn: String) {
-    Card(
+    CnbSolidCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 8.dp,
-        colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surfaceVariant),
+        cornerRadius = 18.dp,
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 BuildStatusDot(build.status)
                 Spacer(modifier = Modifier.size(8.dp))
-                Text(
-                    build.status.ifBlank { "未知状态" },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                CnbBadge(
+                    text = build.status.ifBlank { "未知状态" },
+                    containerColor = cnbTintSurface(0.10f),
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.weight(1f))
                 Text(
@@ -367,7 +369,7 @@ private fun BuildStageLogViewer(lines: List<String>, logKey: String) {
 
     Surface(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(14.dp),
         color = colors.surfaceVariant,
         border = BorderStroke(1.dp, colors.outlineVariant),
     ) {
@@ -458,7 +460,7 @@ private fun BuildLogNotice(text: String, isError: Boolean) {
     val colors = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(12.dp),
         color = if (isError) colors.errorContainer else colors.surfaceVariant,
     ) {
         Text(

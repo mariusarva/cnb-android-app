@@ -23,6 +23,7 @@ import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.ui.format.formatBuildTimestamp
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
+import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
 import top.maimaioo.cnbapp.android.ui.comments.SubmittedCommentDraftEffect
 import top.maimaioo.cnbapp.android.ui.components.CommentCard
@@ -183,8 +184,8 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (loading && issue == null) {
                 item(key = "issue-loading") {
@@ -215,8 +216,8 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
             // Issue 主体
             issue?.let { i ->
                 item(key = "issue-content") {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp)) {
+                    CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+                        Column(modifier = Modifier.padding(14.dp)) {
                             Text(i.title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             Spacer(modifier = Modifier.height(8.dp))
                             Text(

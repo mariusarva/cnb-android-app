@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
@@ -22,6 +23,9 @@ import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.components.CnbAvatar
+import top.maimaioo.cnbapp.android.ui.components.CnbIconTile
+import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
+import top.maimaioo.cnbapp.android.ui.components.CnbStat
 import top.maimaioo.cnbapp.android.ui.components.cnbUserAvatarUrl
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -157,27 +161,38 @@ internal fun ProfileContent(
             val repoCount = user?.repoCount?.takeIf { it > 0 }
                 ?: user?.repositoryCount
                 ?: 0
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                StatItem("关注", user?.followingCount ?: 0)
-                StatItem("粉丝", user?.followerCount ?: 0)
-                StatItem("仓库", repoCount)
+            CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    StatItem("关注", user?.followingCount ?: 0)
+                    StatItem("粉丝", user?.followerCount ?: 0)
+                    StatItem("仓库", repoCount)
+                }
             }
         }
 
-        Spacer(modifier = Modifier.height(32.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
-        ListItem(
-            modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenSettings),
-            headlineContent = { Text("设置") },
-            leadingContent = { Icon(Icons.Filled.Settings, contentDescription = null) },
-        )
+        CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp, onClick = onOpenSettings) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CnbIconTile(Icons.Filled.Settings, size = 36.dp)
+                Text("设置", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, contentDescription = null,
+                    modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
 
         // 关于
-        Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface)) {
-            Column(modifier = Modifier.padding(16.dp)) {
+        CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 20.dp) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("CNB 第三方非官方客户端", fontWeight = FontWeight.Medium)
                 Text(
                     text = "本软件为第三方开发的非官方客户端，与 CNB 官方无关。\n版本 ${BuildConfig.VERSION_NAME} · 使用 CNB Open API",
@@ -211,8 +226,5 @@ internal fun ProfileContent(
 
 @Composable
 fun StatItem(label: String, count: Int) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(count.toString(), fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        Text(label, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
+    CnbStat(label = label, value = count.toString())
 }

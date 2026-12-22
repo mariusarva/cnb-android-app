@@ -34,6 +34,9 @@ import top.maimaioo.cnbapp.android.data.model.PullRequestStatistics
 import top.maimaioo.cnbapp.android.network.ChangedFile
 import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.format.formatLineChanges
+import top.maimaioo.cnbapp.android.ui.components.CnbBadge
+import top.maimaioo.cnbapp.android.ui.components.CnbPill
+import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.maimaioo.cnbapp.android.ui.components.CommentComposer
 import top.maimaioo.cnbapp.android.ui.comments.SubmittedCommentDraftEffect
 import top.maimaioo.cnbapp.android.ui.components.CommentCard
@@ -268,8 +271,8 @@ private fun PRComments(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         item(key = "pr-comments-header") {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -328,19 +331,16 @@ private fun PROverview(
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         pr?.let { p ->
             item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+                    Column(modifier = Modifier.padding(14.dp)) {
                         Text(p.title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "${p.source_branch ?: p.head?.ref.orEmpty()} → ${p.target_branch ?: p.base?.ref.orEmpty()}",
-                            color = MaterialTheme.colorScheme.primary
-                        )
+                        CnbPill(text = "${p.source_branch ?: p.head?.ref.orEmpty()} → ${p.target_branch ?: p.base?.ref.orEmpty()}")
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
                             text = "作者 @${p.author?.username ?: ""} · 状态 ${p.state}",
@@ -353,11 +353,11 @@ private fun PROverview(
                             MarkdownContent(description, repoPath = p.repo?.path)
                         }
                         Spacer(modifier = Modifier.height(12.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Text(if (statistics.changedFiles == null) "— 行改动"
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            CnbBadge(if (statistics.changedFiles == null) "— 行改动"
                                 else formatLineChanges(statistics.additions, statistics.deletions))
-                            Text("${statistics.changedFiles ?: "—"} 文件")
-                            Text("${statistics.commits ?: "—"} 提交")
+                            CnbBadge("${statistics.changedFiles ?: "—"} 文件")
+                            CnbBadge("${statistics.commits ?: "—"} 提交")
                         }
                         if (statisticsLoading) {
                             Text("正在更新统计…", style = MaterialTheme.typography.bodySmall)
@@ -376,12 +376,12 @@ private fun PROverview(
 private fun PRCommits(commits: List<Commit>) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         items(commits, key = { it.id }) { commit ->
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp)) {
+            CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
+                Column(modifier = Modifier.padding(14.dp)) {
                     Text(commit.displayTitle, fontWeight = FontWeight.Medium)
                     Text(
                         text = commit.displayShortId,
@@ -400,13 +400,13 @@ private fun PRFiles(files: List<ChangedFile>) {
     selectedFile?.let { FileDiffDialog(it, onDismiss = { selectedFile = null }) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // 接口可能返回同名文件记录；本页一次性加载，使用位置键保留全部变更并避免键冲突。
         items(files) { file ->
-            Card(onClick = { selectedFile = file }, modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(12.dp)) {
+            CnbSolidCard(onClick = { selectedFile = file }, modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
+                Column(modifier = Modifier.padding(14.dp)) {
                     Text(file.filename, fontWeight = FontWeight.Medium)
                     Spacer(modifier = Modifier.height(4.dp))
                     Row(

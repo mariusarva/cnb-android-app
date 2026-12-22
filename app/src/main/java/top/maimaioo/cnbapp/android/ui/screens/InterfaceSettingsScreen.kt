@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
+import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.maimaioo.cnbapp.android.ui.theme.BottomBarState
 import top.maimaioo.cnbapp.android.ui.theme.KeyColors
 import top.maimaioo.cnbapp.android.ui.theme.ThemeState
@@ -83,10 +84,10 @@ fun InterfaceSettingsScreen(navController: NavController) {
                 .padding(bottom = 24.dp),
         ) {
             SmallTitle("主题模式")
-            Card(
+            CnbSolidCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                insideMargin = PaddingValues(vertical = 4.dp),
-                colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(vertical = 4.dp),
             ) {
                 themeModes.forEach { (label, value) ->
                     Row(
@@ -107,10 +108,10 @@ fun InterfaceSettingsScreen(navController: NavController) {
             }
 
             SmallTitle("种子色")
-            Card(
+            CnbSolidCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                insideMargin = PaddingValues(vertical = 4.dp),
-                colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(vertical = 4.dp),
             ) {
                 Row(
                     modifier = Modifier
@@ -156,10 +157,10 @@ fun InterfaceSettingsScreen(navController: NavController) {
             }
 
             SmallTitle("底栏")
-            Card(
+            CnbSolidCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                insideMargin = PaddingValues(vertical = 4.dp),
-                colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(vertical = 4.dp),
             ) {
                 bottomBarLabels.forEach { (route, label) ->
                     val visible = BottomBarState.isVisible(route)

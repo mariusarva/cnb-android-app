@@ -33,9 +33,11 @@ import top.maimaioo.cnbapp.android.ui.screens.HomeSyncScreen
 import top.maimaioo.cnbapp.android.network.HomeSyncConnectivity
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchCatalogViewModel
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -193,7 +195,7 @@ private fun CNBAccountGraph(
         }
     }
 
-    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
     NavHost(
         navController = navController,
         startDestination = startDestination

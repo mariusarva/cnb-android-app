@@ -6,7 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Folder
@@ -111,12 +111,12 @@ fun MainScreen(
                 }
             }
         }
-        // 底栏悬浮在录制子树之外；宽度随可见项数收敛，最多 480dp。
+        // 底栏悬浮在录制子树之外；宽度按可见项数确定，上限 480dp。
         val barModifier = Modifier
             .align(Alignment.BottomCenter)
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 10.dp)
-            .widthIn(max = min(480.dp, (tabs.size * 84 + 56).dp))
+            .width(min(480.dp, (tabs.size * 84 + 56).dp))
         if (pageBackdrop != null) {
             CnbFloatingBottomBar(
                 modifier = barModifier,

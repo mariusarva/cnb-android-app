@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -36,6 +37,7 @@ import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticEntry
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticFilter
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -106,22 +108,33 @@ fun DiagnosticsScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             item {
                 ConfigurationCard()
             }
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("保留最近 7 天，最多 10 MiB；包含重启前记录与崩溃调用栈。")
-                    Button(onClick = { onExport(null) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (busy) "正在处理…" else "导出完整日志")
+                CnbSolidCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp,
+                    contentPadding = PaddingValues(16.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("保留最近 7 天，最多 10 MiB；包含重启前记录与崩溃调用栈。")
+                        Button(
+                            onClick = { onExport(null) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().height(48.dp),
+                            cornerRadius = 16.dp,
+                        ) {
+                            Text(if (busy) "正在处理…" else "导出完整日志")
+                        }
+                        TextButton(onClick = { onExport(filterParameters) }, enabled = !busy && filter.isValid) {
+                            Text("导出筛选日志")
+                        }
+                        status?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                     }
-                    TextButton(onClick = { onExport(filterParameters) }, enabled = !busy && filter.isValid) {
-                        Text("导出筛选日志")
-                    }
-                    status?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 }
             }
             item {
@@ -162,47 +175,52 @@ private fun DiagnosticFilterCard(
     shownCount: Int,
     totalCount: Int,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        TextField(
-            value = parameters,
-            onValueChange = onParametersChange,
-            modifier = Modifier.fillMaxWidth(),
-            label = "筛选参数",
-            useLabelAsPlaceholder = true,
-            maxLines = 3,
-        )
-        Text(
-            text = "category=avatar result=success",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 12.sp,
-        )
-        Text(
-            text = if (isValid) {
-                "category、level、result 支持逗号多值；query 筛选文字，留空显示全部。"
-            } else {
-                "level 支持 info/warn/error，result 支持 event/start/success/failure/cancelled。"
-            },
-            color = if (isValid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
-            fontSize = 12.sp,
-        )
-        Text(
-            "显示最近记录中的 $shownCount / $totalCount 条；复制最多 65536 个字符，文件导出包含保留期内的历史记录。",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            fontSize = 12.sp,
-        )
+    CnbSolidCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 18.dp,
+        contentPadding = PaddingValues(16.dp),
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            TextField(
+                value = parameters,
+                onValueChange = onParametersChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = "筛选参数",
+                useLabelAsPlaceholder = true,
+                maxLines = 3,
+                cornerRadius = 16.dp,
+            )
+            Text(
+                text = "category=avatar result=success",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+            )
+            Text(
+                text = if (isValid) {
+                    "category、level、result 支持逗号多值；query 筛选文字，留空显示全部。"
+                } else {
+                    "level 支持 info/warn/error，result 支持 event/start/success/failure/cancelled。"
+                },
+                color = if (isValid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                fontSize = 12.sp,
+            )
+            Text(
+                "显示最近记录中的 $shownCount / $totalCount 条；复制最多 65536 个字符，文件导出包含保留期内的历史记录。",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontSize = 12.sp,
+            )
+        }
     }
 }
 
 @Composable
 private fun ConfigurationCard() {
-    Card(
+    CnbSolidCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.defaultColors(
-            color = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        ),
+        cornerRadius = 18.dp,
+        contentPadding = PaddingValues(14.dp),
     ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("运行配置", fontWeight = FontWeight.Bold)
             Text("应用：${BuildConfig.APPLICATION_ID} ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})", fontSize = 12.sp)
             Text("提交：${BuildConfig.CNB_BUILD_COMMIT}", fontSize = 12.sp)
@@ -235,11 +253,17 @@ private fun DiagnosticRow(entry: DiagnosticEntry) {
         DiagnosticLevel.WARN -> MaterialTheme.colorScheme.tertiary
         DiagnosticLevel.ERROR -> MaterialTheme.colorScheme.error
     }
-    Text(
-        text = entry.asLine(),
+    CnbSolidCard(
         modifier = Modifier.fillMaxWidth(),
-        color = color,
-        fontFamily = FontFamily.Monospace,
-        fontSize = 12.sp,
-    )
+        cornerRadius = 14.dp,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Text(
+            text = entry.asLine(),
+            modifier = Modifier.fillMaxWidth(),
+            color = color,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 12.sp,
+        )
+    }
 }

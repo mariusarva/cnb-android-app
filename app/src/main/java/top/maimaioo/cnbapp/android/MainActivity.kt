@@ -1,9 +1,13 @@
 package top.maimaioo.cnbapp.android
 
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.toArgb
 import top.maimaioo.cnbapp.android.ui.navigation.CNBAuthGraph
 import top.maimaioo.cnbapp.android.ui.theme.CNBTheme
 import top.maimaioo.cnbapp.android.ui.theme.BottomBarState
@@ -29,6 +33,10 @@ class MainActivity : ComponentActivity() {
         BottomBarState.load(applicationContext)
         setContent {
             CNBTheme {
+                val windowBackground = MaterialTheme.colorScheme.background
+                SideEffect {
+                    window.setBackgroundDrawable(ColorDrawable(windowBackground.toArgb()))
+                }
                 CNBAuthGraph(authViewModel)
             }
         }

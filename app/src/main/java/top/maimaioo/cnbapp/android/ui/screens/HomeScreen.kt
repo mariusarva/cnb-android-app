@@ -36,6 +36,7 @@ import top.maimaioo.cnbapp.android.repository.HomeProjectState
 import top.maimaioo.cnbapp.android.repository.homeIssueLabel
 import top.maimaioo.cnbapp.android.repository.homePullLabel
 import top.maimaioo.cnbapp.android.repository.isActiveBuildStatus
+import top.maimaioo.cnbapp.android.ui.components.CnbIconTile
 import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.maimaioo.cnbapp.android.ui.components.RepositoryPinButton
 import top.maimaioo.cnbapp.android.ui.components.SortableProjectList
@@ -105,12 +106,13 @@ internal fun HomeContent(
             item("organizations") {
                 Column(Modifier.testTag("home-organizations").padding(top = 12.dp)) {
                     HorizontalDivider()
-                    Row(Modifier.fillMaxWidth().clickable(onClick = onOrganizations).padding(vertical = 20.dp),
+                    Row(Modifier.fillMaxWidth().clickable(onClick = onOrganizations).padding(vertical = 18.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Icon(Icons.Default.Groups, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        CnbIconTile(Icons.Default.Groups, size = 36.dp)
                         Text("我的组织", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         Text("更多", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
-                        Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, contentDescription = null, modifier = Modifier.size(14.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, contentDescription = null, modifier = Modifier.size(14.dp),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -122,8 +124,7 @@ internal fun HomeContent(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Row(Modifier.weight(1f).clickable { onOpenRepo(repo) }.padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(24.dp),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    CnbIconTile(Icons.Default.FolderOpen, size = 36.dp)
                     Column(Modifier.weight(1f)) {
                         Text(repo.name.ifBlank { repo.path.substringAfterLast('/') }, style = MaterialTheme.typography.titleSmall,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)

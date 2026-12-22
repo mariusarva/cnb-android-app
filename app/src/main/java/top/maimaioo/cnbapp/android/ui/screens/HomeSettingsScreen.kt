@@ -1,7 +1,6 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +32,7 @@ import top.maimaioo.cnbapp.android.data.local.HomeLayout
 import top.maimaioo.cnbapp.android.data.model.Group
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.ui.components.CnbAvatar
+import top.maimaioo.cnbapp.android.ui.components.CnbIconTile
 import top.maimaioo.cnbapp.android.ui.components.RepoCard
 import top.maimaioo.cnbapp.android.ui.components.RepositoryFeedback
 import top.maimaioo.cnbapp.android.ui.components.RepositoryPinButton
@@ -44,7 +44,6 @@ import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.yukonga.miuix.kmp.basic.Button
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.RadioButton
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -68,31 +67,33 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             CnbSolidCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                cornerRadius = 20.dp,
+                cornerRadius = 18.dp,
                 contentPadding = PaddingValues(vertical = 4.dp),
             ) {
                 ListItem(headlineContent = { Text("首页布局") },
-                    leadingContent = { Icon(Icons.Default.ViewAgenda, contentDescription = null) },
-                    trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
+                    leadingContent = { CnbIconTile(Icons.Default.ViewAgenda, size = 36.dp) },
+                    trailingContent = { Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(layout.label, style = MaterialTheme.typography.bodySmall)
                         Icon(Icons.Default.ChevronRight, contentDescription = null)
                     } }, modifier = Modifier.clickable { navController.navigate(Routes.HOME_LAYOUT) })
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
                 ListItem(headlineContent = { Text("首页常用项目") }, supportingContent = { Text("选择项目与调整顺序") },
-                    leadingContent = { Icon(Icons.Default.PushPin, contentDescription = null) },
-                    trailingContent = { Row(verticalAlignment = Alignment.CenterVertically) {
+                    leadingContent = { CnbIconTile(Icons.Default.PushPin, size = 36.dp) },
+                    trailingContent = { Row(verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("${pinned.size} 个", style = MaterialTheme.typography.bodySmall)
                         Icon(Icons.Default.ChevronRight, contentDescription = null)
                     } }, modifier = Modifier.clickable { navController.navigate(Routes.HOME_PROJECTS) })
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
                 ListItem(headlineContent = { Text("多设备同步") }, supportingContent = { Text(sync.phase.label) },
-                    leadingContent = { Icon(Icons.Default.Sync, contentDescription = null) },
+                    leadingContent = { CnbIconTile(Icons.Default.Sync, size = 36.dp) },
                     trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
                     modifier = Modifier.clickable { navController.navigate(Routes.HOME_SYNC) })
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
                 ListItem(headlineContent = { Text("界面与主题") },
                     supportingContent = { Text("主题模式、种子色") },
-                    leadingContent = { Icon(Icons.Default.Palette, contentDescription = null) },
+                    leadingContent = { CnbIconTile(Icons.Default.Palette, size = 36.dp) },
                     trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
                     modifier = Modifier.clickable { navController.navigate(Routes.INTERFACE_SETTINGS) })
             }
@@ -100,19 +101,19 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp))
             CnbSolidCard(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                cornerRadius = 20.dp,
+                cornerRadius = 18.dp,
                 contentPadding = PaddingValues(vertical = 4.dp),
             ) {
                 ListItem(headlineContent = { Text("应用更新") },
                     supportingContent = { Text("检查 Release 或 Alpha 更新") },
-                    leadingContent = { Icon(Icons.Default.SystemUpdate, contentDescription = null) },
+                    leadingContent = { CnbIconTile(Icons.Default.SystemUpdate, size = 36.dp) },
                     trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
                     modifier = Modifier.clickable { navController.navigate(Routes.UPDATE) })
                 if (AppDiagnostics.enabled) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
                     ListItem(headlineContent = { Text("诊断日志") },
                         supportingContent = { Text("查看、筛选并导出日志") },
-                        leadingContent = { Icon(Icons.Default.BugReport, contentDescription = null) },
+                        leadingContent = { CnbIconTile(Icons.Default.BugReport, size = 36.dp) },
                         trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
                         modifier = Modifier.clickable { navController.navigate(Routes.DIAGNOSTICS) })
                 }
@@ -125,19 +126,25 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
 fun HomeLayoutScreen(navController: NavController, workbench: WorkbenchViewModel) {
     val selectedLayout by workbench.layout.collectAsState()
     HomeSettingsPage("首页布局", navController) { modifier ->
-        Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
             HomeLayout.entries.forEach { layout ->
-                Row(Modifier.fillMaxWidth().clickable { workbench.setLayout(layout) }.padding(vertical = 16.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    RadioButton(selected = selectedLayout == layout, onClick = { workbench.setLayout(layout) })
-                    Column(Modifier.weight(1f)) {
-                        Text(layout.label, style = MaterialTheme.typography.titleSmall)
-                        Text(if (layout == HomeLayout.CARDS) "项目状态分行展示" else "一屏容纳更多项目",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                CnbSolidCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth().clickable { workbench.setLayout(layout) }.padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        RadioButton(selected = selectedLayout == layout, onClick = { workbench.setLayout(layout) })
+                        Column(Modifier.weight(1f)) {
+                            Text(layout.label, style = MaterialTheme.typography.titleSmall)
+                            Text(if (layout == HomeLayout.CARDS) "项目状态分行展示" else "一屏容纳更多项目",
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        HomeLayoutPreview(layout)
                     }
-                    HomeLayoutPreview(layout)
                 }
-                HorizontalDivider()
             }
         }
     }
@@ -147,18 +154,29 @@ fun HomeLayoutScreen(navController: NavController, workbench: WorkbenchViewModel
 fun HomeSyncScreen(navController: NavController, workbench: WorkbenchViewModel) {
     val sync by workbench.syncStatus.collectAsState()
     HomeSettingsPage("多设备同步", navController) { modifier ->
-        Column(modifier.verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text(sync.phase.label, style = MaterialTheme.typography.headlineSmall)
-            Text(sync.detail, style = MaterialTheme.typography.bodyMedium)
-            Text("同一账号自动同步常用项目、钉住状态、排列顺序和首页布局。",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-            sync.lastSuccessMillis?.let { time ->
-                Text("最后成功：${java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(time))}",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Button(onClick = workbench::retrySync,
-                enabled = sync.phase != top.maimaioo.cnbapp.android.repository.HomeSyncPhase.SYNCING) {
-                Text(if (sync.phase == top.maimaioo.cnbapp.android.repository.HomeSyncPhase.SYNCED) "立即同步" else "重试同步")
+        Column(modifier.verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            CnbSolidCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(16.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(sync.phase.label, style = MaterialTheme.typography.headlineSmall)
+                    Text(sync.detail, style = MaterialTheme.typography.bodyMedium)
+                    Text("同一账号自动同步常用项目、钉住状态、排列顺序和首页布局。",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    sync.lastSuccessMillis?.let { time ->
+                        Text("最后成功：${java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(time))}",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(onClick = workbench::retrySync,
+                        enabled = sync.phase != top.maimaioo.cnbapp.android.repository.HomeSyncPhase.SYNCING,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        cornerRadius = 16.dp) {
+                        Text(if (sync.phase == top.maimaioo.cnbapp.android.repository.HomeSyncPhase.SYNCED) "立即同步" else "重试同步")
+                    }
+                }
             }
         }
     }
@@ -167,7 +185,7 @@ fun HomeSyncScreen(navController: NavController, workbench: WorkbenchViewModel) 
 @Composable
 private fun HomeLayoutPreview(layout: HomeLayout) {
     val line = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
+    Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = RoundedCornerShape(10.dp)) {
         Column(Modifier.width(62.dp).padding(7.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             if (layout == HomeLayout.CARDS) {
                 repeat(2) {
@@ -208,15 +226,18 @@ fun HomeProjectsScreen(navController: NavController, workbench: WorkbenchViewMod
         SortableProjectList(repos = pinned, title = "已钉住 ${pinned.size} 个项目", onOrder = workbench::reorder, modifier = modifier,
             onDraggingChanged = workbench::setSorting,
             after = {
-                if (pinned.isEmpty()) item("no-pins") { Text("暂无钉住的仓库", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                if (pinned.isEmpty()) item("no-pins") {
+                    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                        Text("暂无钉住的仓库", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 item("available-heading") { Text("可选仓库", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp)) }
                 item("search") {
                     TextField(value = query, onValueChange = { query = it },
-                        modifier = Modifier.fillMaxWidth()
-                            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(24.dp)),
+                        modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         label = "搜索仓库", useLabelAsPlaceholder = true,
-                        cornerRadius = 24.dp,
+                        cornerRadius = 22.dp,
                         trailingIcon = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
@@ -229,7 +250,9 @@ fun HomeProjectsScreen(navController: NavController, workbench: WorkbenchViewMod
                 if (available.loading) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
                 available.error?.let { message -> item("error") { RepositoryFeedback(message, !available.loading) { catalog.loadRepos(true) } } }
                 if (candidates.isEmpty() && available.loaded && !available.loading) item("no-candidates") {
-                    Text(if (query.isNotBlank()) "没有匹配的仓库" else "没有更多可选仓库", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                        Text(if (query.isNotBlank()) "没有匹配的仓库" else "没有更多可选仓库", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
                 items(candidates, key = { "candidate:${it.path}" }) { repo ->
                     RepoCard(repo, isPinned = false, pinEnabled = accountReady, onPinChange = { workbench.setPinned(repo, it) }) {
@@ -254,11 +277,13 @@ fun MyGroupsScreen(navController: NavController, catalog: WorkbenchCatalogViewMo
         actions = { IconButton(onClick = { catalog.loadGroups(true) }, enabled = !state.loading) {
             Icon(Icons.Default.Refresh, contentDescription = "刷新我的组织")
         } }) { modifier ->
-        LazyColumn(modifier, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        LazyColumn(modifier, contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (state.loading) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             state.error?.let { message -> item("error") { RepositoryFeedback(message, !state.loading) { catalog.loadGroups(true) } } }
             if (state.loaded && state.items.isEmpty() && !state.loading) item("empty") {
-                Text("当前账号尚未加入组织", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+                    Text("当前账号尚未加入组织", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             items(state.items, key = { it.path.ifBlank { it.name } }) { group ->
                 GroupCard(group) {
@@ -273,10 +298,12 @@ fun MyGroupsScreen(navController: NavController, catalog: WorkbenchCatalogViewMo
 @Composable
 fun GroupCard(group: Group, onClick: () -> Unit = {}) {
     val description = group.description?.takeIf(String::isNotBlank)
-    ListItem(headlineContent = { Text(group.name.ifBlank { group.path }) },
-        supportingContent = description?.let { { Text(it) } },
-        leadingContent = { CnbAvatar(avatarUrl = group.avatar, identityPath = group.path.ifBlank { group.name },
-            displayName = group.name, modifier = Modifier.size(40.dp), logoSize = "s") },
-        trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick))
+    CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+        ListItem(headlineContent = { Text(group.name.ifBlank { group.path }) },
+            supportingContent = description?.let { { Text(it) } },
+            leadingContent = { CnbAvatar(avatarUrl = group.avatar, identityPath = group.path.ifBlank { group.name },
+                displayName = group.name, modifier = Modifier.size(40.dp), logoSize = "s") },
+            trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
+            modifier = Modifier.fillMaxWidth().clickable(onClick = onClick))
+    }
 }

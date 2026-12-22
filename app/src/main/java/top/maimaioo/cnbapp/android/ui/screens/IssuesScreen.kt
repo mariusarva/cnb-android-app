@@ -26,6 +26,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.navigation.NavController
 import kotlinx.coroutines.flow.distinctUntilChanged
+import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.maimaioo.cnbapp.android.ui.components.PullRequestRow
 import top.maimaioo.cnbapp.android.data.model.Issue
 import top.maimaioo.cnbapp.android.data.model.listIdentity
@@ -246,8 +247,8 @@ private fun IssueListContent(mainViewModel: MainViewModel, navController: NavCon
 
         LazyColumn(
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (issuesError != null && issues.isEmpty()) {
                 item {
@@ -405,8 +406,8 @@ private fun PullRequestListContent(
         LazyColumn(
             modifier = Modifier.weight(1f),
             state = listState,
-            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 112.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             if (failures.isNotEmpty()) {
                 item(key = "pull-request-failures") {
@@ -573,12 +574,12 @@ private fun PullRequestFailuresDialog(
 
 @Composable
 fun IssueRow(issue: Issue, showRepository: Boolean = true, onClick: () -> Unit = {}) {
-    Card(
+    CnbSolidCard(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
+        cornerRadius = 16.dp,
         onClick = onClick,
     ) {
-        Row(modifier = Modifier.padding(12.dp)) {
+        Row(modifier = Modifier.padding(14.dp)) {
             Icon(
                 imageVector = Icons.Filled.Circle,
                 contentDescription = null,

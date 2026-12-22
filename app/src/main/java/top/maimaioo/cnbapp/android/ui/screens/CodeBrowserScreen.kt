@@ -31,6 +31,8 @@ import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.ContentItem
 import top.maimaioo.cnbapp.android.data.model.RepositoryFile
+import top.maimaioo.cnbapp.android.ui.components.CnbIconTile
+import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.maimaioo.cnbapp.android.ui.components.ContentImage
 import top.maimaioo.cnbapp.android.ui.components.RepositoryFeedback
 import top.maimaioo.cnbapp.android.ui.components.RepositoryRefSelector
@@ -112,7 +114,8 @@ internal fun CodeBrowserContent(repoPath: String, viewModel: CodeBrowserViewMode
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 else -> scrollStates.SaveableStateProvider("directory:$repoPath:${state.ref}:${state.directory}") {
                     LazyColumn(modifier = Modifier.fillMaxSize().testTag("code-directory"), state = rememberLazyListState(),
-                        contentPadding = PaddingValues(vertical = 8.dp)) {
+                        contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 112.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(state.items.distinctBy(ContentItem::path).sortedBy { if (it.isDirectory) 0 else 1 }, key = ContentItem::path) { item ->
                             DirectoryItem(item) {
                                 if (item.isDirectory) viewModel.loadDir(item.path) else viewModel.loadFile(item.path)
@@ -133,12 +136,14 @@ private val ContentItem.isDirectory: Boolean get() = type == "dir" || type == "t
 
 @Composable
 private fun DirectoryItem(item: ContentItem, onClick: () -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        Icon(imageVector = if (item.isDirectory) Icons.Default.Folder else Icons.Default.Description,
-            contentDescription = null,
-            tint = if (item.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.width(12.dp))
-        Text(item.name, fontWeight = FontWeight.Medium)
+    CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp, onClick = onClick) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            CnbIconTile(icon = if (item.isDirectory) Icons.Default.Folder else Icons.Default.Description,
+                size = 34.dp,
+                tint = if (item.isDirectory) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.width(12.dp))
+            Text(item.name, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }

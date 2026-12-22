@@ -2,8 +2,11 @@ package top.maimaioo.cnbapp.android.ui.screens
 
 import top.maimaioo.cnbapp.android.ui.components.MarkdownContent
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -29,14 +33,15 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.BuildConfig
+import top.maimaioo.cnbapp.android.ui.components.CnbIconTile
+import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.maimaioo.cnbapp.android.ui.viewmodel.UpdateViewModel
 import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
@@ -89,11 +94,19 @@ fun UpdateScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Text("CNB 第三方非官方客户端", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "当前版本 ${state.currentVersionName} (${state.currentVersionCode})",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            CnbSolidCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 18.dp,
+                contentPadding = PaddingValues(16.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("CNB 第三方非官方客户端", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "当前版本 ${state.currentVersionName} (${state.currentVersionCode})",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
@@ -135,19 +148,32 @@ fun UpdateScreen(
                 }
             }
 
-            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            state.error?.let {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MaterialTheme.colorScheme.errorContainer)
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Text(it, color = MaterialTheme.colorScheme.onErrorContainer)
+                }
+            }
 
             state.update?.let { update ->
-                Card(
+                CnbSolidCard(
                     modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.defaultColors(color = MaterialTheme.colorScheme.surface),
+                    cornerRadius = 18.dp,
+                    contentPadding = PaddingValues(16.dp),
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.SystemUpdate, contentDescription = null)
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            CnbIconTile(icon = Icons.Filled.SystemUpdate, size = 36.dp)
                             Text(
                                 if (update.required) "必须更新" else "发现 ${update.channel.uppercase()} 更新",
-                                modifier = Modifier.padding(start = 8.dp),
                                 style = MaterialTheme.typography.titleMedium,
                             )
                         }
@@ -183,7 +209,8 @@ fun UpdateScreen(
                             state.downloaded -> {
                                 Button(
                                     onClick = { updateViewModel.install(context) },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                    cornerRadius = 16.dp,
                                 ) {
                                     Icon(Icons.Filled.SystemUpdate, contentDescription = null)
                                     Text("安装更新", modifier = Modifier.padding(start = 8.dp))
@@ -192,7 +219,8 @@ fun UpdateScreen(
                             else -> {
                                 Button(
                                     onClick = { updateViewModel.downloadUpdate() },
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                                    cornerRadius = 16.dp,
                                 ) {
                                     Icon(Icons.Filled.Download, contentDescription = null)
                                     Text("下载并校验 APK", modifier = Modifier.padding(start = 8.dp))
@@ -205,7 +233,7 @@ fun UpdateScreen(
 
             if (state.upToDate) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = null)
+                    CnbIconTile(icon = Icons.Filled.CheckCircle, size = 32.dp)
                     Text(
                         if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha" && state.selectedChannel == "release") {
                             "没有可直接覆盖安装的 Release 更新"
