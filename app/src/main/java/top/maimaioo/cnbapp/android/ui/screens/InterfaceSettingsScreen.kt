@@ -38,13 +38,16 @@ import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 private val themeModes = listOf(
     "跟随系统" to ThemeState.MODE_SYSTEM,
     "浅色" to ThemeState.MODE_LIGHT,
-    "深色" to ThemeState.MODE_DARK,
+    "深色（纯黑）" to ThemeState.MODE_DARK,
+    "深色（灰黑）" to ThemeState.MODE_DARK_GRAY,
+    "跟随系统（纯黑）" to ThemeState.MODE_SYSTEM_BLACK,
+    "跟随系统（灰黑）" to ThemeState.MODE_SYSTEM_GRAY,
     "莫奈跟随系统" to ThemeState.MODE_MONET_SYSTEM,
     "莫奈浅色" to ThemeState.MODE_MONET_LIGHT,
     "莫奈深色" to ThemeState.MODE_MONET_DARK,
 )
 
-/** 界面与主题：主题模式（6 档）、种子色（跟随壁纸 + 7 色）。 */
+/** 界面与主题：主题模式（9 档）、种子色（跟随壁纸 + 7 色）。 */
 @Composable
 fun InterfaceSettingsScreen(navController: NavController) {
     val context = LocalContext.current

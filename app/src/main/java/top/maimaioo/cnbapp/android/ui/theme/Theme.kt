@@ -33,9 +33,10 @@ fun CNBTheme(
     val accent = ThemeState.accent
     val effectiveDark = when (mode) {
         ThemeState.MODE_LIGHT, ThemeState.MODE_MONET_LIGHT -> false
-        ThemeState.MODE_DARK, ThemeState.MODE_MONET_DARK -> true
+        ThemeState.MODE_DARK, ThemeState.MODE_MONET_DARK, ThemeState.MODE_DARK_GRAY -> true
         else -> darkTheme
     }
+    val grayBlack = mode == ThemeState.MODE_DARK_GRAY || mode == ThemeState.MODE_SYSTEM_GRAY
     val onAccent = if (accent.luminance() > 0.5f) Color.Black else Color.White
 
     val lightColors = miuixLightColorScheme().copy(
@@ -44,15 +45,32 @@ fun CNBTheme(
         onPrimary = onAccent,
         onPrimaryVariant = accent,
     )
-    val darkColors = miuixDarkColorScheme().copy(
-        primary = accent,
-        primaryVariant = accent,
-        onPrimary = onAccent,
-        onPrimaryVariant = accent,
-    )
+    val darkColors = if (grayBlack) {
+        miuixDarkColorScheme().copy(
+            primary = accent,
+            primaryVariant = accent,
+            onPrimary = onAccent,
+            onPrimaryVariant = accent,
+            background = Color(0xFF1C1C1E),
+            surface = Color(0xFF2C2C2E),
+            surfaceVariant = Color(0xFF3A3A3C),
+        )
+    } else {
+        miuixDarkColorScheme().copy(
+            primary = accent,
+            primaryVariant = accent,
+            onPrimary = onAccent,
+            onPrimaryVariant = accent,
+            background = Color(0xFF000000),
+            surface = Color(0xFF000000),
+            surfaceVariant = Color(0xFF1C1C1E),
+        )
+    }
     val schemeMode = when (mode) {
         ThemeState.MODE_LIGHT -> ColorSchemeMode.Light
         ThemeState.MODE_DARK -> ColorSchemeMode.Dark
+        ThemeState.MODE_DARK_GRAY -> ColorSchemeMode.Dark
+        ThemeState.MODE_SYSTEM_BLACK, ThemeState.MODE_SYSTEM_GRAY -> ColorSchemeMode.System
         ThemeState.MODE_MONET_SYSTEM -> ColorSchemeMode.MonetSystem
         ThemeState.MODE_MONET_LIGHT -> ColorSchemeMode.MonetLight
         ThemeState.MODE_MONET_DARK -> ColorSchemeMode.MonetDark

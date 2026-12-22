@@ -19,6 +19,9 @@ object ThemeState {
     const val MODE_MONET_SYSTEM = 3
     const val MODE_MONET_LIGHT = 4
     const val MODE_MONET_DARK = 5
+    const val MODE_DARK_GRAY = 6
+    const val MODE_SYSTEM_BLACK = 7
+    const val MODE_SYSTEM_GRAY = 8
 
     const val DEFAULT_ACCENT = 0xFF3482FF.toInt()
 

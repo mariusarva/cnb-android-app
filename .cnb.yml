@@ -1,6 +1,6 @@
 "main":
   push:
-    - name: build-debug
+    - name: build-release
       docker:
         image: debian:bookworm-slim
         volumes:
@@ -14,16 +14,16 @@
             versionBy: [.cnb/Dockerfile, gradlew, gradle/wrapper/gradle-wrapper.jar, gradle/wrapper/gradle-wrapper.properties, gradle.properties, settings.gradle.kts, build.gradle.kts, app/build.gradle.kts]
           exports:
             name: ANDROID_BUILD_IMAGE
-        - name: assemble-debug
+        - name: assemble-release
           image: $ANDROID_BUILD_IMAGE
           script: |
             chmod +x ./gradlew
-            ./gradlew assembleDebug -PCNB_APP_ID=cnb-android-app -PCNB_OAUTH_MODE=broker -PCNB_APP_SERVICE_BASE_URL=https://cnb.cool/ --no-daemon --stacktrace
-            ls -l app/build/outputs/apk/debug/
+            ./gradlew assembleRelease -PCNB_APP_ID=cnb-android-app -PCNB_OAUTH_MODE=broker -PCNB_APP_SERVICE_BASE_URL=https://cnb.cool/ -PCNB_VERSION_NAME=1.0.0 -PCNB_VERSION_CODE=1000000 --no-daemon --stacktrace
+            ls -l app/build/outputs/apk/release/
         - name: upload-apk
           image: cnbcool/attachments:latest
           settings:
             commit: $CNB_COMMIT
             ttl: 0
             attachments:
-              - 'app/build/outputs/apk/debug/*.apk'
+              - 'app/build/outputs/apk/release/*.apk'
