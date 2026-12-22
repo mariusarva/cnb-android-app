@@ -89,8 +89,7 @@ fun MainScreen(
                         }
                     }
                 },
-                colors = if (selectedTab == "home") TopAppBarDefaults.topAppBarColors() else TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary, titleContentColor = MaterialTheme.colorScheme.onPrimary)
+                colors = TopAppBarDefaults.topAppBarColors()
             )
         },
         bottomBar = {
