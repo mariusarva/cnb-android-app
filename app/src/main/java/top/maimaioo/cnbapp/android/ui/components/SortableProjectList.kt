@@ -9,7 +9,10 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -103,8 +106,11 @@ internal fun SortableProjectList(
         item("pinned-heading") {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                if (onRefresh != null) TextButton(onClick = onRefresh) { Text("刷新") }
-                if (repos.isNotEmpty()) TextButton(onClick = { sorting = !sorting }) { Text(if (sorting) "完成" else "排序") }
+                if (onRefresh != null) IconButton(onClick = onRefresh) { Icon(Icons.Default.Refresh, contentDescription = "刷新") }
+                if (repos.isNotEmpty()) IconButton(onClick = { sorting = !sorting }) {
+                    Icon(if (sorting) Icons.Default.Check else Icons.Default.SwapVert,
+                        contentDescription = if (sorting) "完成" else "排序")
+                }
             }
         }
         items(order, key = Repo::path) { repo ->

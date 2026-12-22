@@ -1,5 +1,6 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -145,12 +146,26 @@ fun HomeSyncScreen(navController: NavController, workbench: WorkbenchViewModel) 
 
 @Composable
 private fun HomeLayoutPreview(layout: HomeLayout) {
+    val line = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     Surface(color = MaterialTheme.colorScheme.surfaceVariant, shape = MaterialTheme.shapes.small) {
         Column(Modifier.width(62.dp).padding(7.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            repeat(if (layout == HomeLayout.CARDS) 2 else 3) {
-                Surface(Modifier.fillMaxWidth().height(if (layout == HomeLayout.CARDS) 20.dp else 10.dp),
-                    shape = if (layout == HomeLayout.CARDS) MaterialTheme.shapes.extraSmall else androidx.compose.ui.graphics.RectangleShape,
-                    color = MaterialTheme.colorScheme.surface) {}
+            if (layout == HomeLayout.CARDS) {
+                repeat(2) {
+                    Surface(Modifier.fillMaxWidth().height(20.dp),
+                        shape = MaterialTheme.shapes.extraSmall,
+                        color = MaterialTheme.colorScheme.surface) {
+                        Column(Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 5.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            repeat(2) {
+                                Box(Modifier.fillMaxWidth().height(3.dp).background(line, MaterialTheme.shapes.extraSmall))
+                            }
+                        }
+                    }
+                }
+            } else {
+                repeat(4) {
+                    Box(Modifier.fillMaxWidth().height(5.dp).background(line, MaterialTheme.shapes.extraSmall))
+                }
             }
         }
     }
