@@ -7,7 +7,9 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -40,11 +42,16 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.UserMentionsViewModelFactory
 import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.IssueDetailViewModelFactory
 import top.maimaioo.cnbapp.android.utils.IssueManagementAvailability
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 
 /**
  * Issue 详情页：展示内容、评论和属性；管理权限开放后启用属性编辑。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IssueDetailScreen(repoPath: String, number: Int, navController: NavController) {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as CNBApplication
@@ -124,8 +131,8 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Issue #$number") },
+            SmallTopAppBar(
+                title = "Issue #$number",
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -139,12 +146,6 @@ fun IssueDetailScreen(repoPath: String, number: Int, navController: NavControlle
                         Icon(Icons.Filled.Refresh, contentDescription = "刷新 Issue")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                    actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                )
             )
         },
         bottomBar = {

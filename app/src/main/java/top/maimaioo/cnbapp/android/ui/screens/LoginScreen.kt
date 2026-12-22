@@ -19,9 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,6 +37,8 @@ import androidx.compose.ui.unit.sp
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.openDiagnostics
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 
 /**
  * 登录页：当前开放 CNB OAuth 授权登录。
@@ -72,7 +72,7 @@ fun LoginScreen(
             ) {
                 Text(
                     text = "CNB",
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onPrimary,
                     fontSize = 28.sp,
                     fontWeight = FontWeight.Bold,
                 )
@@ -110,7 +110,7 @@ fun LoginScreen(
             // 微信登录暂不开放：尚未接入服务端身份交换和 CNB 账号绑定流程。
 
             // CNB 设备授权登录
-            OutlinedButton(
+            Button(
                 onClick = {
                     authViewModel.clearError()
                     authViewModel.loginWithCNB()
@@ -119,7 +119,7 @@ fun LoginScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp),
-                shape = RoundedCornerShape(14.dp),
+                cornerRadius = 14.dp,
             ) {
                 Text(if (authorizing) "等待 CNB 授权" else "使用 CNB 账号授权登录", fontSize = 17.sp)
             }

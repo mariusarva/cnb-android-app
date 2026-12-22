@@ -11,11 +11,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Key
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +36,10 @@ import kotlinx.coroutines.flow.collect
 import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
 import top.maimaioo.cnbapp.android.ui.viewmodel.UpdateUiState
 import top.maimaioo.cnbapp.android.ui.viewmodel.UpdateViewModel
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.TextField
 
 /** 登录后的账号资格入口；只有服务端明确无资格时才显示邀请码认领。 */
 @Composable
@@ -107,10 +107,11 @@ internal fun AlphaEligibilityPanel(
             AlphaEligibilityState.Eligible -> Text("当前账号已通过 Alpha 资格验证，换机登录后可恢复。")
             AlphaEligibilityState.Ineligible -> {
                 Text("当前账号尚未获得 Alpha 资格。认领邀请码后，资格将绑定到此账号。")
-                OutlinedTextField(
+                TextField(
                     value = invitationCode, onValueChange = { invitationCode = it },
                     modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    enabled = !busy, label = { Text("邀请码") },
+                    enabled = !busy, label = "邀请码",
+                    useLabelAsPlaceholder = true,
                     visualTransformation = PasswordVisualTransformation(),
                 )
                 Button(

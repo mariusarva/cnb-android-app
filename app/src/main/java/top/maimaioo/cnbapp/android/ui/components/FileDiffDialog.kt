@@ -3,7 +3,6 @@ package top.maimaioo.cnbapp.android.ui.components
 import top.maimaioo.cnbapp.android.ui.format.formatLineChanges
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -15,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -31,7 +31,7 @@ import top.yukonga.miuix.kmp.basic.HorizontalDivider
 fun FileDiffDialog(file: ChangedFile, onDismiss: () -> Unit) {
     val lines = remember(file.patch) { file.patch?.let(::parseUnifiedDiff).orEmpty() }
     val colors = MaterialTheme.colorScheme
-    val dark = isSystemInDarkTheme()
+    val dark = colors.surface.luminance() < 0.5f
     val added = if (dark) Color(0xFF81C784) else Color(0xFF216E39)
     val deleted = colors.error
     val digits = remember(lines) { lines.maxOfOrNull { maxOf(it.oldNumber ?: 0, it.newNumber ?: 0) }

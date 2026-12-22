@@ -7,7 +7,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -45,11 +49,16 @@ import top.maimaioo.cnbapp.android.ui.viewmodel.NpcMentionsViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.NpcMentionsViewModelFactory
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestDetailViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestDetailViewModelFactory
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 
 /**
  * PR 详情页：PR 概览、提交、文件变更和评论。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavController) {
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as CNBApplication
@@ -124,8 +133,8 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("PR #$number") },
+            SmallTopAppBar(
+                title = "PR #$number",
                 navigationIcon = {
                     IconButton(onClick = { navController.popBackStack() }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -141,11 +150,6 @@ fun PullRequestDetailScreen(repoPath: String, number: Int, navController: NavCon
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary
-                )
             )
         },
         bottomBar = {

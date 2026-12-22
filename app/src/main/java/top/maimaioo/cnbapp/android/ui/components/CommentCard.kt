@@ -15,6 +15,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -136,8 +137,10 @@ private fun NpcStateLabel(state: String, count: Int? = null) {
     val icon: ImageVector
     val color: Color
     when (state) {
-        "pending" -> { label = "进行中"; icon = Icons.Default.HourglassEmpty; color = Color(0xFFB56A00) }
-        "success" -> { label = "成功"; icon = Icons.Default.CheckCircle; color = Color(0xFF248343) }
+        "pending" -> { label = "进行中"; icon = Icons.Default.HourglassEmpty
+            color = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFFFFB74D) else Color(0xFFB56A00) }
+        "success" -> { label = "成功"; icon = Icons.Default.CheckCircle
+            color = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) Color(0xFF81C784) else Color(0xFF248343) }
         "failure" -> { label = "失败"; icon = Icons.Default.ErrorOutline; color = MaterialTheme.colorScheme.error }
         "error" -> { label = "错误"; icon = Icons.Default.ErrorOutline; color = MaterialTheme.colorScheme.error }
         "skipped" -> { label = "已跳过"; icon = Icons.Default.SkipNext; color = MaterialTheme.colorScheme.onSurfaceVariant }

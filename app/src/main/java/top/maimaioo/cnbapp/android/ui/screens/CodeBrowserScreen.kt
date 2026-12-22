@@ -12,7 +12,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material3.*
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -36,9 +37,14 @@ import top.maimaioo.cnbapp.android.ui.components.RepositoryRefSelector
 import top.maimaioo.cnbapp.android.ui.components.RepositoryRefSheet
 import top.maimaioo.cnbapp.android.ui.viewmodel.CodeBrowserViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.CodeBrowserViewModelFactory
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 
 /** 代码浏览页把版本选择和文件树放在同一个入口，保留各版本的滚动位置。 */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun CodeBrowserScreen(repoPath: String, ref: String, path: String, navController: NavController) {
     val context = LocalContext.current
@@ -52,8 +58,8 @@ fun CodeBrowserScreen(repoPath: String, ref: String, path: String, navController
     BackHandler(onBack = onBack)
 
     Scaffold(topBar = {
-        TopAppBar(
-            title = { Text(state.file?.substringAfterLast('/') ?: "代码", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        SmallTopAppBar(
+            title = state.file?.substringAfterLast('/') ?: "代码",
             navigationIcon = { IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
             } },

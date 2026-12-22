@@ -16,21 +16,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.PullRequestListViewModel
 import top.maimaioo.cnbapp.android.ui.viewmodel.WorkbenchViewModel
-import top.maimaioo.cnbapp.android.ui.components.CnbAvatar
-import top.maimaioo.cnbapp.android.ui.components.cnbUserAvatarUrl
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.ui.unit.dp
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
@@ -69,7 +61,6 @@ fun MainScreen(
     var selectedTab by rememberSaveable { mutableStateOf(tabs[0].route) }
     val tabStates = rememberSaveableStateHolder()
     val scrollBehavior = MiuixScrollBehavior()
-    val user by authViewModel.currentUser.collectAsState()
     // 详情仍由导航栈逐级返回；主标签先回首页，首页交给系统退出。
     BackHandler(enabled = selectedTab != "home") { selectedTab = "home" }
     LaunchedEffect(selectedTab) { AppDiagnostics.record("navigation", "main_tab=$selectedTab") }
@@ -79,22 +70,6 @@ fun MainScreen(
                 title = tabs.firstOrNull { it.route == selectedTab }?.label ?: "CNB",
                 largeTitle = tabs.firstOrNull { it.route == selectedTab }?.label ?: "CNB",
                 scrollBehavior = scrollBehavior,
-                actions = {
-                    if (selectedTab == "home") {
-                        IconButton(onClick = { workbench.refresh() }) {
-                            Icon(Icons.Outlined.Refresh, contentDescription = "刷新常用项目")
-                        }
-                        user?.username?.takeIf(String::isNotBlank)?.let { username ->
-                            Text(username, modifier = Modifier.widthIn(max = 120.dp).padding(start = 4.dp),
-                                style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        IconButton(onClick = { selectedTab = "profile" }) {
-                            CnbAvatar(avatarUrl = cnbUserAvatarUrl(user?.username) ?: user?.avatar,
-                                identityPath = user?.username, displayName = user?.nickname ?: user?.username.orEmpty(),
-                                modifier = Modifier.size(32.dp), useLogoFallback = false)
-                        }
-                    }
-                },
             )
         },
         bottomBar = {

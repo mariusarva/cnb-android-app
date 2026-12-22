@@ -18,21 +18,12 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DisplayMode
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,6 +55,14 @@ import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_ASSIGNEES
 import top.maimaioo.cnbapp.android.utils.MAX_ISSUE_LABELS
 import top.maimaioo.cnbapp.android.utils.IssueManagementAvailability
 import top.maimaioo.cnbapp.android.ui.mentions.isValidCommentUsername
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.RadioButton
+import top.yukonga.miuix.kmp.basic.TextField
 
 private enum class IssueManagementDialog { STATE, ASSIGNEES, LABELS, PRIORITY, DATES }
 
@@ -277,11 +276,11 @@ private fun IssueAssigneesDialog(
         operationError, onDismiss, { onSetAssignees(selected, onDismiss) },
     ) {
         Text("可选择最多 $MAX_ISSUE_ASSIGNEES 位处理人，留空可移除所有处理人。", style = MaterialTheme.typography.bodySmall)
-        OutlinedTextField(
+        TextField(
             value = query, onValueChange = { query = it }, modifier = Modifier.fillMaxWidth(),
-            enabled = !saving, singleLine = true, label = { Text("筛选或输入精确用户名") },
+            enabled = !saving, singleLine = true, label = "筛选或输入精确用户名", useLabelAsPlaceholder = true,
         )
-        OutlinedButton(onClick = { onSearchUser(username) }, enabled = enabled && !saving && !lookupLoading && isValidCommentUsername(username)) {
+        Button(onClick = { onSearchUser(username) }, enabled = enabled && !saving && !lookupLoading && isValidCommentUsername(username)) {
             Text(if (lookupLoading) "正在查找…" else "查找用户")
         }
         lookupError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -406,10 +405,10 @@ private fun IssueDatesDialog(
         operationError, onDismiss, { onSetDates(newStart, newEnd, onDismiss) },
     ) {
         Text("起止日期", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        OutlinedButton(onClick = { editingStart = true }, modifier = Modifier.fillMaxWidth(), enabled = !saving) {
+        Button(onClick = { editingStart = true }, modifier = Modifier.fillMaxWidth(), enabled = !saving) {
             Text("开始日期：${start ?: "未设置"}")
         }
-        OutlinedButton(onClick = { editingStart = false }, modifier = Modifier.fillMaxWidth(), enabled = !saving) {
+        Button(onClick = { editingStart = false }, modifier = Modifier.fillMaxWidth(), enabled = !saving) {
             Text("截止日期：${end ?: "未设置"}")
         }
         if (!validRange) Text("开始日期不能晚于截止日期", color = MaterialTheme.colorScheme.error,

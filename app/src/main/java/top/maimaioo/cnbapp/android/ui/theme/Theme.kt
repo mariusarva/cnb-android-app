@@ -29,7 +29,11 @@ fun CNBTheme(
     val mode = ThemeState.mode
     val seedIndex = ThemeState.seedIndex
     val accent = ThemeState.accent
-    val dark = darkTheme
+    val effectiveDark = when (mode) {
+        ThemeState.MODE_LIGHT, ThemeState.MODE_MONET_LIGHT -> false
+        ThemeState.MODE_DARK, ThemeState.MODE_MONET_DARK -> true
+        else -> darkTheme
+    }
     val onAccent = if (accent.luminance() > 0.5f) Color.Black else Color.White
 
     val lightColors = miuixLightColorScheme().copy(
@@ -52,18 +56,18 @@ fun CNBTheme(
         ThemeState.MODE_MONET_DARK -> ColorSchemeMode.MonetDark
         else -> ColorSchemeMode.System
     }
-    val controller = remember(mode, seedIndex, accent, dark) {
+    val controller = remember(mode, seedIndex, accent, effectiveDark) {
         ThemeController(
             colorSchemeMode = schemeMode,
             lightColors = lightColors,
             darkColors = darkColors,
             keyColor = keyColorFor(seedIndex),
-            isDark = dark,
+            isDark = effectiveDark,
         )
     }
     MiuixTheme(controller = controller) {
         val cs = MiuixTheme.colorScheme
-        val materialScheme = if (cs.onBackground.luminance() > 0.5f) {
+        val materialScheme = if (effectiveDark) {
             darkColorScheme(
                 primary = cs.primary,
                 onPrimary = cs.onPrimary,

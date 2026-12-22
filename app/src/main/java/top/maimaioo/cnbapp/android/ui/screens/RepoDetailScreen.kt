@@ -15,7 +15,15 @@ import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.*
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -44,6 +52,14 @@ import top.maimaioo.cnbapp.android.ui.format.rememberDeviceTimeZone
 import top.maimaioo.cnbapp.android.ui.format.visibilityLabel
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
 import top.maimaioo.cnbapp.android.ui.viewmodel.*
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 
 /** 仓库详情按标签读取，独立分页、重试和保留滚动位置。 */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -110,7 +126,7 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
     BackHandler(onBack = onBack)
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text(repoPath, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        SmallTopAppBar(title = repoPath,
             navigationIcon = { IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
             } },
@@ -129,11 +145,7 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
                         Icon(Icons.Default.Info, contentDescription = "仓库信息")
                     }
                 }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primary,
-                titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                actionIconContentColor = MaterialTheme.colorScheme.onPrimary))
+            })
     }) { padding ->
         if (isSecretRepository || secret) {
             SecretRepositoryNotice(repoPath, Modifier.fillMaxSize().padding(padding),
@@ -298,7 +310,7 @@ private fun RepositoryInformation(repo: Repo, loading: Boolean, error: String?, 
             }
         }
         repo.forkedFromRepo?.path?.takeIf(String::isNotBlank)?.let { path ->
-            item("upstream") { OutlinedButton(onClick = { onUpstream(path) }, modifier = Modifier.fillMaxWidth()) { Text("上游仓库：$path") } }
+            item("upstream") { Button(onClick = { onUpstream(path) }, modifier = Modifier.fillMaxWidth()) { Text("上游仓库：$path") } }
         }
     }
 }

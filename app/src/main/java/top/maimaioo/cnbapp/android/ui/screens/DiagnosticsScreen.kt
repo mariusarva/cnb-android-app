@@ -16,19 +16,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteSweep
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.Button
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
@@ -46,8 +36,15 @@ import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticEntry
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticFilter
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
+import top.yukonga.miuix.kmp.basic.Button
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
+import top.yukonga.miuix.kmp.basic.TextField
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiagnosticsScreen(
     initialFilter: String,
@@ -65,13 +62,9 @@ fun DiagnosticsScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("诊断日志", fontWeight = FontWeight.Bold)
-                        Text("Debug / Alpha 本地记录", fontSize = 11.sp, fontWeight = FontWeight.Normal)
-                    }
-                },
+            SmallTopAppBar(
+                title = "诊断日志",
+                subtitle = "Debug / Alpha 本地记录",
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
@@ -108,12 +101,6 @@ fun DiagnosticsScreen(
                         Icon(Icons.Filled.DeleteSweep, contentDescription = "清空日志")
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary,
-                    navigationIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                    actionIconContentColor = MaterialTheme.colorScheme.onPrimary,
-                ),
             )
         },
     ) { padding ->
@@ -176,23 +163,27 @@ private fun DiagnosticFilterCard(
     totalCount: Int,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedTextField(
+        TextField(
             value = parameters,
             onValueChange = onParametersChange,
             modifier = Modifier.fillMaxWidth(),
-            label = { Text("筛选参数") },
-            placeholder = { Text("category=avatar result=success") },
-            supportingText = {
-                Text(
-                    if (isValid) {
-                        "category、level、result 支持逗号多值；query 筛选文字，留空显示全部。"
-                    } else {
-                        "level 支持 info/warn/error，result 支持 event/start/success/failure/cancelled。"
-                    },
-                )
-            },
-            isError = !isValid,
+            label = "筛选参数",
+            useLabelAsPlaceholder = true,
             maxLines = 3,
+        )
+        Text(
+            text = "category=avatar result=success",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            fontSize = 12.sp,
+        )
+        Text(
+            text = if (isValid) {
+                "category、level、result 支持逗号多值；query 筛选文字，留空显示全部。"
+            } else {
+                "level 支持 info/warn/error，result 支持 event/start/success/failure/cancelled。"
+            },
+            color = if (isValid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+            fontSize = 12.sp,
         )
         Text(
             "显示最近记录中的 $shownCount / $totalCount 条；复制最多 65536 个字符，文件导出包含保留期内的历史记录。",
@@ -206,7 +197,10 @@ private fun DiagnosticFilterCard(
 private fun ConfigurationCard() {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
+        colors = CardDefaults.defaultColors(
+            color = MaterialTheme.colorScheme.secondaryContainer,
+            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        ),
     ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("运行配置", fontWeight = FontWeight.Bold)
