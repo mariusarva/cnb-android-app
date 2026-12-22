@@ -24,13 +24,18 @@ fun RepositoryPinButton(repo: Repo, pinned: Boolean, enabled: Boolean = true, on
         if (pinned) {
             Box(Modifier.size(34.dp).clip(CircleShape).background(cnbTintSurface(0.12f)))
         }
-        IconToggleButton(checked = pinned, onCheckedChange = onChange, enabled = enabled) {
+        IconToggleButton(
+            checked = pinned,
+            onCheckedChange = onChange,
+            modifier = Modifier.size(36.dp),
+            enabled = enabled,
+        ) {
             Icon(
                 imageVector = if (pinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
                 contentDescription = "${if (pinned) "解除钉住" else "钉住"} ${repo.name.ifBlank { repo.path.substringAfterLast('/') }}",
                 tint = if (pinned) MaterialTheme.colorScheme.primary
                 else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
     }

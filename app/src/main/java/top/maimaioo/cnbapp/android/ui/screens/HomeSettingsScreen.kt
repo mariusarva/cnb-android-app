@@ -26,6 +26,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.data.local.HomeLayout
@@ -237,7 +238,9 @@ fun HomeProjectsScreen(navController: NavController, workbench: WorkbenchViewMod
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
                         label = "搜索仓库", useLabelAsPlaceholder = true,
-                        cornerRadius = 22.dp,
+                        insideMargin = DpSize(width = 12.dp, height = 6.dp),
+                        textStyle = MaterialTheme.typography.bodySmall,
+                        cornerRadius = 14.dp,
                         trailingIcon = {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {

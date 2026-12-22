@@ -92,9 +92,10 @@ fun CnbIconAction(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    size: Dp = 40.dp,
 ) {
     Box(
-        modifier = modifier.size(40.dp).clip(RoundedCornerShape(50))
+        modifier = modifier.size(size).clip(RoundedCornerShape(50))
             .background(if (enabled) cnbTintSurface(0.06f) else Color.Transparent)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
@@ -103,7 +104,7 @@ fun CnbIconAction(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = if (enabled) tint else tint.copy(alpha = 0.38f),
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(size * 0.5f),
         )
     }
 }
