@@ -124,7 +124,7 @@ internal fun HomeContent(
         val repo = state?.repo ?: pinnedRepo
         val content: @Composable ColumnScope.() -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).clickable { onOpenRepo(repo) }.padding(vertical = 8.dp),
+                Row(Modifier.weight(1f).clickable { onOpenRepo(repo) }.padding(vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CnbIconTile(Icons.Default.FolderOpen, size = 32.dp)
                     Column(Modifier.weight(1f)) {
@@ -194,7 +194,7 @@ internal fun HomeContent(
         } else {
             Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
                 content()
-                HorizontalDivider(Modifier.padding(top = 8.dp))
+                HorizontalDivider(Modifier.padding(top = 2.dp))
             }
         }
     }
@@ -205,7 +205,7 @@ private fun HomeSummaryRow(
     icon: ImageVector, label: String, enabled: Boolean = false, trailing: String? = null,
     contentColor: Color? = null, onClick: () -> Unit,
 ) {
-    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(enabled = enabled, onClick = onClick).padding(vertical = 6.dp),
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(enabled = enabled, onClick = onClick).padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Icon(icon, contentDescription = null, modifier = Modifier.size(17.dp), tint = contentColor ?: MaterialTheme.colorScheme.onSurfaceVariant)
         Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodySmall,

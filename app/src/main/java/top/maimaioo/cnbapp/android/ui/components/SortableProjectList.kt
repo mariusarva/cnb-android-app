@@ -116,14 +116,19 @@ internal fun SortableProjectList(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.weight(1f),
                 )
-                if (onRefresh != null) CnbIconAction(Icons.Default.Refresh, "刷新", onClick = onRefresh, size = 32.dp)
-                if (repos.isNotEmpty()) CnbIconAction(
-                    icon = if (sorting) Icons.Default.Check else Icons.Default.SwapVert,
-                    contentDescription = if (sorting) "完成" else "排序",
-                    onClick = { sorting = !sorting },
-                    tint = if (sorting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    size = 32.dp,
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (onRefresh != null) CnbIconAction(Icons.Default.Refresh, "刷新", onClick = onRefresh, size = 32.dp)
+                    if (repos.isNotEmpty()) CnbIconAction(
+                        icon = if (sorting) Icons.Default.Check else Icons.Default.SwapVert,
+                        contentDescription = if (sorting) "完成" else "排序",
+                        onClick = { sorting = !sorting },
+                        tint = if (sorting) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        size = 32.dp,
+                    )
+                }
             }
         }
         items(order, key = Repo::path) { repo ->

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,15 +21,16 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.OpenInBrowser
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -42,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -49,6 +52,7 @@ import androidx.navigation.NavController
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.data.model.Build
 import top.maimaioo.cnbapp.android.ui.components.CnbBadge
+import top.maimaioo.cnbapp.android.ui.components.CnbIconAction
 import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.maimaioo.cnbapp.android.ui.components.cnbTintSurface
 import top.maimaioo.cnbapp.android.ui.format.formatBuildDuration
@@ -91,8 +95,17 @@ fun BuildDetailScreen(repoPath: String, sn: String, navController: NavController
             SmallTopAppBar(
                 title = "构建详情",
                 actions = {
-                    TextButton(onClick = { viewModel.load(repoPath, sn, forceRefresh = true) }, enabled = !loading) {
-                        Text("刷新")
+                    Row(
+                        modifier = Modifier.padding(end = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CnbIconAction(
+                            icon = Icons.Filled.Refresh,
+                            contentDescription = "刷新构建详情",
+                            onClick = { viewModel.load(repoPath, sn, forceRefresh = true) },
+                            enabled = !loading,
+                            size = 36.dp,
+                        )
                     }
                 },
                 navigationIcon = {
@@ -159,32 +172,43 @@ internal fun BuildDetailContent(
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         BuildDetailSummaryCard(actual, repoPath, sn)
 
-        Column {
-            Text("构建信息", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
-            HorizontalDivider(modifier = Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            actual.displayPipelineName.takeIf(String::isNotBlank)?.let { BuildDetailRow("流水线", it) }
-            actual.displayBranch?.let { BuildDetailRow("分支", it) }
-            actual.displayCommitTitle.takeIf(String::isNotBlank)?.let { BuildDetailRow("提交", it) }
-            actual.displayCreatedAt?.let { BuildDetailRow("创建时间", formatBuildTimestamp(it, timeZone).orEmpty()) }
-            actual.displayStartedAt?.let { BuildDetailRow("开始时间", formatBuildTimestamp(it, timeZone).orEmpty()) }
-            actual.displayFinishedAt?.let { BuildDetailRow("结束时间", formatBuildTimestamp(it, timeZone).orEmpty()) }
-            actual.displayDuration.takeIf { it > 0 }?.let {
-                BuildDetailRow("耗时", formatBuildDuration(it))
+        CnbSolidCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = 18.dp,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    "构建信息",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(vertical = 10.dp),
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                actual.displayPipelineName.takeIf(String::isNotBlank)?.let { BuildDetailRow("流水线", it) }
+                actual.displayBranch?.let { BuildDetailRow("分支", it) }
+                actual.displayCommitTitle.takeIf(String::isNotBlank)?.let { BuildDetailRow("提交", it) }
+                actual.displayCreatedAt?.let { BuildDetailRow("创建时间", formatBuildTimestamp(it, timeZone).orEmpty()) }
+                actual.displayStartedAt?.let { BuildDetailRow("开始时间", formatBuildTimestamp(it, timeZone).orEmpty()) }
+                actual.displayFinishedAt?.let { BuildDetailRow("结束时间", formatBuildTimestamp(it, timeZone).orEmpty()) }
+                actual.displayDuration.takeIf { it > 0 }?.let {
+                    BuildDetailRow("耗时", formatBuildDuration(it))
+                }
+                val triggerUser = actual.creator?.nickname?.ifBlank { actual.creator.username }
+                    ?.takeIf(String::isNotBlank)
+                    ?: actual.nickname?.takeIf(String::isNotBlank)
+                triggerUser?.let { BuildDetailRow("触发用户", it) }
             }
-            val triggerUser = actual.creator?.nickname?.ifBlank { actual.creator.username }
-                ?.takeIf(String::isNotBlank)
-                ?: actual.nickname?.takeIf(String::isNotBlank)
-            triggerUser?.let { BuildDetailRow("触发用户", it) }
         }
 
         val pipelineStatuses = actual.pipeline_statuses.values
         if (pipelineStatuses.isNotEmpty()) {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("子流水线", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
-                HorizontalDivider(modifier = Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
                 actual.pipeline_statuses.entries
                     .sortedBy { it.value.name }
-                    .forEachIndexed { index, (pipelineKey, pipeline) ->
+                    .forEach { (pipelineKey, pipeline) ->
                         val pipelineId = pipeline.id.ifBlank { pipelineKey }
                         BuildPipelineStatusContent(
                             pipelineId = pipelineId,
@@ -196,25 +220,27 @@ internal fun BuildDetailContent(
                                 onLoadStageLog(repoPath, pipelineId, stageId, status)
                             },
                         )
-                        if (index < actual.pipeline_statuses.size - 1) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        }
                     }
             }
         } else if (actual.pipelines.isNotEmpty()) {
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("子流水线", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
-                HorizontalDivider(modifier = Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                actual.pipelines.forEachIndexed { index, pipeline ->
-                    BuildDetailRow(
-                        pipeline.id.ifBlank { "流水线" },
-                        listOfNotNull(
-                            pipeline.status,
-                            pipeline.create_time?.let { formatBuildTimestamp(it, timeZone) },
-                        ).joinToString(" · ").ifBlank { "未知" },
-                    )
-                    if (index < actual.pipelines.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                CnbSolidCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp,
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                    ) {
+                        actual.pipelines.forEach { pipeline ->
+                            BuildDetailRow(
+                                pipeline.id.ifBlank { "流水线" },
+                                listOfNotNull(
+                                    pipeline.status,
+                                    pipeline.create_time?.let { formatBuildTimestamp(it, timeZone) },
+                                ).joinToString(" · ").ifBlank { "未知" },
+                            )
+                        }
                     }
                 }
             }
@@ -241,7 +267,11 @@ private fun BuildDetailSummaryCard(build: Build, repoPath: String, sn: String) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                BuildStatusDot(build.status)
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .background(buildStatusColor(build.status), CircleShape),
+                )
                 Spacer(modifier = Modifier.size(8.dp))
                 CnbBadge(
                     text = build.status.ifBlank { "未知状态" },
@@ -278,84 +308,121 @@ private fun BuildPipelineStatusContent(
     stageLogErrors: Map<String, String>,
     onLoadStageLog: (String, String?) -> Unit,
 ) {
-    Column(modifier = Modifier.padding(vertical = 8.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
+    val pipelineColor = buildStatusColor(pipeline.status)
+    CnbSolidCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = 18.dp,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(8.dp)
+                        .background(pipelineColor, CircleShape),
+                )
                 Text(
                     pipeline.name.ifBlank { pipeline.id.ifBlank { "未命名" } },
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
                 )
-                Text(
-                    pipeline.status.ifBlank { "未知状态" },
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
+                CnbBadge(
+                    text = pipeline.status.ifBlank { "未知状态" },
+                    containerColor = pipelineColor.copy(alpha = 0.12f),
+                    contentColor = pipelineColor,
                 )
+                Spacer(Modifier.weight(1f))
+                pipeline.duration.takeIf { it > 0 }?.let {
+                    Text(
+                        formatBuildDuration(it),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
             }
-            pipeline.duration.takeIf { it > 0 }?.let {
-                Text(
-                    formatBuildDuration(it),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
-        pipeline.stages.forEachIndexed { index, stage ->
-            val key = "$pipelineId/${stage.id}"
-            var expanded by remember(key) { mutableStateOf(false) }
-            Column(modifier = Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp, bottom = 4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(stage.name.ifBlank { stage.id }, fontWeight = FontWeight.Medium)
+            pipeline.stages.forEachIndexed { index, stage ->
+                val key = "$pipelineId/${stage.id}"
+                var expanded by remember(key) { mutableStateOf(false) }
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                expanded = !expanded
+                                if (expanded) onLoadStageLog(stage.id, stage.status.takeIf(String::isNotBlank))
+                            }
+                            .padding(vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .background(buildStatusColor(stage.status), CircleShape),
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                stage.name.ifBlank { stage.id },
+                                fontWeight = FontWeight.Medium,
+                                style = MaterialTheme.typography.bodyMedium,
+                            )
+                            Text(
+                                listOfNotNull(
+                                    stage.status.takeIf(String::isNotBlank),
+                                    stage.duration.takeIf { it > 0 }?.let(::formatBuildDuration),
+                                ).joinToString(" · ").ifBlank { "未知" },
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                        }
                         Text(
-                            listOfNotNull(
-                                stage.status.takeIf(String::isNotBlank),
-                                stage.duration.takeIf { it > 0 }?.let(::formatBuildDuration),
-                            ).joinToString(" · ").ifBlank { "未知" },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodySmall,
+                            if (expanded) "收起" else "日志",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
                         )
                     }
-                    TextButton(onClick = {
-                        expanded = !expanded
-                        if (expanded) onLoadStageLog(stage.id, stage.status.takeIf(String::isNotBlank))
-                    }) { Text(if (expanded) "收起日志" else "查看日志") }
-                }
-                if (expanded) {
-                    when {
-                        key in stageLogLoading -> CircularProgressIndicator(
-                            modifier = Modifier.padding(8.dp).size(20.dp),
-                            strokeWidth = 2.dp,
-                        )
-                        stageLogErrors[key] != null -> BuildLogNotice(
-                            text = stageLogErrors[key].orEmpty(),
-                            isError = true,
-                        )
-                        stageLogs[key] != null -> {
-                            val log = stageLogs.getValue(key)
-                            val hasLogContent = remember(log.content) {
-                                log.content.any { stripBuildLogAnsi(it).isNotBlank() }
-                            }
-                            if (!hasLogContent) {
-                                BuildLogNotice(
-                                    text = log.error.ifBlank { "该阶段没有日志输出" },
-                                    isError = false,
-                                )
-                            } else {
-                                BuildStageLogViewer(log.content, key)
+                    if (expanded) {
+                        when {
+                            key in stageLogLoading -> CircularProgressIndicator(
+                                modifier = Modifier.padding(8.dp).size(20.dp),
+                                strokeWidth = 2.dp,
+                            )
+                            stageLogErrors[key] != null -> BuildLogNotice(
+                                text = stageLogErrors[key].orEmpty(),
+                                isError = true,
+                            )
+                            stageLogs[key] != null -> {
+                                val log = stageLogs.getValue(key)
+                                val hasLogContent = remember(log.content) {
+                                    log.content.any { stripBuildLogAnsi(it).isNotBlank() }
+                                }
+                                if (!hasLogContent) {
+                                    BuildLogNotice(
+                                        text = log.error.ifBlank { "该阶段没有日志输出" },
+                                        isError = false,
+                                    )
+                                } else {
+                                    BuildStageLogViewer(log.content, key)
+                                }
                             }
                         }
                     }
                 }
-            }
-            if (index < pipeline.stages.lastIndex) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 12.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant,
-                )
+                if (index < pipeline.stages.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 14.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant,
+                    )
+                }
             }
         }
     }
@@ -475,16 +542,37 @@ private fun BuildLogNotice(text: String, isError: Boolean) {
 @Composable
 private fun BuildDetailRow(label: String, value: String) {
     Column {
-        Row(modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
             Text(
                 label,
-                modifier = Modifier.weight(0.32f),
+                modifier = Modifier.width(68.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium,
+                style = MaterialTheme.typography.labelMedium,
             )
-            Text(value, modifier = Modifier.weight(0.68f), style = MaterialTheme.typography.bodyMedium)
+            Text(
+                value,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+@Composable
+private fun buildStatusColor(status: String): Color {
+    val normalized = status.lowercase()
+    return when {
+        normalized.contains("fail") || normalized.contains("error") -> MaterialTheme.colorScheme.error
+        normalized.contains("success") -> if (isSystemInDarkTheme()) Color(0xFF81C784) else Color(0xFF2E7D32)
+        normalized.contains("pending") || normalized.contains("start") ||
+            normalized.contains("prepare") || normalized.contains("running") -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 }
 
