@@ -48,6 +48,7 @@ internal fun SortableProjectList(
     onDraggingChanged: (Boolean) -> Unit = {},
     onRefresh: (() -> Unit)? = null,
     contentBottomPadding: Dp = 0.dp,
+    itemSpacing: Dp = 12.dp,
     project: @Composable (Repo, (@Composable () -> Unit)?) -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -104,7 +105,7 @@ internal fun SortableProjectList(
 
     LazyColumn(modifier = modifier.fillMaxSize().testTag("pinned-project-list"), state = listState,
         contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 16.dp + contentBottomPadding),
-        verticalArrangement = if (bottomAlignedFooter) BottomAlignedFooterArrangement else Arrangement.spacedBy(12.dp)) {
+        verticalArrangement = if (bottomAlignedFooter) BottomAlignedFooterArrangement(itemSpacing) else Arrangement.spacedBy(itemSpacing)) {
         before()
         item("pinned-heading") {
             Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically,
@@ -175,8 +176,7 @@ internal fun SortableProjectList(
 }
 
 /** 内容不足一屏时将最后一项靠底；超出视口后仍按普通列表顺序滚动。 */
-private object BottomAlignedFooterArrangement : Arrangement.Vertical {
-    override val spacing = 12.dp
+private class BottomAlignedFooterArrangement(override val spacing: Dp) : Arrangement.Vertical {
 
     override fun Density.arrange(totalSize: Int, sizes: IntArray, outPositions: IntArray) {
         var position = 0

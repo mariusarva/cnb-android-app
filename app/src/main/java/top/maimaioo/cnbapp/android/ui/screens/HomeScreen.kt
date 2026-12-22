@@ -1,5 +1,6 @@
 package top.maimaioo.cnbapp.android.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -17,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -99,6 +101,7 @@ internal fun HomeContent(
 ) {
     SortableProjectList(repos = pinned, title = "常用项目", onOrder = onOrder, bottomAlignedFooter = true, onDraggingChanged = onDraggingChanged,
         onRefresh = onRefresh, contentBottomPadding = 96.dp,
+        itemSpacing = if (layout == HomeLayout.COMPACT) 8.dp else 12.dp,
         after = {
             if (pinned.isEmpty()) item("home-empty") {
                 Text(accountMessage ?: "暂无钉住的仓库", style = MaterialTheme.typography.bodySmall,
@@ -185,7 +188,7 @@ internal fun HomeContent(
         }
         val compactContent: @Composable ColumnScope.() -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Row(Modifier.weight(1f).clickable { onOpenRepo(repo) }.padding(vertical = 6.dp),
+                Row(Modifier.weight(1f).clickable { onOpenRepo(repo) }.padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     CnbIconTile(Icons.Default.FolderOpen, size = 32.dp)
                     Column(Modifier.weight(1f)) {
@@ -293,10 +296,13 @@ internal fun HomeContent(
                 content()
             }
         } else {
-            Column(Modifier.fillMaxWidth().padding(horizontal = 2.dp)) {
-                compactContent()
-                HorizontalDivider(Modifier.padding(top = 2.dp))
-            }
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+                    .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.9f), RoundedCornerShape(14.dp))
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+            ) { compactContent() }
         }
     }
 }
