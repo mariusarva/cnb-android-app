@@ -61,52 +61,56 @@ fun LoginScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 28.dp, vertical = 32.dp),
+                .padding(horizontal = 24.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             // Logo
             Box(
                 modifier = Modifier
-                    .size(88.dp)
-                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(24.dp)),
+                    .size(76.dp)
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(20.dp)),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = "CNB",
                     color = MaterialTheme.colorScheme.onPrimary,
-                    fontSize = 28.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
 
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(18.dp))
 
-            Text(text = "欢迎使用 CNB", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = "欢迎使用 CNB",
+                fontSize = 22.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Text(
                 text = "云原生构建 · 代码托管 · 一站式研发",
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             CnbSolidCard(
                 modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 18.dp,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                cornerRadius = 16.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
             ) {
                 Text(
                     text = "本软件为第三方开发的非官方客户端，与 CNB 官方无关。",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = MaterialTheme.typography.labelSmall,
                 )
             }
 
-            Spacer(modifier = Modifier.height(32.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
             // 微信登录暂不开放：尚未接入服务端身份交换和 CNB 账号绑定流程。
 
@@ -119,14 +123,17 @@ fun LoginScreen(
                 enabled = !loading && !authorizing,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp),
-                cornerRadius = 16.dp,
+                    .height(48.dp),
+                cornerRadius = 14.dp,
             ) {
-                Text(if (authorizing) "等待 CNB 授权" else "使用 CNB 账号授权登录", fontSize = 17.sp)
+                Text(
+                    if (authorizing) "等待 CNB 授权" else "使用 CNB 账号授权登录",
+                    style = MaterialTheme.typography.titleSmall,
+                )
             }
 
             if (authorization != null) {
-                Spacer(modifier = Modifier.height(20.dp))
+                Spacer(modifier = Modifier.height(16.dp))
                 DeviceAuthorizationCard(
                     userCode = authorization.userCode,
                     onReopenBrowser = authViewModel::reopenVerificationPage,
@@ -151,32 +158,32 @@ fun LoginScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             if (loading) {
-                CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                CircularProgressIndicator(modifier = Modifier.size(24.dp))
             }
 
             if (error != null) {
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.errorContainer)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = error.orEmpty(),
                         color = MaterialTheme.colorScheme.onErrorContainer,
-                        fontSize = 13.sp,
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
             }
 
             TextButton(onClick = onOpenUpdate) {
-                Text("检查应用更新")
+                Text("检查应用更新", style = MaterialTheme.typography.labelMedium)
             }
 
             if (AppDiagnostics.enabled) {
@@ -184,7 +191,7 @@ fun LoginScreen(
                     onClick = { openDiagnostics(context) },
                     modifier = Modifier.widthIn(min = 160.dp),
                 ) {
-                    Text("诊断日志")
+                    Text("诊断日志", style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -205,49 +212,56 @@ private fun DeviceAuthorizationCard(
 ) {
     CnbSolidCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 18.dp,
-        contentPadding = PaddingValues(16.dp),
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(14.dp),
     ) {
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Text(
                 text = "选择一种方式完成授权",
-                fontWeight = FontWeight.Medium,
-                fontSize = 15.sp,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
             )
-            Spacer(modifier = Modifier.height(10.dp))
             Text(
                 text = userCode,
                 fontFamily = FontFamily.Monospace,
                 fontWeight = FontWeight.Bold,
-                fontSize = 30.sp,
+                fontSize = 26.sp,
                 modifier = Modifier
                     .clip(RoundedCornerShape(12.dp))
                     .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))
-                    .padding(horizontal = 20.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
             )
-            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = "推荐分享到自己的微信，在微信中打开后使用当前身份一键登录。授权链接含本次授权码，请只发送给自己。",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontSize = 12.sp,
+                style = MaterialTheme.typography.labelSmall,
+                lineHeight = 17.sp,
             )
-            Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                TextButton(onClick = onReopenBrowser) { Text("打开授权页") }
-                TextButton(onClick = onCopyLink) { Text("复制链接") }
+                TextButton(onClick = onReopenBrowser) {
+                    Text("打开授权页", style = MaterialTheme.typography.labelMedium)
+                }
+                TextButton(onClick = onCopyLink) {
+                    Text("复制链接", style = MaterialTheme.typography.labelMedium)
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
-                TextButton(onClick = onShareLink) { Text("分享授权链接") }
-                TextButton(onClick = onCancel) { Text("取消") }
+                TextButton(onClick = onShareLink) {
+                    Text("分享授权链接", style = MaterialTheme.typography.labelMedium)
+                }
+                TextButton(onClick = onCancel) {
+                    Text("取消", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }

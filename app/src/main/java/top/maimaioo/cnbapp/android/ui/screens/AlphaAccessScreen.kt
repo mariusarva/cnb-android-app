@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -72,31 +73,36 @@ fun AlphaAccessScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 32.dp),
+                .padding(horizontal = 20.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            CnbIconTile(icon = Icons.Filled.Key, size = 64.dp)
-            Spacer(Modifier.height(16.dp))
-            Text("Alpha 账号资格", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(16.dp))
+            CnbIconTile(icon = Icons.Filled.Key, size = 48.dp)
+            Spacer(Modifier.height(12.dp))
+            Text("Alpha 账号资格", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(12.dp))
             AlphaEligibilityPanel(state, updateViewModel, onSwitchAccount)
             state.error?.let {
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.errorContainer)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    Text(it, color = MaterialTheme.colorScheme.onErrorContainer)
+                    Text(it, color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.labelSmall)
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            TextButton(onClick = onOpenUpdate) { Text("检查 Release 更新") }
+            Spacer(Modifier.height(6.dp))
+            TextButton(onClick = onOpenUpdate) {
+                Text("检查 Release 更新", style = MaterialTheme.typography.labelMedium)
+            }
             if (AppDiagnostics.enabled) {
-                TextButton(onClick = { openDiagnostics(context) }) { Text("诊断日志") }
+                TextButton(onClick = { openDiagnostics(context) }) {
+                    Text("诊断日志", style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
     }
@@ -117,20 +123,24 @@ internal fun AlphaEligibilityPanel(
     }
     CnbSolidCard(
         modifier = Modifier.fillMaxWidth(),
-        cornerRadius = 18.dp,
-        contentPadding = PaddingValues(16.dp),
+        cornerRadius = 16.dp,
+        contentPadding = PaddingValues(14.dp),
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when (eligibility) {
-                AlphaEligibilityState.NotChecked -> Text("账号 Alpha 资格尚未验证。")
+                AlphaEligibilityState.NotChecked -> Text("账号 Alpha 资格尚未验证。",
+                    style = MaterialTheme.typography.bodySmall)
                 AlphaEligibilityState.Checking,
                 AlphaEligibilityState.RecoveringSession -> {
                     CircularProgressIndicator()
-                    Text(if (eligibility == AlphaEligibilityState.RecoveringSession) "正在恢复账号身份验证" else "正在验证账号 Alpha 资格")
+                    Text(if (eligibility == AlphaEligibilityState.RecoveringSession) "正在恢复账号身份验证" else "正在验证账号 Alpha 资格",
+                        style = MaterialTheme.typography.bodySmall)
                 }
-                AlphaEligibilityState.Eligible -> Text("当前账号已通过 Alpha 资格验证，换机登录后可恢复。")
+                AlphaEligibilityState.Eligible -> Text("当前账号已通过 Alpha 资格验证，换机登录后可恢复。",
+                    style = MaterialTheme.typography.bodySmall)
                 AlphaEligibilityState.Ineligible -> {
-                    Text("当前账号尚未获得 Alpha 资格。认领邀请码后，资格将绑定到此账号。")
+                    Text("当前账号尚未获得 Alpha 资格。认领邀请码后，资格将绑定到此账号。",
+                        style = MaterialTheme.typography.bodySmall)
                     TextField(
                         value = invitationCode, onValueChange = { invitationCode = it },
                         modifier = Modifier.fillMaxWidth(), singleLine = true,
@@ -147,21 +157,31 @@ internal fun AlphaEligibilityPanel(
                             }
                         },
                         enabled = invitationCode.isNotBlank() && !busy && !state.isDownloading && state.retryAfterSeconds == 0L,
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        cornerRadius = 16.dp,
-                    ) { Text(if (state.isClaimingInvitation) "正在认领…" else "认领 Alpha 资格") }
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        cornerRadius = 14.dp,
+                    ) {
+                        Text(if (state.isClaimingInvitation) "正在认领…" else "认领 Alpha 资格",
+                            style = MaterialTheme.typography.titleSmall)
+                    }
                 }
-                AlphaEligibilityState.SignedOut -> Text("请先登录 CNB 账号，再恢复 Alpha 资格。")
-                AlphaEligibilityState.ProfileRequired -> Text("账号身份验证缺少资料访问权限，请重新登录并授权。")
-                AlphaEligibilityState.Unsupported -> Text("账号资格服务暂不支持此功能。可以稍后重试，或检查公开 Release 更新。")
-                AlphaEligibilityState.Unavailable -> Text("暂时无法验证账号资格，请检查网络后重试。此状态不代表账号没有资格。")
-                is AlphaEligibilityState.RateLimited -> Text("资格验证请求过于频繁，请等待冷却结束。")
+                AlphaEligibilityState.SignedOut -> Text("请先登录 CNB 账号，再恢复 Alpha 资格。",
+                    style = MaterialTheme.typography.bodySmall)
+                AlphaEligibilityState.ProfileRequired -> Text("账号身份验证缺少资料访问权限，请重新登录并授权。",
+                    style = MaterialTheme.typography.bodySmall)
+                AlphaEligibilityState.Unsupported -> Text("账号资格服务暂不支持此功能。可以稍后重试，或检查公开 Release 更新。",
+                    style = MaterialTheme.typography.bodySmall)
+                AlphaEligibilityState.Unavailable -> Text("暂时无法验证账号资格，请检查网络后重试。此状态不代表账号没有资格。",
+                    style = MaterialTheme.typography.bodySmall)
+                is AlphaEligibilityState.RateLimited -> Text("资格验证请求过于频繁，请等待冷却结束。",
+                    style = MaterialTheme.typography.bodySmall)
                 AlphaEligibilityState.NotRequired -> if (state.selectedChannel == "alpha") {
-                    Text("Alpha 更新需要先登录并验证账号资格。")
+                    Text("Alpha 更新需要先登录并验证账号资格。",
+                        style = MaterialTheme.typography.bodySmall)
                 }
             }
             if (state.retryAfterSeconds > 0L) {
-                Text("${state.retryAfterSeconds} 秒后可重试", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("${state.retryAfterSeconds} 秒后可重试", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall)
             }
             val canRetry = eligibility !in listOf(
                 AlphaEligibilityState.Eligible, AlphaEligibilityState.SignedOut, AlphaEligibilityState.ProfileRequired,
@@ -171,11 +191,14 @@ internal fun AlphaEligibilityPanel(
                 TextButton(
                     onClick = { updateViewModel.retryAlphaEligibility(checkUpdateOnSuccess = state.selectedChannel == "alpha") },
                     enabled = !busy && !state.isDownloading && state.retryAfterSeconds == 0L,
-                ) { Text("重新验证账号资格") }
+                ) {
+                    Text("重新验证账号资格", style = MaterialTheme.typography.labelMedium)
+                }
             }
             if (eligibility != AlphaEligibilityState.Eligible) {
                 TextButton(onClick = onSwitchAccount) {
-                    Text(if (!state.isLoggedIn || eligibility == AlphaEligibilityState.SignedOut) "登录 CNB 账号" else "退出并切换账号")
+                    Text(if (!state.isLoggedIn || eligibility == AlphaEligibilityState.SignedOut) "登录 CNB 账号" else "退出并切换账号",
+                        style = MaterialTheme.typography.labelMedium)
                 }
             }
         }

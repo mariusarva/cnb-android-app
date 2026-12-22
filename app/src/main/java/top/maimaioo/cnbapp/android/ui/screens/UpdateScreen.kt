@@ -34,6 +34,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
@@ -91,19 +92,21 @@ fun UpdateScreen(
                 .fillMaxSize()
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             CnbSolidCard(
                 modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 18.dp,
-                contentPadding = PaddingValues(16.dp),
+                cornerRadius = 16.dp,
+                contentPadding = PaddingValues(14.dp),
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("CNB 第三方非官方客户端", style = MaterialTheme.typography.titleMedium)
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("CNB 第三方非官方客户端", style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold)
                     Text(
                         "当前版本 ${state.currentVersionName} (${state.currentVersionCode})",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
                     )
                 }
             }
@@ -141,10 +144,10 @@ fun UpdateScreen(
             if (state.isChecking) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(
-                        modifier = Modifier.padding(end = 12.dp),
-                        size = 24.dp,
+                        modifier = Modifier.padding(end = 8.dp),
+                        size = 20.dp,
                     )
-                    Text("正在检查更新")
+                    Text("正在检查更新", style = MaterialTheme.typography.bodySmall)
                 }
             }
 
@@ -154,76 +157,85 @@ fun UpdateScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
                         .background(MaterialTheme.colorScheme.errorContainer)
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                 ) {
-                    Text(it, color = MaterialTheme.colorScheme.onErrorContainer)
+                    Text(it, color = MaterialTheme.colorScheme.onErrorContainer,
+                        style = MaterialTheme.typography.labelSmall)
                 }
             }
 
             state.update?.let { update ->
                 CnbSolidCard(
                     modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 18.dp,
-                    contentPadding = PaddingValues(16.dp),
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(14.dp),
                 ) {
                     Column {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            CnbIconTile(icon = Icons.Filled.SystemUpdate, size = 36.dp)
+                            CnbIconTile(icon = Icons.Filled.SystemUpdate, size = 32.dp)
                             Text(
                                 if (update.required) "必须更新" else "发现 ${update.channel.uppercase()} 更新",
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                             )
                         }
                         Spacer(modifier = Modifier.height(8.dp))
-                        Text("版本 ${update.versionName} (${update.versionCode})")
+                        Text("版本 ${update.versionName} (${update.versionCode})",
+                            style = MaterialTheme.typography.labelSmall)
                         Text(
                             "安装包大小 ${formatBytes(update.sizeBytes)}",
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
                         )
                         if (update.required) {
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 "当前版本已停止支持，请完成更新后继续使用。",
                                 color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelSmall,
                             )
                         }
                         if (update.releaseNotes.isNotBlank()) {
                             Spacer(modifier = Modifier.height(8.dp))
-                            Text("更新内容", style = MaterialTheme.typography.titleSmall)
+                            Text("更新内容", style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold)
                             Spacer(modifier = Modifier.height(4.dp))
                             MarkdownContent(update.releaseNotes)
                         }
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         when {
                             state.isDownloading -> {
                                 LinearProgressIndicator(
                                     progress = state.downloadProgress / 100f,
                                     modifier = Modifier.fillMaxWidth(),
                                 )
-                                Text("正在下载 ${state.downloadProgress}%")
+                                Text("正在下载 ${state.downloadProgress}%",
+                                    style = MaterialTheme.typography.labelSmall)
                             }
                             state.downloaded -> {
                                 Button(
                                     onClick = { updateViewModel.install(context) },
-                                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                                    cornerRadius = 16.dp,
+                                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                                    cornerRadius = 14.dp,
                                 ) {
                                     Icon(Icons.Filled.SystemUpdate, contentDescription = null)
-                                    Text("安装更新", modifier = Modifier.padding(start = 8.dp))
+                                    Text("安装更新", style = MaterialTheme.typography.titleSmall,
+                                        modifier = Modifier.padding(start = 8.dp))
                                 }
                             }
                             else -> {
                                 Button(
                                     onClick = { updateViewModel.downloadUpdate() },
-                                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                                    cornerRadius = 16.dp,
+                                    modifier = Modifier.fillMaxWidth().height(46.dp),
+                                    cornerRadius = 14.dp,
                                 ) {
                                     Icon(Icons.Filled.Download, contentDescription = null)
-                                    Text("下载并校验 APK", modifier = Modifier.padding(start = 8.dp))
+                                    Text("下载并校验 APK", style = MaterialTheme.typography.titleSmall,
+                                        modifier = Modifier.padding(start = 8.dp))
                                 }
                             }
                         }
@@ -233,13 +245,14 @@ fun UpdateScreen(
 
             if (state.upToDate) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    CnbIconTile(icon = Icons.Filled.CheckCircle, size = 32.dp)
+                    CnbIconTile(icon = Icons.Filled.CheckCircle, size = 28.dp)
                     Text(
                         if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha" && state.selectedChannel == "release") {
                             "没有可直接覆盖安装的 Release 更新"
                         } else {
                             "已是 ${state.selectedChannel.uppercase()} 最新版本"
                         },
+                        style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(start = 8.dp),
                     )
                 }
