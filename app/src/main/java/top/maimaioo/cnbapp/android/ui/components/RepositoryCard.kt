@@ -39,7 +39,7 @@ fun RepoCard(repo: Repo, isPinned: Boolean? = null, pinEnabled: Boolean = true,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false),
                         )
-                        val visibility = repo.visibilityLabel()
+                        val visibility = repo.visibilityLabel()?.takeIf { it != "公开" }
                         if (visibility != null) {
                             Text(
                                 visibility,
