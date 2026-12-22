@@ -199,8 +199,8 @@ fun InterfaceSettingsScreen(navController: NavController) {
 
             SectionHeader("种子色")
             val seedItems: List<Triple<String, Color?, Int>> =
-                listOf(Triple<String, Color?>("跟随壁纸", null, 0)) +
-                    KeyColors.mapIndexed { i, seed -> Triple<String, Color?>("${seed.zh}  ${seed.en}", seed.color, i + 1) }
+                listOf(Triple<String, Color?, Int>("跟随壁纸", null, 0)) +
+                    KeyColors.mapIndexed { i, seed -> Triple<String, Color?, Int>("${seed.zh}  ${seed.en}", seed.color, i + 1) }
             Column(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
