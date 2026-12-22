@@ -2,7 +2,6 @@ import java.net.URI
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
@@ -224,12 +223,16 @@ require(cnbUpdateDownloadHosts.all {
 
 android {
     namespace = "top.maimaioo.cnbapp.android"
-    compileSdk = 34
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "top.maimaioo.cnbapp.android"
         minSdk = 24
-        targetSdk = 34
+        targetSdk = 37
         versionCode = cnbVersionCode
         versionName = cnbVersionName
 
@@ -295,8 +298,10 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
+    kotlin {
+        compilerOptions {
+            jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        }
     }
     buildFeatures {
         compose = true
@@ -318,7 +323,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.9.1")
 
     // Compose
-    val composeBom = platform("androidx.compose:compose-bom:2024.08.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
@@ -326,6 +331,13 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui-text-google-fonts")
+
+    // Miuix（Compose Multiplatform）UI：与 androidx compose 1.13.1 同代
+    implementation("androidx.navigationevent:navigationevent-compose:1.2.0")
+    implementation("top.yukonga.miuix.kmp:miuix-ui-android:0.9.5-rc06")
+    constraints {
+        implementation("androidx.compose.material3:material3-window-size-class:1.5.0")
+    }
 
     // 导航
     implementation("androidx.navigation:navigation-compose:2.7.7")

@@ -4,7 +4,7 @@
 # Android SDK command-line tools and build-tools are distributed for Linux
 # amd64. Keep the build image architecture explicit so local Apple Silicon
 # builds and CNB runners use the same toolchain.
-FROM --platform=linux/amd64 debian:bookworm-slim
+FROM --platform=linux/amd64 eclipse-temurin:25-jdk
 
 ARG ANDROID_SDK_ROOT=/opt/android-sdk
 ARG ANDROID_CMDLINE_TOOLS_VERSION=11076708
@@ -12,8 +12,8 @@ ARG ANDROID_CMDLINE_TOOLS_VERSION=11076708
 ENV DEBIAN_FRONTEND=noninteractive
 ENV ANDROID_HOME=${ANDROID_SDK_ROOT}
 ENV ANDROID_SDK_ROOT=${ANDROID_SDK_ROOT}
-ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
-ENV PATH=${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin:${ANDROID_SDK_ROOT}/platform-tools:${ANDROID_SDK_ROOT}/build-tools/34.0.0:${JAVA_HOME}/bin:${PATH}
+ENV JAVA_HOME=/opt/java/openjdk
+ENV PATH=${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin:${ANDROID_SDK_ROOT}/platform-tools:${ANDROID_SDK_ROOT}/build-tools/37.0.0:${JAVA_HOME}/bin:${PATH}
 
 RUN apt-get update \
     && apt-get install --no-install-recommends -y \
@@ -21,7 +21,6 @@ RUN apt-get update \
         curl \
         git \
         jq \
-        openjdk-17-jdk-headless \
         unzip \
     && rm -rf /var/lib/apt/lists/*
 
@@ -38,8 +37,8 @@ RUN mkdir -p "${ANDROID_SDK_ROOT}/cmdline-tools" \
     && yes | sdkmanager --sdk_root="${ANDROID_SDK_ROOT}" --licenses >/dev/null \
     && sdkmanager --sdk_root="${ANDROID_SDK_ROOT}" \
         "platform-tools" \
-        "platforms;android-34" \
-        "build-tools;34.0.0" \
+        "platforms;android-37.2" \
+        "build-tools;37.0.0" \
     && rm -rf /root/.android
 
 WORKDIR /workspace

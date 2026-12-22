@@ -27,6 +27,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.unit.dp
 import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
+import top.yukonga.miuix.kmp.basic.NavigationBar
+import top.yukonga.miuix.kmp.basic.NavigationBarItem
+import top.yukonga.miuix.kmp.basic.Scaffold as MiuixScaffold
+import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 
 /** 底部导航 Tab 定义 */
 private data class BottomTab(
@@ -63,16 +67,10 @@ fun MainScreen(
     // 详情仍由导航栈逐级返回；主标签先回首页，首页交给系统退出。
     BackHandler(enabled = selectedTab != "home") { selectedTab = "home" }
     LaunchedEffect(selectedTab) { AppDiagnostics.record("navigation", "main_tab=$selectedTab") }
-    Scaffold(
+    MiuixScaffold(
         topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = tabs.firstOrNull { it.route == selectedTab }?.label ?: "CNB",
-                        fontWeight = androidx.compose.ui.text.font.FontWeight.Bold,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                },
+            SmallTopAppBar(
+                title = tabs.firstOrNull { it.route == selectedTab }?.label ?: "CNB",
                 actions = {
                     if (selectedTab == "home") {
                         IconButton(onClick = { workbench.refresh() }) {
@@ -89,7 +87,6 @@ fun MainScreen(
                         }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors()
             )
         },
         bottomBar = {
@@ -98,13 +95,8 @@ fun MainScreen(
                     NavigationBarItem(
                         selected = selectedTab == tab.route,
                         onClick = { selectedTab = tab.route },
-                        icon = {
-                            Icon(
-                                imageVector = if (selectedTab == tab.route) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tab.label
-                            )
-                        },
-                        label = { Text(tab.label) }
+                        icon = if (selectedTab == tab.route) tab.selectedIcon else tab.unselectedIcon,
+                        label = tab.label,
                     )
                 }
             }
