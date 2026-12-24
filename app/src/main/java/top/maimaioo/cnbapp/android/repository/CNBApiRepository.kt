@@ -212,6 +212,15 @@ class CNBApiRepository(
             }
         }
 
+    suspend fun getReleases(repoPath: String, page: Int = 1): List<CnbRelease> = withContext(Dispatchers.IO) {
+        api.getReleases(repoPath, page = page, pageSize = 20)
+    }
+
+    suspend fun getReleaseByTag(repoPath: String, tag: String): CnbRelease = withContext(Dispatchers.IO) {
+        val encodedTag = java.net.URLEncoder.encode(tag, "UTF-8").replace("+", "%20")
+        api.getReleaseByTag(repoPath, encodedTag)
+    }
+
     suspend fun getCommits(repoPath: String, ref: String? = null, page: Int = 1, pageSize: Int = 20, forceRefresh: Boolean = false): List<Commit> =
         withContext(Dispatchers.IO) {
             loadRepositoryPage(commitPages, RepositoryPageKey(repoPath, page, pageSize, ref), forceRefresh) {

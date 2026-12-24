@@ -380,7 +380,13 @@ interface CNBApiService {
         @Path(value = "repo", encoded = true) repo: String,
         @Query("page") page: Int = 1,
         @Query("page_size") pageSize: Int = 20
-    ): List<Release>
+    ): List<CnbRelease>
+
+    @GET("{repo}/-/releases/tags/{tag}")
+    suspend fun getReleaseByTag(
+        @Path(value = "repo", encoded = true) repo: String,
+        @Path(value = "tag", encoded = true) tag: String
+    ): CnbRelease
 }
 
 // ============ 请求体定义 ============

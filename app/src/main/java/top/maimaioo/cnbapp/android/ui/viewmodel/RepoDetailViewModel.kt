@@ -20,7 +20,7 @@ import top.maimaioo.cnbapp.android.diagnostics.AppDiagnostics
 import top.maimaioo.cnbapp.android.diagnostics.DiagnosticLevel
 
 enum class RepositoryTab(val label: String) {
-    CODE("代码"), COMMITS("提交"), ISSUES("Issue"), PULLS("PR"),
+    CODE("代码"), COMMITS("提交"), ISSUES("Issue"), PULLS("PR"), RELEASES("发布"),
 }
 
 /** 先核实仓库访问边界，再按当前标签读取；各分页独立保留内容与错误。 */
@@ -47,6 +47,12 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
     private var issuesDirty = false
     private val _commitRef = MutableStateFlow<String?>(null)
     val commitRef: StateFlow<String?> = _commitRef
+    private val _releases = MutableStateFlow<List<CnbRelease>?>(null)
+    val releases: StateFlow<List<CnbRelease>?> = _releases
+    private val _releasesLoading = MutableStateFlow(false)
+    val releasesLoading: StateFlow<Boolean> = _releasesLoading
+    private val _releasesError = MutableStateFlow<String?>(null)
+    val releasesError: StateFlow<String?> = _releasesError
 
     private val commitLoader = RepositoryPageLoader(viewModelScope, Commit::id, { page, force ->
         val repoPath = requireNotNull(currentRepoPath)
@@ -135,6 +141,7 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
                 } else issueLoader(issueFilter).loadInitial()
             }
             RepositoryTab.PULLS -> pullLoader(pullFilter).loadInitial()
+            RepositoryTab.RELEASES -> if (_releases.value == null) loadReleases(false)
         }
     }
 
@@ -152,6 +159,7 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
             RepositoryTab.COMMITS -> commitLoader.refresh()
             RepositoryTab.ISSUES -> issueLoader(issueFilter).refresh()
             RepositoryTab.PULLS -> pullLoader(pullFilter).refresh()
+            RepositoryTab.RELEASES -> loadReleases(true)
         }
     }
 
@@ -165,6 +173,7 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
             RepositoryTab.COMMITS -> commitLoader.loadMore()
             RepositoryTab.ISSUES -> issueLoader(issueFilter).loadMore()
             RepositoryTab.PULLS -> pullLoader(pullFilter).loadMore()
+            RepositoryTab.RELEASES -> Unit
         }
     }
 
@@ -176,8 +185,31 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
             RepositoryTab.COMMITS -> commitLoader.retry()
             RepositoryTab.ISSUES -> issueLoader(issueFilter).retry()
             RepositoryTab.PULLS -> pullLoader(pullFilter).retry()
+            RepositoryTab.RELEASES -> loadReleases(true)
         }
     }
+
+    private fun loadReleases(forceRefresh: Boolean = false) {
+        if (_repo.value == null || _secretRepository.value) return
+        if (_releasesLoading.value) return
+        val repoPath = requireNotNull(currentRepoPath)
+        _releasesLoading.value = true
+        _releasesError.value = null
+        viewModelScope.launch {
+            try {
+                _releases.value = repository.getReleases(repoPath)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                AppDiagnostics.record("repository", "releases_load_failed=true", DiagnosticLevel.WARN, error = failure)
+                _releasesError.value = repositoryLoadError(failure)
+            } finally {
+                _releasesLoading.value = false
+            }
+        }
+    }
+
+    fun retryReleases() = loadReleases(true)
 
     private fun loadOverview(forceRefresh: Boolean) {
         val repoPath = currentRepoPath ?: return
@@ -221,6 +253,8 @@ class RepoDetailViewModel(app: Application) : AndroidViewModel(app) {
         branchLoader.clear()
         issueLoaders.values.forEach { it.clear() }
         pullLoaders.values.forEach { it.clear() }
+        _releases.value = null
+        _releasesError.value = null
     }
 }
 

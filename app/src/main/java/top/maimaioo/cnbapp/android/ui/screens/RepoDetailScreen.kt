@@ -84,6 +84,7 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
     var pullFilter by rememberSaveable(repoPath) { mutableStateOf("open") }
     var showCommitBranches by rememberSaveable(repoPath) { mutableStateOf(false) }
     var showInfo by rememberSaveable(repoPath) { mutableStateOf(false) }
+    var relTag by rememberSaveable(repoPath) { mutableStateOf<String?>(null) }
     LaunchedEffect(repoPath, isSecretRepository) { viewModel.load(repoPath, isSecretRepository) }
     LaunchedEffect(selectedTab, issueFilter, pullFilter) {
         viewModel.selectTab(selectedTab, issueFilter, pullFilter)
@@ -113,11 +114,15 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
     val branches by viewModel.branches.collectAsState()
     val issues by viewModel.issues(issueFilter).collectAsState()
     val pulls by viewModel.pulls(pullFilter).collectAsState()
+    val releasesList by viewModel.releases.collectAsState()
+    val releasesLoading by viewModel.releasesLoading.collectAsState()
+    val releasesError by viewModel.releasesError.collectAsState()
     val activePage = when (selectedTab) {
         RepositoryTab.CODE -> null
         RepositoryTab.COMMITS -> commits
         RepositoryTab.ISSUES -> issues
         RepositoryTab.PULLS -> pulls
+        RepositoryTab.RELEASES -> null
     }
     val scrollStates = rememberSaveableStateHolder()
     val timeZone = rememberDeviceTimeZone()
@@ -125,6 +130,7 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
     val exit: () -> Unit = { navController.popBackStack() }
     val onBack: () -> Unit = {
         if (showInfo) showInfo = false
+        else if (selectedTab == RepositoryTab.RELEASES && relTag != null) relTag = null
         else if (repo == null || selectedTab != RepositoryTab.CODE || isSecretRepository || secret || !codeViewModel.navigateBack()) exit()
     }
     BackHandler(onBack = onBack)
@@ -141,6 +147,7 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
                     }, enabled = when {
                         repo == null -> !overviewLoading && overviewCanRetry
                         selectedTab == RepositoryTab.CODE -> !codeState.loading && codeState.canRetry
+                        selectedTab == RepositoryTab.RELEASES -> !releasesLoading
                         else -> activePage?.let { !it.loading && it.canRetry } == true
                     }) {
                         Icon(Icons.Default.Refresh, contentDescription = "刷新当前标签")
@@ -173,6 +180,7 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
                         { showCommitBranches = true }, testTagPrefix = "commit-ref", loading = commits.loading)
                     RepositoryTab.ISSUES -> RepositoryFilters(issueFilter == "closed", "开启", "关闭") { issueFilter = if (it) "closed" else "open" }
                     RepositoryTab.PULLS -> RepositoryFilters(pullFilter == "closed", "开启", "关闭 / 已合并") { pullFilter = if (it) "closed" else "open" }
+                    RepositoryTab.RELEASES -> Unit
                     else -> Unit
                 }
                 val scrollKey = when (selectedTab) {
@@ -216,6 +224,27 @@ fun RepoDetailScreen(repoPath: String, isSecretRepository: Boolean, navControlle
                             val target = pull.targetRepoPath(repoPath)
                             PullRequestRow(PullRequestListItem(target, pull), timeZone, showRepository = false) {
                                 pull.number.toIntOrNull()?.let { navController.navigate(Routes.pullRequestDetail(target, it)) }
+                            }
+                        }
+                        RepositoryTab.RELEASES -> {
+                            val tag = relTag
+                            if (tag == null) {
+                                ReleaseListContent(
+                                    repoPath = repoPath,
+                                    releases = releasesList ?: emptyList(),
+                                    loading = releasesLoading,
+                                    error = releasesError,
+                                    modifier = Modifier.fillMaxSize(),
+                                    onRetry = { viewModel.retryReleases() },
+                                    onOpen = { relTag = it },
+                                )
+                            } else {
+                                ReleaseDetailContent(
+                                    repoPath = repoPath,
+                                    tag = tag,
+                                    cached = releasesList?.firstOrNull { it.tagName == tag },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
                             }
                         }
                     }
