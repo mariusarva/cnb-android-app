@@ -42,7 +42,8 @@ class ProfileScreenLayoutTest {
         }
         composeRule.onNodeWithText("滚动测试账号").assertIsDisplayed()
         composeRule.onNodeWithText("退出登录").assertIsNotDisplayed()
-        composeRule.onNodeWithText("CNB 第三方非官方客户端").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("应用更新").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithText("CNB 第三方非官方客户端").assertDoesNotExist()
         composeRule.onNodeWithText("退出登录").performScrollTo().assertIsDisplayed()
 
         restoration.emulateSavedInstanceStateRestore()
@@ -54,6 +55,7 @@ class ProfileScreenLayoutTest {
     fun largeFontAndLongBioStillAllowAllSettingsAndLogout() {
         var logouts = 0
         var settings = 0
+        var updates = 0
         composeRule.setContent {
             CNBTheme(darkTheme = false) {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 2f)) {
@@ -63,18 +65,20 @@ class ProfileScreenLayoutTest {
                             loading = false, isLoggedIn = true, error = null,
                             onRetry = {}, onLogout = { logouts++ },
                             onOpenSettings = { settings++ },
+                            onOpenUpdate = { updates++ },
                         )
                     }
                 }
             }
         }
         composeRule.onNodeWithText("设置").performScrollTo().assertIsDisplayed().performClick()
-        composeRule.onNodeWithText("应用更新").assertDoesNotExist()
+        composeRule.onNodeWithText("应用更新").performScrollTo().assertIsDisplayed().performClick()
         composeRule.onNodeWithText("诊断日志").assertDoesNotExist()
         composeRule.onNodeWithText("退出登录").performScrollTo().assertIsDisplayed().performClick()
         composeRule.runOnIdle {
             assertEquals(1, logouts)
             assertEquals(1, settings)
+            assertEquals(1, updates)
         }
         composeRule.onNodeWithText("滚动测试账号").performScrollTo().assertIsDisplayed()
     }

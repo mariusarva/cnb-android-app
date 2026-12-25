@@ -8,6 +8,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForwardIos
 import androidx.compose.material.icons.filled.Logout
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -18,7 +19,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
-import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.data.model.User
 import top.maimaioo.cnbapp.android.ui.viewmodel.AuthViewModel
 import top.maimaioo.cnbapp.android.ui.navigation.Routes
@@ -35,7 +35,7 @@ import top.yukonga.miuix.kmp.basic.CircularProgressIndicator
 import top.yukonga.miuix.kmp.basic.Icon
 
 /**
- * 我的 Tab：个人资料、设置、退出登录。
+ * 我的 Tab：个人资料、设置、应用更新、退出登录。
  */
 @Composable
 fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
@@ -52,6 +52,7 @@ fun ProfileScreen(navController: NavController, authViewModel: AuthViewModel) {
         onRetry = authViewModel::loadCurrentUser,
         onLogout = authViewModel::logout,
         onOpenSettings = { navController.navigate(Routes.SETTINGS) },
+        onOpenUpdate = { navController.navigate(Routes.UPDATE) },
     )
 }
 
@@ -66,6 +67,7 @@ internal fun ProfileContent(
     onLogout: () -> Unit,
     modifier: Modifier = Modifier,
     onOpenSettings: () -> Unit = {},
+    onOpenUpdate: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -192,20 +194,22 @@ internal fun ProfileContent(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        // 关于
-        CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("CNB 第三方非官方客户端", style = MaterialTheme.typography.titleSmall,
+        // 应用更新
+        CnbSolidCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp, onClick = onOpenUpdate) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CnbIconTile(Icons.Filled.SystemUpdate, size = 30.dp)
+                Text("应用更新", modifier = Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                Text(
-                    text = "本软件为第三方开发的非官方客户端，与 CNB 官方无关。\n版本 ${BuildConfig.VERSION_NAME} · 使用 CNB Open API",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Icon(Icons.AutoMirrored.Filled.ArrowForwardIos, contentDescription = null,
+                    modifier = Modifier.size(12.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         // 退出登录
         if (isLoggedIn) {

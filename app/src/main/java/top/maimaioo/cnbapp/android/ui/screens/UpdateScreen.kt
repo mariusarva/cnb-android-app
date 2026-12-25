@@ -20,7 +20,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.FilterChip
@@ -38,7 +37,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
-import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.ui.components.CnbIconTile
 import top.maimaioo.cnbapp.android.ui.components.CnbSolidCard
 import top.maimaioo.cnbapp.android.ui.viewmodel.UpdateViewModel
@@ -50,6 +48,7 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SmallTopAppBar
 
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun UpdateScreen(
     navController: NavController,
@@ -111,33 +110,26 @@ fun UpdateScreen(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = state.selectedChannel == "release",
-                    onClick = { updateViewModel.selectChannel("release") },
-                    enabled = !busy && !isRequiredUpdate,
-                    label = { Text("Release") },
-                )
-                FilterChip(
-                    selected = state.selectedChannel == "alpha",
-                    onClick = { updateViewModel.selectChannel("alpha") },
-                    enabled = !busy && !isRequiredUpdate,
-                    label = { Text("Alpha") },
-                    leadingIcon = if ("alpha" in state.eligibleChannels) null else {
-                        { Icon(Icons.Filled.Key, contentDescription = null) }
-                    },
-                )
-            }
-
-            if (state.selectedChannel == "alpha" || BuildConfig.CNB_UPDATE_CHANNEL == "alpha") {
-                AlphaEligibilityPanel(state, updateViewModel, onSwitchAccount)
-            }
-
-            if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha" && state.selectedChannel == "release") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = state.selectedChannel == "cnb",
+                        onClick = { updateViewModel.selectChannel("cnb") },
+                        enabled = !busy && !isRequiredUpdate,
+                        label = { Text("我的 CNB 通道") },
+                    )
+                    FilterChip(
+                        selected = state.selectedChannel == "github",
+                        onClick = { updateViewModel.selectChannel("github") },
+                        enabled = !busy && !isRequiredUpdate,
+                        label = { Text("GitHub 通道") },
+                    )
+                }
                 Text(
-                    "当前安装包仍是 Alpha 版本。切换到 Release 更新通道不会自动降级 APK；若正式版 versionCode 较低，需先卸载再安装。",
+                    if (state.selectedChannel == "github") "来源：GitHub 仓库 mariusarva/cnb-android-app 的 Releases"
+                    else "来源：CNB 仓库 fta-fork/cnb-android-app 的 Releases",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
+                    style = MaterialTheme.typography.labelSmall,
                 )
             }
 
@@ -177,7 +169,7 @@ fun UpdateScreen(
                         ) {
                             CnbIconTile(icon = Icons.Filled.SystemUpdate, size = 32.dp)
                             Text(
-                                if (update.required) "必须更新" else "发现 ${update.channel.uppercase()} 更新",
+                                if (update.required) "必须更新" else "发现 ${if (update.channel == "github") "GitHub" else "CNB"} 更新",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                             )
@@ -247,11 +239,7 @@ fun UpdateScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CnbIconTile(icon = Icons.Filled.CheckCircle, size = 28.dp)
                     Text(
-                        if (BuildConfig.CNB_UPDATE_CHANNEL == "alpha" && state.selectedChannel == "release") {
-                            "没有可直接覆盖安装的 Release 更新"
-                        } else {
-                            "已是 ${state.selectedChannel.uppercase()} 最新版本"
-                        },
+                        if (state.selectedChannel == "github") "已是 GitHub 最新版本" else "已是 CNB 最新版本",
                         style = MaterialTheme.typography.bodySmall,
                         modifier = Modifier.padding(start = 8.dp),
                     )

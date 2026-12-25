@@ -2,6 +2,8 @@ package top.maimaioo.cnbapp.android.ui.viewmodel
 
 import android.app.Application
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -13,14 +15,19 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import top.maimaioo.cnbapp.android.BuildConfig
 import top.maimaioo.cnbapp.android.CNBApplication
 import top.maimaioo.cnbapp.android.auth.AccountSessionException
 import top.maimaioo.cnbapp.android.data.model.UpdateInfo
 import top.maimaioo.cnbapp.android.repository.AlphaEligibilityState
 import top.maimaioo.cnbapp.android.repository.ChannelNotAllowedException
+import top.maimaioo.cnbapp.android.repository.CnbUpdateSource
+import top.maimaioo.cnbapp.android.repository.GithubUpdateHttpException
+import top.maimaioo.cnbapp.android.repository.GithubUpdateSource
 import top.maimaioo.cnbapp.android.repository.InvalidInvitationException
 import top.maimaioo.cnbapp.android.repository.InvalidUpdateManifestException
 import top.maimaioo.cnbapp.android.repository.RateLimitedException
@@ -32,6 +39,11 @@ import top.maimaioo.cnbapp.android.update.ApkInstaller
 import top.maimaioo.cnbapp.android.update.InstallResult
 import java.io.File
 import java.io.IOException
+import java.security.MessageDigest
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.util.Locale
+import java.util.concurrent.TimeUnit
 
 data class UpdateUiState(
     val currentVersionName: String = BuildConfig.VERSION_NAME,
@@ -42,7 +54,7 @@ data class UpdateUiState(
     val isDownloading: Boolean = false,
     val isLoggedIn: Boolean = false,
     val downloadProgress: Int = 0,
-    val selectedChannel: String = BuildConfig.CNB_UPDATE_CHANNEL,
+    val selectedChannel: String = "cnb",
     val eligibleChannels: Set<String> = setOf("release"),
     val alphaEligibility: AlphaEligibilityState = AlphaEligibilityState.NotRequired,
     val update: UpdateInfo? = null,
@@ -58,6 +70,37 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
     private val repository = cnbApp.updateRepository
     private val oauthManager = cnbApp.oauthManager
     private val downloader = ApkDownloader(app)
+    private val cnbSource by lazy {
+        CnbUpdateSource(
+            releasesProvider = { cnbApp.apiRepository.getReleases("fta-fork/cnb-android-app", 1) },
+            currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
+            packageName = BuildConfig.APPLICATION_ID,
+            currentCertificates = readCurrentCertificates(app),
+        )
+    }
+    private val githubOkHttpClient by lazy {
+        OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+    }
+    private val githubSource by lazy {
+        GithubUpdateSource(
+            fetchJson = {
+                withContext(Dispatchers.IO) {
+                    val req = Request.Builder()
+                        .url("https://api.github.com/repos/mariusarva/cnb-android-app/releases?per_page=20")
+                        .header("Accept", "application/vnd.github+json")
+                        .header("User-Agent", "cnb-android-app-updater")
+                        .get().build()
+                    githubOkHttpClient.newCall(req).execute().use { resp ->
+                        if (!resp.isSuccessful) throw GithubUpdateHttpException(resp.code)
+                        resp.body?.string() ?: throw java.io.IOException("empty GitHub releases body")
+                    }
+                }
+            },
+            currentVersionCode = BuildConfig.VERSION_CODE.toLong(),
+            packageName = BuildConfig.APPLICATION_ID,
+            currentCertificates = readCurrentCertificates(app),
+        )
+    }
     private val _state = MutableStateFlow(UpdateUiState(isLoggedIn = oauthManager.isLoggedIn))
     val state: StateFlow<UpdateUiState> = _state.asStateFlow()
     @Volatile private var accountGeneration = oauthManager.accountGeneration.value
@@ -127,7 +170,7 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         it.isChecking || it.isResolvingAccount || it.isClaimingInvitation || it.isDownloading
     }
 
-    /** 验证恢复期间仍可查看公开更新；取消此页面的旧检查，不影响账号登录状态。 */
+    /** 检查更新固定走「我的 CNB 通道」。 */
     fun showReleaseUpdates() {
         ++checkRequestVersion
         ++eligibilityRequestVersion
@@ -135,45 +178,35 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         eligibilityJob?.cancel()
         clearDownloadAndManifest()
         _state.update {
-            it.copy(selectedChannel = "release", isChecking = false, isResolvingAccount = false,
+            it.copy(selectedChannel = "cnb", isChecking = false, isResolvingAccount = false,
                 isClaimingInvitation = false, error = null)
         }
-        checkForUpdates("release")
+        checkForUpdates("cnb")
     }
 
     fun selectChannel(channel: String) {
-        if (channel !in setOf("release", "alpha") || isBusy() || _state.value.update?.required == true) return
-        clearDownloadAndManifest()
-        _state.update { it.copy(selectedChannel = channel, error = null) }
-        if (channel == "release" || _state.value.alphaEligibility == AlphaEligibilityState.Eligible) {
-            checkForUpdates(channel)
-        } else if (_state.value.isLoggedIn) {
-            retryAlphaEligibility(checkUpdateOnSuccess = true)
-        } else {
-            _state.update { it.copy(error = "请先登录 CNB 账号，再验证 Alpha 资格") }
-        }
+        val target = if (channel == "github") "github" else "cnb"
+        if (target == _state.value.selectedChannel || isBusy() || _state.value.retryAfterSeconds > 0L) return
+        checkForUpdates(target)
     }
 
     fun checkForUpdates(channel: String = _state.value.selectedChannel) {
-        if (channel !in setOf("release", "alpha") || isBusy() || _state.value.retryAfterSeconds > 0L) return
-        if (channel == "alpha" && !oauthManager.isLoggedIn) {
-            _state.update { it.copy(error = "请先登录 CNB 账号，再检查 Alpha 更新") }
-            return
-        }
+        val target = if (channel == "github") "github" else "cnb"
+        if (isBusy() || _state.value.retryAfterSeconds > 0L) return
         val generation = oauthManager.accountGeneration.value
         val requestVersion = ++checkRequestVersion
         clearDownloadAndManifest()
-        _state.update { it.copy(isChecking = true, error = null, selectedChannel = channel) }
+        _state.update { it.copy(isChecking = true, error = null, selectedChannel = target, update = null, upToDate = false, downloaded = false) }
         checkJob = viewModelScope.launch {
             try {
-                val result = repository.check(channel)
+                val result = if (target == "github") githubSource.check() else cnbSource.check()
                 if (!isCurrent(generation) || requestVersion != checkRequestVersion) return@launch
                 when (result) {
                     is UpdateCheckResult.Available -> _state.update {
-                        it.copy(selectedChannel = result.update.channel, eligibleChannels = knownEligibleChannels(result.eligibleChannels), update = result.update)
+                        it.copy(selectedChannel = target, eligibleChannels = setOf(target), update = result.update, upToDate = false)
                     }
                     is UpdateCheckResult.UpToDate -> _state.update {
-                        it.copy(selectedChannel = result.channel, eligibleChannels = knownEligibleChannels(result.eligibleChannels), upToDate = true)
+                        it.copy(selectedChannel = target, eligibleChannels = setOf(target), update = null, upToDate = true)
                     }
                 }
             } catch (cancelled: CancellationException) {
@@ -336,10 +369,12 @@ private fun updateErrorMessage(error: Exception, channel: String): String = when
     is AccountSessionException.SignedOut -> "请先登录 CNB 账号"
     is AccountSessionException.ProfileRequired -> "缺少账号资料访问权限，请重新登录并授权"
     is AccountSessionException.Unsupported -> "账号资格服务暂不支持此功能，请稍后重试或检查 Release 更新"
-    is UpdateResourceNotFoundException -> "更新服务中找不到 ${error.channel.uppercase()} 通道的发布记录"
-    is UpdateServiceHttpException -> "更新服务请求失败（HTTP ${error.statusCode}）"
-    is InvalidUpdateManifestException -> "更新服务返回了无效的 APK 信息"
-    is IOException -> "暂时无法连接更新服务"
+    is UpdateResourceNotFoundException -> if (channel == "github") "GitHub 通道中找不到可用的发布记录" else "CNB 通道中找不到可用的发布记录"
+    is UpdateServiceHttpException -> "${if (channel == "github") "GitHub" else "CNB"} 更新源请求失败（HTTP ${error.statusCode}）"
+    is GithubUpdateHttpException -> "GitHub 更新源请求失败（HTTP ${error.statusCode}）"
+    is retrofit2.HttpException -> "${if (channel == "github") "GitHub" else "CNB"} 更新源请求失败（HTTP ${error.code()}）"
+    is InvalidUpdateManifestException -> if (channel == "github") "GitHub 通道返回了无效的 APK 信息" else "CNB 通道返回了无效的 APK 信息"
+    is IOException -> if (channel == "github") "暂时无法连接 GitHub 更新源" else "暂时无法连接 CNB 更新源"
     else -> "请求失败，请稍后重试"
 }
 
@@ -355,6 +390,30 @@ private fun downloadErrorMessage(error: Exception): String = when (error.message
     "APK version code mismatch" -> "APK 版本号不匹配"
     "APK signing certificate is missing", "APK signing certificate mismatch" -> "APK 签名证书不匹配"
     "APK download host is not allowed" -> "下载地址不在允许的主机范围内"
-    "Invalid APK metadata" -> "更新服务返回的 APK 信息无效"
+    "Invalid APK metadata" -> "更新源返回的 APK 信息无效"
     else -> "请稍后重试"
+}
+
+@Suppress("DEPRECATION")
+private fun readCurrentCertificates(app: Application): Set<String> {
+    val fallback = setOf("50b8a68ded7691bbd6bfca477d3cc222d4a4f48431e83526df139a67c84af0ee")
+    return runCatching {
+        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        } else {
+            PackageManager.GET_SIGNATURES
+        }
+        val packageInfo = app.packageManager.getPackageInfo(app.packageName, flags)
+        val signatures = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageInfo.signingInfo?.apkContentsSigners
+        } else {
+            packageInfo.signatures
+        }
+        val certs = signatures.orEmpty().map { signature ->
+            MessageDigest.getInstance("SHA-256")
+                .digest(signature.toByteArray())
+                .joinToString("") { "%02x".format(it).lowercase(Locale.ROOT) }
+        }.toSet()
+        certs.ifEmpty { fallback }
+    }.getOrDefault(fallback)
 }

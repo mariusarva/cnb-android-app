@@ -207,7 +207,7 @@ require(cnbVersionCode in 1..2_100_000_000) {
 
 val cnbUpdateDownloadHosts = providers.gradleProperty("CNB_UPDATE_DOWNLOAD_HOSTS")
     .orElse(providers.environmentVariable("CNB_UPDATE_DOWNLOAD_HOSTS"))
-    .orElse("")
+    .orElse("cnb.cool,api.cnb.cool,asset.cnb.cool,github.com,release-assets.githubusercontent.com,objects.githubusercontent.com")
     .get()
     .split(',')
     .map(String::trim)

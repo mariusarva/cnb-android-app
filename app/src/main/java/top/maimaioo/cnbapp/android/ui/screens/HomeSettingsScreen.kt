@@ -18,7 +18,6 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ViewAgenda
 import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -105,19 +104,13 @@ fun HomeSettingsScreen(navController: NavController, workbench: WorkbenchViewMod
                     trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
                     modifier = Modifier.clickable { navController.navigate(Routes.INTERFACE_SETTINGS) })
             }
-            CnbSectionHeader("应用")
-            CnbSolidCard(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                cornerRadius = 16.dp,
-                contentPadding = PaddingValues(vertical = 4.dp),
-            ) {
-                ListItem(headlineContent = { SettingHeadline("应用更新") },
-                    supportingContent = { SettingSupport("检查 Release 或 Alpha 更新") },
-                    leadingContent = { CnbIconTile(Icons.Default.SystemUpdate, size = 30.dp) },
-                    trailingContent = { Icon(Icons.Default.ChevronRight, contentDescription = null) },
-                    modifier = Modifier.clickable { navController.navigate(Routes.UPDATE) })
-                if (AppDiagnostics.enabled) {
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant, modifier = Modifier.padding(horizontal = 16.dp))
+            if (AppDiagnostics.enabled) {
+                CnbSectionHeader("应用")
+                CnbSolidCard(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                ) {
                     ListItem(headlineContent = { SettingHeadline("诊断日志") },
                         supportingContent = { SettingSupport("查看、筛选并导出日志") },
                         leadingContent = { CnbIconTile(Icons.Default.BugReport, size = 30.dp) },
