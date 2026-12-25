@@ -170,7 +170,7 @@ class UpdateViewModel(app: Application) : AndroidViewModel(app) {
         it.isChecking || it.isResolvingAccount || it.isClaimingInvitation || it.isDownloading
     }
 
-    /** 检查更新固定走「我的 CNB 通道」。 */
+    /** 检查更新固定走「CNB 通道」。 */
     fun showReleaseUpdates() {
         ++checkRequestVersion
         ++eligibilityRequestVersion

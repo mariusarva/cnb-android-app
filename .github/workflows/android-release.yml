@@ -35,8 +35,8 @@ jobs:
           CNB_APP_ID: cnb-android-app
           CNB_OAUTH_MODE: broker
           CNB_APP_SERVICE_BASE_URL: https://cnbapp.maimaioo.top/
-          CNB_VERSION_NAME: "1.1.4"
-          CNB_VERSION_CODE: "1140000"
+          CNB_VERSION_NAME: "1.1.5"
+          CNB_VERSION_CODE: "1150000"
           CNB_BUILD_COMMIT: ${{ github.sha }}
           CNB_SIGNING_KEYSTORE_PATH: /tmp/cnb-release.p12
           CNB_SIGNING_STORE_PASSWORD: ${{ secrets.CNB_ANDROID_KEYSTORE_PASSWORD }}
@@ -44,23 +44,23 @@ jobs:
           CNB_SIGNING_KEY_PASSWORD: ${{ secrets.CNB_ANDROID_KEYSTORE_PASSWORD }}
         run: |
           chmod +x ./gradlew
-          ./gradlew assembleRelease -PCNB_APP_ID=cnb-android-app -PCNB_OAUTH_MODE=broker -PCNB_APP_SERVICE_BASE_URL=https://cnbapp.maimaioo.top/ -PCNB_VERSION_NAME=1.1.4 -PCNB_VERSION_CODE=1140000 -PCNB_SIGNING_KEYSTORE_PATH=/tmp/cnb-release.p12 -PCNB_SIGNING_KEY_ALIAS=cnb-android-app -PCNB_BUILD_COMMIT=${{ github.sha }} --no-daemon --stacktrace
+          ./gradlew assembleRelease -PCNB_APP_ID=cnb-android-app -PCNB_OAUTH_MODE=broker -PCNB_APP_SERVICE_BASE_URL=https://cnbapp.maimaioo.top/ -PCNB_VERSION_NAME=1.1.5 -PCNB_VERSION_CODE=1150000 -PCNB_SIGNING_KEYSTORE_PATH=/tmp/cnb-release.p12 -PCNB_SIGNING_KEY_ALIAS=cnb-android-app -PCNB_BUILD_COMMIT=${{ github.sha }} --no-daemon --stacktrace
           ls -l app/build/outputs/apk/release/
-          cp app/build/outputs/apk/release/*.apk /tmp/cnb-android-app-1.1.4-release.apk
+          cp app/build/outputs/apk/release/*.apk /tmp/cnb-android-app-1.1.5-release.apk
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test -f /tmp/cnb-android-app-1.1.4-release.apk
+          test -f /tmp/cnb-android-app-1.1.5-release.apk
           cat > /tmp/gh-notes.md <<'NOTES'
-          ## CNB 助手 1.1.4（1140000）
+          ## CNB 助手 1.1.5（1150000）
 
-          - 应用更新页新增「GitHub 通道」选项，与「我的 CNB 通道」可切换；GitHub 通道读取 mariusarva/cnb-android-app 的 Releases 检查更新。
+          - 应用更新页通道标签「我的 CNB 通道」改为「CNB 通道」。
 
-          versionCode=1140000
+          versionCode=1150000
           NOTES
-          if gh release view v1.1.4 >/dev/null 2>&1; then
-            gh release upload v1.1.4 /tmp/cnb-android-app-1.1.4-release.apk --clobber
+          if gh release view v1.1.5 >/dev/null 2>&1; then
+          gh release upload v1.1.5 /tmp/cnb-android-app-1.1.5-release.apk --clobber
           else
-            gh release create v1.1.4 /tmp/cnb-android-app-1.1.4-release.apk --title "CNB 助手 1.1.4" --notes-file /tmp/gh-notes.md --target "$GITHUB_SHA"
+          gh release create v1.1.5 /tmp/cnb-android-app-1.1.5-release.apk --title "CNB 助手 1.1.5" --notes-file /tmp/gh-notes.md --target "$GITHUB_SHA"
           fi

@@ -116,7 +116,7 @@ fun UpdateScreen(
                         selected = state.selectedChannel == "cnb",
                         onClick = { updateViewModel.selectChannel("cnb") },
                         enabled = !busy && !isRequiredUpdate,
-                        label = { Text("我的 CNB 通道") },
+                        label = { Text("CNB 通道") },
                     )
                     FilterChip(
                         selected = state.selectedChannel == "github",
